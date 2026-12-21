@@ -853,6 +853,10 @@ impl Impactor {
 
                     task
                 } else {
+                    // The user left while the package was loading.
+                    if let general::Message::NavigateToInstaller(package) = msg {
+                        package.remove_package_stage();
+                    }
                     Task::none()
                 }
             }

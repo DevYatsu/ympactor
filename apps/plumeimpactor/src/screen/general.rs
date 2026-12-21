@@ -18,6 +18,7 @@ pub enum Message {
     FilesDropped(Vec<std::path::PathBuf>),
     OpenFileDialog,
     FileSelected(Option<std::path::PathBuf>),
+    LoadFailed(String),
     NavigateToInstaller(plume_utils::Package),
     #[allow(dead_code)]
     NavigateToUtilities,
@@ -28,6 +29,7 @@ pub enum Message {
 pub struct GeneralScreen {
     pub is_hovering: bool,
     pub error: Option<String>,
+    pub loading: bool,
 }
 
 impl GeneralScreen {
@@ -60,43 +62,30 @@ impl GeneralScreen {
                 )
             }
             Message::FileSelected(path) => {
-                if let Some(path) = path {
-                    match Package::new(path) {
-                        Ok(package) => {
-                            self.error = None;
-                            return Task::done(Message::NavigateToInstaller(package));
-                        }
-                        Err(e) => {
-                            self.error =
-                                Some(t!("home_invalid_file", reason = e.to_string()).to_string());
-                        }
-                    }
+                match path {
+                    Some(path) => self.load_package(path),
+                    None => Task::none(),
                 }
-                Task::none()
             }
             Message::FilesDropped(paths) => {
                 self.is_hovering = false;
-                if let Some(path) = paths.into_iter().next() {
-                    let ext = path.extension().and_then(|e| e.to_str());
-                    if ext == Some("ipa") || ext == Some("tipa") {
-                        match Package::new(path) {
-                            Ok(package) => {
-                                self.error = None;
-                                return Task::done(Message::NavigateToInstaller(package));
-                            }
-                            Err(e) => {
-                                self.error = Some(
-                                    t!("home_invalid_file", reason = e.to_string()).to_string(),
-                                );
-                                return Task::none();
-                            }
-                        }
-                    } else {
-                        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-                        self.error = Some(t!("home_unsupported_file", name = name).to_string());
-                        return Task::none();
-                    }
+                let Some(path) = paths.into_iter().next() else {
+                    return Task::none();
+                };
+                let is_package = path.extension().is_some_and(|e| {
+                    e.eq_ignore_ascii_case("ipa") || e.eq_ignore_ascii_case("tipa")
+                });
+                if is_package {
+                    self.load_package(path)
+                } else {
+                    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+                    self.error = Some(t!("home_unsupported_file", name = name).to_string());
+                    Task::none()
                 }
+            }
+            Message::LoadFailed(reason) => {
+                self.loading = false;
+                self.error = Some(t!("home_invalid_file", reason = reason).to_string());
                 Task::none()
             }
             Message::OpenGitHub => {
@@ -105,6 +94,30 @@ impl GeneralScreen {
             }
             _ => Task::none(),
         }
+    }
+
+    /// Reads the package on its own thread: copying a large IPA would freeze the window.
+    fn load_package(&mut self, path: std::path::PathBuf) -> Task<Message> {
+        if self.loading {
+            return Task::none();
+        }
+        self.loading = true;
+        self.error = None;
+
+        let (tx, rx) = futures::channel::oneshot::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(Package::new(path).map_err(|e| e.to_string()));
+        });
+        Task::perform(
+            async move {
+                rx.await
+                    .unwrap_or_else(|_| Err("Failed to read the package".to_string()))
+            },
+            |result| match result {
+                Ok(package) => Message::NavigateToInstaller(package),
+                Err(e) => Message::LoadFailed(e),
+            },
+        )
     }
 
     pub fn view(
@@ -140,7 +153,9 @@ impl GeneralScreen {
             }
         };
 
-        let headline = if is_hovering {
+        let headline = if self.loading {
+            t!("utilities_loading")
+        } else if is_hovering {
             t!("home_drop_release")
         } else {
             t!("drag_and_drop")
@@ -166,7 +181,7 @@ impl GeneralScreen {
                     t!("import_ipa"),
                     None,
                 ))
-                .on_press(Message::OpenFileDialog)
+                .on_press_maybe((!self.loading).then_some(Message::OpenFileDialog))
                 .style(appearance::p_button),
             ]
             .spacing(appearance::SPACE_M)
