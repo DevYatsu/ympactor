@@ -123,14 +123,13 @@ impl ProgressScreen {
                 Task::none()
             }
             Message::ShowInFolder => {
-                if let Some(Ok(InstallOutcome::Exported(path))) = &self.result {
-                    if let Some(parent) = path.parent() {
+                if let Some(Ok(InstallOutcome::Exported(path))) = &self.result
+                    && let Some(parent) = path.parent() {
                         let parent = parent.to_path_buf();
                         std::thread::spawn(move || {
                             let _ = open::that(parent);
                         });
                     }
-                }
                 Task::none()
             }
             // Navigation messages are handled by the root.
@@ -160,9 +159,13 @@ impl ProgressScreen {
                 .size(appearance::THEME_FONT_SIZE_HEADING)
         } else {
             let device = self.ctx.device_name.clone().unwrap_or_default();
-            text(t!("progress_title_install", app = self.ctx.app_name.clone(), device = device))
-                .font(appearance::bold_font())
-                .size(appearance::THEME_FONT_SIZE_HEADING)
+            text(t!(
+                "progress_title_install",
+                app = self.ctx.app_name.clone(),
+                device = device
+            ))
+            .font(appearance::bold_font())
+            .size(appearance::THEME_FONT_SIZE_HEADING)
         };
 
         let progress_bar = iced::widget::progress_bar(0.0..=100.0, self.percent as f32);
@@ -310,11 +313,8 @@ impl ProgressScreen {
                 );
 
                 container(
-                    column![
-                        components::card(card_content.into()),
-                        center_x(buttons),
-                    ]
-                    .spacing(appearance::SPACE_L),
+                    column![components::card(card_content.into()), center_x(buttons),]
+                        .spacing(appearance::SPACE_L),
                 )
                 .width(Fill)
                 .height(Fill)
@@ -385,8 +385,7 @@ impl ProgressScreen {
             let completed = self.completed.contains(&step);
             let current = self.current_step == Some(step);
 
-            let (marker, marker_color): (&str, Option<fn(&Theme) -> iced::Color>) = if completed
-            {
+            let (marker, marker_color): (&str, Option<fn(&Theme) -> iced::Color>) = if completed {
                 ("✓", Some(|theme| theme.palette().success))
             } else if current {
                 if has_error {
@@ -434,19 +433,20 @@ impl ProgressScreen {
     }
 
     fn view_back_button(&self) -> Element<'_, Message> {
-        button(appearance::icon_text(appearance::CHEVRON_BACK, t!("back"), None))
-            .on_press_maybe((!self.is_installing).then_some(Message::Back))
-            .style(appearance::s_button)
-            .into()
+        button(appearance::icon_text(
+            appearance::CHEVRON_BACK,
+            t!("back"),
+            None,
+        ))
+        .on_press_maybe((!self.is_installing).then_some(Message::Back))
+        .style(appearance::s_button)
+        .into()
     }
 }
 
 /// Centers `content` horizontally within a full-width container.
 fn center_x<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
-    container(content.into())
-        .width(Fill)
-        .align_x(Center)
-        .into()
+    container(content.into()).width(Fill).align_x(Center).into()
 }
 
 /// Small muted hint line used inside the result cards.

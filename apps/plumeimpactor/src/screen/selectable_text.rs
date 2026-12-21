@@ -4,9 +4,9 @@
 //! no extra state or messages. Edit actions are dropped, so the text cannot be changed.
 
 use iced::advanced::layout::{self, Layout};
-use iced::advanced::widget::{self, tree, Tree, Widget};
-use iced::advanced::{mouse, renderer, Clipboard, Shell};
 use iced::advanced::text::highlighter::PlainText;
+use iced::advanced::widget::{self, Tree, Widget, tree};
+use iced::advanced::{Clipboard, Shell, mouse, renderer};
 use iced::widget::text_editor::{self, Action, Content, TextEditor};
 use iced::{Background, Border, Color, Element, Event, Length, Rectangle, Renderer, Size, Theme};
 
@@ -81,7 +81,9 @@ impl<M> Widget<M, Theme, Renderer> for SelectableText {
 
     fn children(&self) -> Vec<Tree> {
         let state = State::new(&self.value);
-        vec![Tree::new(&self.editor(&state.content) as &dyn Widget<Action, Theme, Renderer>)]
+        vec![Tree::new(
+            &self.editor(&state.content) as &dyn Widget<Action, Theme, Renderer>
+        )]
     }
 
     fn diff(&self, tree: &mut Tree) {
@@ -97,10 +99,20 @@ impl<M> Widget<M, Theme, Renderer> for SelectableText {
         Size::new(Length::Fill, Length::Shrink)
     }
 
-    fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) -> layout::Node {
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
         let state = tree.state.downcast_ref::<State>();
         let mut editor = self.editor(&state.content);
-        Widget::<Action, Theme, Renderer>::layout(&mut editor, &mut tree.children[0], renderer, limits)
+        Widget::<Action, Theme, Renderer>::layout(
+            &mut editor,
+            &mut tree.children[0],
+            renderer,
+            limits,
+        )
     }
 
     fn draw(
@@ -210,7 +222,13 @@ impl<M> Widget<M, Theme, Renderer> for SelectableText {
     ) {
         let state = tree.state.downcast_ref::<State>();
         let mut editor = self.editor(&state.content);
-        Widget::<Action, Theme, Renderer>::operate(&mut editor, &mut tree.children[0], layout, renderer, operation);
+        Widget::<Action, Theme, Renderer>::operate(
+            &mut editor,
+            &mut tree.children[0],
+            layout,
+            renderer,
+            operation,
+        );
     }
 }
 

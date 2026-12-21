@@ -119,17 +119,13 @@ pub(crate) fn tray_subscription() -> Subscription<Message> {
                             let _ = tx.unbounded_send(Message::TrayMenuClicked(event.id));
                         }
 
-                        if let Ok(event) = tray_channel.try_recv() {
-                            match event {
-                                TrayIconEvent::DoubleClick {
+                        if let Ok(event) = tray_channel.try_recv()
+                            && let TrayIconEvent::DoubleClick {
                                     button: tray_icon::MouseButton::Left,
                                     ..
-                                } => {
-                                    let _ = tx.unbounded_send(Message::TrayIconClicked);
-                                }
-                                _ => {}
+                                } = event {
+                                let _ = tx.unbounded_send(Message::TrayIconClicked);
                             }
-                        }
 
                         #[cfg(target_os = "linux")]
                         {
@@ -230,7 +226,9 @@ pub(crate) fn relaunch_subscription() -> Subscription<Message> {
 }
 
 pub(crate) fn file_hover_subscription() -> Subscription<Message> {
-    let window_events = window::events().filter_map(|(_id, event)| match event {
+    
+
+    window::events().filter_map(|(_id, event)| match event {
         window::Event::FileHovered(_) => Some(Message::MainScreen(general::Message::FilesHovered)),
         window::Event::FilesHoveredLeft => {
             Some(Message::MainScreen(general::Message::FilesHoveredLeft))
@@ -241,9 +239,7 @@ pub(crate) fn file_hover_subscription() -> Subscription<Message> {
             ])))
         }
         _ => None,
-    });
-
-    window_events
+    })
 }
 
 pub(crate) fn installation_progress_listener(
@@ -348,7 +344,7 @@ pub(crate) async fn run_installation(
 
             if !team_id.is_empty() && !teams_response.teams.iter().any(|t| &t.team_id == team_id) {
                 return Err(
-                    t!("install_error_team_not_found", team = team_id.to_string()).to_string()
+                    t!("install_error_team_not_found", team = team_id.to_string()).to_string(),
                 );
             }
 
@@ -358,9 +354,7 @@ pub(crate) async fn run_installation(
                 team_id
             };
 
-            let mut on_certificate_reset = || {
-                crate::certificate_reset::confirm()
-            };
+            let mut on_certificate_reset = || crate::certificate_reset::confirm();
             let identity = CertificateIdentity::new_with_session(
                 &session,
                 crate::defaults::get_data_path(),
@@ -444,7 +438,7 @@ pub(crate) async fn run_installation(
                     send_step(InstallStep::Send, 70);
 
                     let tx_clone = tx.clone();
-                    dev.install_app(&package_file.bundle_dir(), move |progress: i32| {
+                    dev.install_app(package_file.bundle_dir(), move |progress: i32| {
                         let tx = tx_clone.clone();
                         // Some libraries expect this future to be processed.
                         // We ensure it sends and resolves immediately.
@@ -456,27 +450,24 @@ pub(crate) async fn run_installation(
                         })
                     })
                     .await
-                    .map_err(|e| {
-                        t!("install_error_install", error = e.to_string()).to_string()
-                    })?;
+                    .map_err(|e| t!("install_error_install", error = e.to_string()).to_string())?;
 
-                    if options.app.supports_pairing_file() {
-                        if let (Some(custom_identifier), Some(pairing_file_bundle_path)) = (
+                    if options.app.supports_pairing_file()
+                        && let (Some(custom_identifier), Some(pairing_file_bundle_path)) = (
                             options.custom_identifier.as_ref(),
                             options.app.pairing_file_path(),
                         ) {
                             let _ = dev
                                 .install_pairing_record(
                                     custom_identifier,
-                                    &pairing_file_bundle_path,
+                                    pairing_file_bundle_path,
                                 )
                                 .await;
                         }
-                    }
                 } else {
                     send_step(InstallStep::Install, 90);
 
-                    plume_utils::install_app_mac(&package_file.bundle_dir())
+                    plume_utils::install_app_mac(package_file.bundle_dir())
                         .await
                         .map_err(|e| e.to_string())?;
                 }
@@ -489,7 +480,7 @@ pub(crate) async fn run_installation(
             send_step(InstallStep::Export, 90);
 
             let archive_path = package
-                .get_archive_based_on_path(&package_file.bundle_dir())
+                .get_archive_based_on_path(package_file.bundle_dir())
                 .map_err(|e| e.to_string())?;
 
             let file = rfd::AsyncFileDialog::new()
@@ -538,7 +529,7 @@ pub(crate) async fn run_installation(
         };
         let dest_path = path.join(dest_name);
 
-        plume_utils::copy_dir_recursively(&package_file.bundle_dir(), &dest_path)
+        plume_utils::copy_dir_recursively(package_file.bundle_dir(), &dest_path)
             .await
             .map_err(|e| e.to_string())?;
 
@@ -555,7 +546,7 @@ pub(crate) async fn run_installation(
                 use plume_core::MobileProvision;
 
                 if let Ok(provision) = MobileProvision::load_with_path(&prov_path) {
-                    let expiration_date = provision.expiration_date().clone();
+                    let expiration_date = *provision.expiration_date();
                     let expires_at = expiration_date
                         .to_xml_format()
                         .parse::<chrono::DateTime<chrono::Utc>>()
@@ -598,15 +589,13 @@ pub(crate) async fn run_installation(
                         let refresh_store = get_data_path().join("refresh_store");
                         if old_path != refresh_device.apps[pos].path
                             && old_path.starts_with(&refresh_store)
-                        {
-                            if let Err(e) = tokio::fs::remove_dir_all(&old_path).await {
+                            && let Err(e) = tokio::fs::remove_dir_all(&old_path).await {
                                 log::warn!(
                                     "Failed to delete old refresh copy at {:?}: {}",
                                     old_path,
                                     e
                                 );
                             }
-                        }
                     } else {
                         refresh_device.apps.push(refresh_app);
                     }

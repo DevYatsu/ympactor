@@ -80,18 +80,16 @@ impl Account {
             match response {
                 LoginState::NeedsDevice2FA => {
                     response = _self.send_2fa_to_devices().await?;
-                    if trusted_phone_numbers.is_empty() {
-                        if let Ok(extras) = _self.get_auth_extras().await {
+                    if trusted_phone_numbers.is_empty()
+                        && let Ok(extras) = _self.get_auth_extras().await {
                             trusted_phone_numbers = extras.trusted_phone_numbers;
                         }
-                    }
                 }
                 LoginState::Needs2FAVerification => {
-                    if trusted_phone_numbers.is_empty() {
-                        if let Ok(extras) = _self.get_auth_extras().await {
+                    if trusted_phone_numbers.is_empty()
+                        && let Ok(extras) = _self.get_auth_extras().await {
                             trusted_phone_numbers = extras.trusted_phone_numbers;
                         }
-                    }
                     let request = TwoFactorRequest {
                         method: TwoFactorMethod::Device,
                         trusted_phone_numbers: trusted_phone_numbers.clone(),
@@ -118,8 +116,8 @@ impl Account {
                     }
                 }
                 LoginState::NeedsSMS2FA => {
-                    if trusted_phone_numbers.is_empty() {
-                        if let Ok(extras) = _self.get_auth_extras().await {
+                    if trusted_phone_numbers.is_empty()
+                        && let Ok(extras) = _self.get_auth_extras().await {
                             trusted_phone_numbers = extras.trusted_phone_numbers;
                             // HTTP 201 from /auth means Apple already texted a code. Asking
                             // for another would invalidate it and leave the user with two
@@ -129,7 +127,6 @@ impl Account {
                                 continue;
                             }
                         }
-                    }
                     let id = trusted_phone_numbers.first().map(|p| p.id).unwrap_or(1);
                     response = _self.send_sms_2fa_to_devices(id).await?;
                 }

@@ -48,7 +48,7 @@ pub(crate) const CONTENT_MAX_WIDTH: f32 = 760.0;
 
 pub(crate) fn p_font() -> iced::Font {
     iced::Font {
-        family: iced::font::Family::Name("Inter".into()),
+        family: iced::font::Family::Name("Inter"),
         weight: iced::font::Weight::Normal,
         stretch: iced::font::Stretch::Normal,
         style: iced::font::Style::Normal,
@@ -57,7 +57,7 @@ pub(crate) fn p_font() -> iced::Font {
 
 pub(crate) fn mono_font() -> iced::Font {
     iced::Font {
-        family: iced::font::Family::Name("Hack".into()),
+        family: iced::font::Family::Name("Hack"),
         weight: iced::font::Weight::Normal,
         stretch: iced::font::Stretch::Normal,
         style: iced::font::Style::Normal,
@@ -66,7 +66,7 @@ pub(crate) fn mono_font() -> iced::Font {
 
 pub(crate) fn bold_font() -> iced::Font {
     iced::Font {
-        family: iced::font::Family::Name("Inter".into()),
+        family: iced::font::Family::Name("Inter"),
         weight: iced::font::Weight::Semibold,
         stretch: iced::font::Stretch::Normal,
         style: iced::font::Style::Normal,
@@ -78,7 +78,9 @@ pub(crate) fn bold_font() -> iced::Font {
 pub(crate) const DANGER: Color = color!(0xe5534b);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Default)]
 pub(crate) enum PlumeTheme {
+    #[default]
     PlumeDark,
 }
 
@@ -103,11 +105,6 @@ impl PlumeTheme {
     }
 }
 
-impl Default for PlumeTheme {
-    fn default() -> Self {
-        Self::PlumeDark
-    }
-}
 
 pub(crate) fn lighten(color: Color, amount: f32) -> Color {
     Color {

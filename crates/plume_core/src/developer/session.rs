@@ -159,7 +159,7 @@ impl DeveloperSession {
             _ => self.client.get(url).headers(headers.clone()),
         };
 
-        log::debug!("V1 Request to {}: {:?}", url, &body);
+        log::debug!("V1 Request to {}: {:?}", url, body);
 
         if let Some(body) = body {
             request_builder = request_builder.json(&body);

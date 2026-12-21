@@ -5,7 +5,7 @@ use rust_i18n::t;
 use crate::appearance;
 use crate::defaults::get_data_path;
 use crate::screen::components;
-use crate::screen::sensitive_text::{sensitive_text, Mask};
+use crate::screen::sensitive_text::{Mask, sensitive_text};
 use plume_utils::{Device, SignerAppReal};
 use std::collections::HashMap;
 
@@ -93,13 +93,9 @@ impl UtilitiesScreen {
                     std::thread::spawn(move || {
                         let rt = tokio::runtime::Runtime::new().unwrap();
                         let result = rt.block_on(async move {
-                            device
-                                .installed_apps()
-                                .await
-                                .map_err(|e| {
-                                    t!("utilities_error_load_apps", error = e.to_string())
-                                        .to_string()
-                                })
+                            device.installed_apps().await.map_err(|e| {
+                                t!("utilities_error_load_apps", error = e.to_string()).to_string()
+                            })
                         });
                         let _ = tx.send(result);
                     });
@@ -117,7 +113,9 @@ impl UtilitiesScreen {
                         Message::AppsLoaded,
                     )
                 } else {
-                    Task::done(Message::AppsLoaded(Err(t!("utilities_no_device").to_string())))
+                    Task::done(Message::AppsLoaded(Err(
+                        t!("utilities_no_device").to_string()
+                    )))
                 }
             }
             Message::AppsLoaded(result) => {
@@ -151,7 +149,7 @@ impl UtilitiesScreen {
                                 device
                                     .install_remote_pairing_record(
                                         &bundle_id,
-                                        &pairing_path,
+                                        pairing_path,
                                         get_data_path(),
                                     )
                                     .await
@@ -164,7 +162,7 @@ impl UtilitiesScreen {
                                     })
                             } else {
                                 device
-                                    .install_pairing_record(&bundle_id, &pairing_path)
+                                    .install_pairing_record(&bundle_id, pairing_path)
                                     .await
                                     .map_err(|e| {
                                         t!("utilities_error_install_pairing", error = e.to_string())
@@ -269,11 +267,10 @@ impl UtilitiesScreen {
         body = body.push(self.view_device_card());
 
         // Trust section (only when device present and not mac)
-        if let Some(ref device) = self.device {
-            if !device.is_mac {
+        if let Some(ref device) = self.device
+            && !device.is_mac {
                 body = body.push(self.view_trust_section());
             }
-        }
 
         // Pairing files section
         body = body.push(self.view_pairing_files_section());
@@ -314,7 +311,9 @@ impl UtilitiesScreen {
                 // Connection type from the usbmuxd device.
                 let conn_label = match &device.usbmuxd_device {
                     Some(d) => match &d.connection_type {
-                        idevice::usbmuxd::Connection::Usb => t!("devices_connection_usb").to_string(),
+                        idevice::usbmuxd::Connection::Usb => {
+                            t!("devices_connection_usb").to_string()
+                        }
                         idevice::usbmuxd::Connection::Network(_) => {
                             t!("devices_connection_wifi").to_string()
                         }
@@ -339,13 +338,9 @@ impl UtilitiesScreen {
                     .font(appearance::mono_font())
                     .size(appearance::FONT_CAPTION);
 
-                let header = row![
-                    name,
-                    container(text("")).width(Fill),
-                    status_pill,
-                ]
-                .spacing(appearance::SPACE_S)
-                .align_y(Alignment::Center);
+                let header = row![name, container(text("")).width(Fill), status_pill,]
+                    .spacing(appearance::SPACE_S)
+                    .align_y(Alignment::Center);
 
                 let conn_row = components::list_row(
                     None,
@@ -355,8 +350,7 @@ impl UtilitiesScreen {
                 );
 
                 let udid_row = row![
-                    text(t!("devices_udid"))
-                        .size(appearance::FONT_BODY),
+                    text(t!("devices_udid")).size(appearance::FONT_BODY),
                     container(text("")).width(Fill),
                     udid_text,
                     copy_btn,
@@ -366,13 +360,14 @@ impl UtilitiesScreen {
 
                 let content = column![
                     header,
-                    iced::widget::rule::horizontal(1)
-                        .style(|theme: &iced::Theme| iced::widget::rule::Style {
+                    iced::widget::rule::horizontal(1).style(|theme: &iced::Theme| {
+                        iced::widget::rule::Style {
                             color: appearance::border_color(theme),
                             radius: 0.0.into(),
                             fill_mode: iced::widget::rule::FillMode::Full,
                             snap: true,
-                        }),
+                        }
+                    }),
                     conn_row,
                     udid_row,
                 ]
@@ -431,9 +426,8 @@ impl UtilitiesScreen {
             t!("utilities_refresh_installed_apps").to_string()
         };
 
-        let can_refresh = self.device.is_some()
-            && !self.device.as_ref().unwrap().is_mac
-            && !self.loading;
+        let can_refresh =
+            self.device.is_some() && !self.device.as_ref().unwrap().is_mac && !self.loading;
 
         let refresh_btn = button(text(refresh_button_text))
             .on_press_maybe(if can_refresh {
@@ -453,8 +447,8 @@ impl UtilitiesScreen {
         let mut rows: Vec<Element<'_, Message>> = vec![refresh_row];
 
         // Apps list
-        if let Some(ref device) = self.device {
-            if !device.is_mac && !self.loading && self.installed_apps.is_empty() {
+        if let Some(ref device) = self.device
+            && !device.is_mac && !self.loading && self.installed_apps.is_empty() {
                 rows.push(
                     text(t!("utilities_no_supported_apps"))
                         .size(appearance::FONT_CAPTION)
@@ -464,7 +458,6 @@ impl UtilitiesScreen {
                         .into(),
                 );
             }
-        }
 
         if !self.installed_apps.is_empty() {
             for app in &self.installed_apps {
@@ -490,8 +483,8 @@ impl UtilitiesScreen {
             }
         }
 
-        let card_content = column![explanation, components::list(rows)]
-            .spacing(appearance::SPACE_S);
+        let card_content =
+            column![explanation, components::list(rows)].spacing(appearance::SPACE_S);
 
         components::section(
             t!("utilities_pairing_files_section").to_string(),

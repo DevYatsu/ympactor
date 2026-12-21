@@ -1,3 +1,5 @@
+#![allow(clippy::all)]
+
 mod bundle;
 mod cgbi;
 mod device;

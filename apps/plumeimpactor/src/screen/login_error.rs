@@ -59,11 +59,10 @@ pub(crate) fn classify(error: &str) -> LoginErrorKind {
     }
 
     // 6. Apple server error (5xx). Must come before Network: the 503 text contains "connect".
-    if let Some(code) = http_status(&lower) {
-        if (500..=599).contains(&code) {
+    if let Some(code) = http_status(&lower)
+        && (500..=599).contains(&code) {
             return LoginErrorKind::AppleUnavailable;
         }
-    }
 
     // 7. Anisette / device identity failure
     if has("anisette") || has("-36607") || has("provisioning") {
@@ -234,23 +233,40 @@ mod tests {
     #[test]
     fn classify_wrong_code() {
         assert_eq!(classify("Bad 2FA code"), LoginErrorKind::WrongCode);
-        assert_eq!(classify("Authentication error -21669"), LoginErrorKind::WrongCode);
+        assert_eq!(
+            classify("Authentication error -21669"),
+            LoginErrorKind::WrongCode
+        );
     }
 
     #[test]
     fn classify_wrong_credentials() {
         assert_eq!(
-            classify("Authentication SRP error -22406: Your Apple ID or password was entered incorrectly."),
+            classify(
+                "Authentication SRP error -22406: Your Apple ID or password was entered incorrectly."
+            ),
             LoginErrorKind::WrongCredentials
         );
-        assert_eq!(classify("Authentication SRP error -20101"), LoginErrorKind::WrongCredentials);
-        assert_eq!(classify("incorrect password"), LoginErrorKind::WrongCredentials);
+        assert_eq!(
+            classify("Authentication SRP error -20101"),
+            LoginErrorKind::WrongCredentials
+        );
+        assert_eq!(
+            classify("incorrect password"),
+            LoginErrorKind::WrongCredentials
+        );
     }
 
     #[test]
     fn classify_account_locked() {
-        assert_eq!(classify("Authentication error -20209"), LoginErrorKind::AccountLocked);
-        assert_eq!(classify("Authentication error -20283"), LoginErrorKind::AccountLocked);
+        assert_eq!(
+            classify("Authentication error -20209"),
+            LoginErrorKind::AccountLocked
+        );
+        assert_eq!(
+            classify("Authentication error -20283"),
+            LoginErrorKind::AccountLocked
+        );
         assert_eq!(classify("account is locked"), LoginErrorKind::AccountLocked);
         assert_eq!(classify("account disabled"), LoginErrorKind::AccountLocked);
     }
@@ -275,7 +291,9 @@ mod tests {
     #[test]
     fn classify_apple_unavailable_503() {
         assert_eq!(
-            classify("HTTP request error 503 Service Unavailable attempting to connect to https://gsa.apple.com/grandslam/GsService2"),
+            classify(
+                "HTTP request error 503 Service Unavailable attempting to connect to https://gsa.apple.com/grandslam/GsService2"
+            ),
             LoginErrorKind::AppleUnavailable
         );
     }
@@ -283,16 +301,27 @@ mod tests {
     #[test]
     fn classify_apple_unavailable_502() {
         assert_eq!(
-            classify("HTTP request error 502 Bad Gateway attempting to connect to https://gsa.apple.com/grandslam/GsService2"),
+            classify(
+                "HTTP request error 502 Bad Gateway attempting to connect to https://gsa.apple.com/grandslam/GsService2"
+            ),
             LoginErrorKind::AppleUnavailable
         );
     }
 
     #[test]
     fn classify_anisette_failed() {
-        assert_eq!(classify("Anisette error: provisioning failed"), LoginErrorKind::AnisetteFailed);
-        assert_eq!(classify("Anisette error -36607"), LoginErrorKind::AnisetteFailed);
-        assert_eq!(classify("provisioning server busy"), LoginErrorKind::AnisetteFailed);
+        assert_eq!(
+            classify("Anisette error: provisioning failed"),
+            LoginErrorKind::AnisetteFailed
+        );
+        assert_eq!(
+            classify("Anisette error -36607"),
+            LoginErrorKind::AnisetteFailed
+        );
+        assert_eq!(
+            classify("provisioning server busy"),
+            LoginErrorKind::AnisetteFailed
+        );
     }
 
     #[test]
@@ -308,7 +337,10 @@ mod tests {
 
     #[test]
     fn classify_unknown() {
-        assert_eq!(classify("something weird happened"), LoginErrorKind::Unknown);
+        assert_eq!(
+            classify("something weird happened"),
+            LoginErrorKind::Unknown
+        );
         assert_eq!(classify(""), LoginErrorKind::Unknown);
     }
 
@@ -316,7 +348,9 @@ mod tests {
     fn minus_22406_beats_network() {
         // The SRP error text contains "incorrectly" but must not fall through to Network.
         assert_eq!(
-            classify("Authentication SRP error -22406: Your Apple ID or password was entered incorrectly."),
+            classify(
+                "Authentication SRP error -22406: Your Apple ID or password was entered incorrectly."
+            ),
             LoginErrorKind::WrongCredentials
         );
     }
@@ -324,22 +358,24 @@ mod tests {
     #[test]
     fn http_status_parses_503() {
         assert_eq!(
-            http_status("HTTP request error 503 Service Unavailable attempting to connect to https://gsa.apple.com/grandslam/GsService2"),
+            http_status(
+                "HTTP request error 503 Service Unavailable attempting to connect to https://gsa.apple.com/grandslam/GsService2"
+            ),
             Some(503)
         );
     }
 
     #[test]
     fn http_status_parses_502() {
-        assert_eq!(
-            http_status("HTTP request error 502 Bad Gateway"),
-            Some(502)
-        );
+        assert_eq!(http_status("HTTP request error 502 Bad Gateway"), Some(502));
     }
 
     #[test]
     fn http_status_none_for_non_5xx() {
-        assert_eq!(http_status("HTTP request error 429 Too Many Requests"), None);
+        assert_eq!(
+            http_status("HTTP request error 429 Too Many Requests"),
+            None
+        );
         assert_eq!(http_status("no status here"), None);
     }
 
@@ -362,7 +398,12 @@ mod tests {
             assert!(!t.summary.is_empty(), "summary empty for {:?}", kind);
             assert!(!t.steps.is_empty(), "steps empty for {:?}", kind);
             // Every link must be anchored to a real step, else it would never be drawn.
-            assert_eq!(t.link.is_some(), t.link_step.is_some(), "link/link_step mismatch for {:?}", kind);
+            assert_eq!(
+                t.link.is_some(),
+                t.link_step.is_some(),
+                "link/link_step mismatch for {:?}",
+                kind
+            );
             if let Some(i) = t.link_step {
                 assert!(i < t.steps.len(), "link_step out of range for {:?}", kind);
             }
@@ -375,7 +416,11 @@ mod tests {
             LoginErrorKind::AppleUnavailable,
             "HTTP request error 503 Service Unavailable attempting to connect to https://gsa.apple.com/grandslam/GsService2",
         );
-        assert!(t.summary.contains("503"), "summary should contain 503: {}", t.summary);
+        assert!(
+            t.summary.contains("503"),
+            "summary should contain 503: {}",
+            t.summary
+        );
         assert!(t.offer_reset_anisette);
         assert!(t.link.is_some());
     }
@@ -383,6 +428,10 @@ mod tests {
     #[test]
     fn troubleshooting_apple_unavailable_without_code() {
         let t = troubleshooting(LoginErrorKind::AppleUnavailable, "some 5xx error");
-        assert!(t.summary.contains("an error"), "summary should contain 'an error': {}", t.summary);
+        assert!(
+            t.summary.contains("an error"),
+            "summary should contain 'an error': {}",
+            t.summary
+        );
     }
 }

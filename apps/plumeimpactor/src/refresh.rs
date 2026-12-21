@@ -332,7 +332,7 @@ impl RefreshDaemon {
                 .body(&format!(
                     "Started refreshing {} for {}",
                     app.name.as_deref().unwrap_or("???"),
-                    &refresh_device.name
+                    refresh_device.name
                 ))
                 .show()
                 .ok();
@@ -407,8 +407,7 @@ impl RefreshDaemon {
                 .await?;
         }
 
-        self.update_refresh_schedule(refresh_device, app)
-            .await?;
+        self.update_refresh_schedule(refresh_device, app).await?;
 
         log::info!("Successfully refreshed app at {:?}", app.path);
 
@@ -417,7 +416,7 @@ impl RefreshDaemon {
             .body(&format!(
                 "Successfully refreshed {} for {}",
                 app.name.as_deref().unwrap_or("???"),
-                &refresh_device.name
+                refresh_device.name
             ))
             .show()
             .ok();
@@ -530,7 +529,7 @@ impl RefreshDaemon {
         let provision = MobileProvision::load_with_path(&embedded_prov_path)
             .map_err(|e| format!("Failed to load mobile provision: {}", e))?;
 
-        let expiration_date = provision.expiration_date().clone();
+        let expiration_date = *provision.expiration_date();
         let expires_at = expiration_date
             .to_xml_format()
             .parse::<chrono::DateTime<chrono::Utc>>()
@@ -569,9 +568,7 @@ impl RefreshDaemon {
 /// An app is due when it is enabled, its scheduled refresh time has passed,
 /// and any backoff from a previous failure has elapsed.
 fn is_due(app: &plume_store::RefreshApp, now: DateTime<Utc>) -> bool {
-    app.enabled
-        && app.scheduled_refresh <= now
-        && app.next_attempt.map_or(true, |t| t <= now)
+    app.enabled && app.scheduled_refresh <= now && app.next_attempt.is_none_or(|t| t <= now)
 }
 
 pub fn spawn_refresh_daemon() -> (thread::JoinHandle<()>, ConnectedDevices) {

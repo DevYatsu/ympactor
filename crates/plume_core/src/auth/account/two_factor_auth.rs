@@ -27,7 +27,7 @@ impl Account {
             ));
         }
 
-        return Ok(LoginState::Needs2FAVerification);
+        Ok(LoginState::Needs2FAVerification)
     }
 
     pub async fn send_sms_2fa_to_devices(&self, phone_id: u32) -> Result<LoginState, Error> {
@@ -57,7 +57,7 @@ impl Account {
             ));
         }
 
-        return Ok(LoginState::NeedsSMS2FAVerification(body));
+        Ok(LoginState::NeedsSMS2FAVerification(body))
     }
 
     pub async fn get_auth_extras(&self) -> Result<AuthenticationExtras, Error> {
@@ -100,7 +100,10 @@ impl Account {
             .await?;
 
         let res: plist::Dictionary = plist::from_bytes(res.text().await?.as_bytes())?;
-        let status = res.get("Status").and_then(|s| s.as_dictionary()).unwrap_or(&res);
+        let status = res
+            .get("Status")
+            .and_then(|s| s.as_dictionary())
+            .unwrap_or(&res);
         log::info!(
             "2FA: verify device code -> ec {:?}, em {:?}",
             status.get("ec").and_then(|v| v.as_signed_integer()),
@@ -131,7 +134,10 @@ impl Account {
         if !status_code.is_success() {
             // Apple's error body explains why (wrong code, expired, locked); no secrets in it.
             let body = res.text().await.unwrap_or_default();
-            log::info!("2FA: verify SMS code -> HTTP {status_code}: {}", body.chars().take(400).collect::<String>());
+            log::info!(
+                "2FA: verify SMS code -> HTTP {status_code}: {}",
+                body.chars().take(400).collect::<String>()
+            );
             return Err(Error::Bad2faCode);
         }
         log::info!("2FA: verify SMS code -> HTTP {status_code}");

@@ -25,7 +25,7 @@ pub(crate) const FILE: &str = "\u{f15b}";
 
 pub(crate) fn icon_font() -> Font {
     Font {
-        family: font::Family::Name("plume_icons".into()),
+        family: font::Family::Name("plume_icons"),
         weight: font::Weight::Normal,
         stretch: font::Stretch::Normal,
         style: font::Style::Normal,

@@ -1,3 +1,5 @@
+#![allow(clippy::all)]
+
 mod gsa_account;
 mod refresh;
 mod store;

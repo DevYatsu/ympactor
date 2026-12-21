@@ -7,8 +7,8 @@
 //! `text` child and keeps its own state in the widget tree.
 
 use iced::advanced::layout::{self, Layout};
-use iced::advanced::widget::{self, tree, Tree, Widget};
-use iced::advanced::{mouse, renderer, Clipboard, Renderer as _, Shell};
+use iced::advanced::widget::{self, Tree, Widget, tree};
+use iced::advanced::{Clipboard, Renderer as _, Shell, mouse, renderer};
 use iced::widget::text::{self, Wrapping};
 use iced::{Color, Element, Event, Font, Length, Rectangle, Renderer, Size, Theme};
 
@@ -195,7 +195,12 @@ impl<M> Widget<M, Theme, Renderer> for SensitiveText {
         Size::new(Length::Shrink, Length::Shrink)
     }
 
-    fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) -> layout::Node {
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
         let revealed = tree.state.downcast_ref::<State>().revealed;
         let mut widget = self.text_widget(revealed);
         Widget::<(), Theme, Renderer>::layout(&mut widget, &mut tree.children[0], renderer, limits)
@@ -261,8 +266,8 @@ impl<M> Widget<M, Theme, Renderer> for SensitiveText {
     ) {
         // The inner text widget handles no events; a click anywhere on the
         // text toggles the reveal.
-        if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event {
-            if cursor.is_over(layout.bounds()) {
+        if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event
+            && cursor.is_over(layout.bounds()) {
                 let state = tree.state.downcast_mut::<State>();
                 state.revealed = !state.revealed;
                 shell.capture_event();
@@ -270,7 +275,6 @@ impl<M> Widget<M, Theme, Renderer> for SensitiveText {
                 shell.invalidate_layout();
                 shell.request_redraw();
             }
-        }
     }
 
     fn mouse_interaction(
@@ -324,10 +328,7 @@ mod tests {
 
     #[test]
     fn mask_email_without_at_falls_back_to_full() {
-        assert_eq!(
-            mask_email("00008110-000A29023A7A401E"),
-            "••••••••401E"
-        );
+        assert_eq!(mask_email("00008110-000A29023A7A401E"), "••••••••401E");
     }
 
     #[test]

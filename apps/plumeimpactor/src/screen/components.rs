@@ -14,19 +14,19 @@ fn page_header<'a, M: 'a>(
     subtitle: Option<String>,
     actions: Vec<Element<'a, M>>,
 ) -> Element<'a, M> {
-    let mut title_col = column![text(title)
-        .font(appearance::bold_font())
-        .size(appearance::FONT_TITLE)]
+    let mut title_col = column![
+        text(title)
+            .font(appearance::bold_font())
+            .size(appearance::FONT_TITLE)
+    ]
     .spacing(appearance::SPACE_XS);
 
     if let Some(subtitle) = subtitle {
-        title_col = title_col.push(
-            text(subtitle)
-                .size(appearance::FONT_CAPTION)
-                .style(|theme: &Theme| text::Style {
-                    color: Some(appearance::muted_text(theme)),
-                }),
-        );
+        title_col = title_col.push(text(subtitle).size(appearance::FONT_CAPTION).style(
+            |theme: &Theme| text::Style {
+                color: Some(appearance::muted_text(theme)),
+            },
+        ));
     }
 
     row![
@@ -53,13 +53,17 @@ pub fn page<'a, M: 'a>(
     // the content column centered instead of left-aligned. The right padding
     // keeps the floating scrollbar off the content.
     let content = container(
-        container(column![header, body].width(Fill).spacing(appearance::SPACE_L))
-            .width(Fill)
-            .max_width(appearance::CONTENT_MAX_WIDTH)
-            .padding(iced::Padding {
-                right: appearance::SCROLLBAR_GUTTER,
-                ..iced::Padding::new(appearance::SPACE_XL)
-            }),
+        container(
+            column![header, body]
+                .width(Fill)
+                .spacing(appearance::SPACE_L),
+        )
+        .width(Fill)
+        .max_width(appearance::CONTENT_MAX_WIDTH)
+        .padding(iced::Padding {
+            right: appearance::SCROLLBAR_GUTTER,
+            ..iced::Padding::new(appearance::SPACE_XL)
+        }),
     )
     .center_x(Fill);
 
@@ -149,13 +153,11 @@ pub fn list_row_widget<'a, M: 'a>(
 
     let mut title_col = column![title].spacing(appearance::SPACE_XS);
     if let Some(subtitle) = subtitle {
-        title_col = title_col.push(
-            text(subtitle)
-                .size(appearance::FONT_CAPTION)
-                .style(|theme: &Theme| text::Style {
-                    color: Some(appearance::muted_text(theme)),
-                }),
-        );
+        title_col = title_col.push(text(subtitle).size(appearance::FONT_CAPTION).style(
+            |theme: &Theme| text::Style {
+                color: Some(appearance::muted_text(theme)),
+            },
+        ));
     }
 
     let mut children: Vec<Element<'a, M>> = Vec::new();
@@ -175,11 +177,15 @@ pub fn list_row_widget<'a, M: 'a>(
         Length::Fixed(48.0)
     };
 
-    container(row(children).spacing(appearance::SPACE_M).align_y(Alignment::Center))
-        .width(Fill)
-        .height(height)
-        .align_y(Alignment::Center)
-        .into()
+    container(
+        row(children)
+            .spacing(appearance::SPACE_M)
+            .align_y(Alignment::Center),
+    )
+    .width(Fill)
+    .height(height)
+    .align_y(Alignment::Center)
+    .into()
 }
 
 /// A list of rows with a thin divider between each pair. Wrap in [`card`] for
@@ -345,10 +351,9 @@ pub fn nav_item<'a, M: Clone + 'a>(
         .style(move |theme: &Theme, status: button::Status| {
             let palette = theme.palette();
             let (background, text_color) = match status {
-                button::Status::Disabled => (
-                    iced::Color::TRANSPARENT,
-                    appearance::muted_text(theme),
-                ),
+                button::Status::Disabled => {
+                    (iced::Color::TRANSPARENT, appearance::muted_text(theme))
+                }
                 _ if selected => (palette.primary.scale_alpha(0.14), palette.primary),
                 button::Status::Hovered | button::Status::Pressed => {
                     (palette.text.scale_alpha(0.06), palette.text)
@@ -381,32 +386,34 @@ pub fn modal<'a, M: 'a>(content: Element<'a, M>) -> Element<'a, M> {
             .style(appearance::s_scrollable)
             .height(iced::Length::Shrink),
     )
-        .padding(appearance::SPACE_L)
-        .max_width(460.0)
-        .style(|theme: &Theme| container::Style {
-            background: Some(iced::Background::Color(appearance::surface_card(theme))),
-            border: iced::Border {
-                width: 1.0,
-                color: appearance::border_color(theme),
-                radius: appearance::RADIUS_L.into(),
-            },
-            ..Default::default()
-        });
+    .padding(appearance::SPACE_L)
+    .max_width(460.0)
+    .style(|theme: &Theme| container::Style {
+        background: Some(iced::Background::Color(appearance::surface_card(theme))),
+        border: iced::Border {
+            width: 1.0,
+            color: appearance::border_color(theme),
+            radius: appearance::RADIUS_L.into(),
+        },
+        ..Default::default()
+    });
 
     // `opaque` makes the backdrop swallow clicks so the UI behind the dialog stays inert.
-    opaque(container(card)
-        .width(Fill)
-        .height(Fill)
-        .center(Fill)
-        .style(|_theme: &Theme| container::Style {
-            background: Some(iced::Background::Color(iced::Color {
-                r: 0.0,
-                g: 0.0,
-                b: 0.0,
-                a: 0.45,
-            })),
-            ..Default::default()
-        }))
+    opaque(
+        container(card)
+            .width(Fill)
+            .height(Fill)
+            .center(Fill)
+            .style(|_theme: &Theme| container::Style {
+                background: Some(iced::Background::Color(iced::Color {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a: 0.45,
+                })),
+                ..Default::default()
+            }),
+    )
 }
 
 /// A confirmation dialog built on [`modal`].
@@ -425,9 +432,13 @@ pub fn confirm_dialog<'a, M: Clone + 'a>(
     let body_text = text(body);
 
     let confirm_button = if destructive {
-        button(text(confirm_label)).on_press(on_confirm).style(appearance::d_button)
+        button(text(confirm_label))
+            .on_press(on_confirm)
+            .style(appearance::d_button)
     } else {
-        button(text(confirm_label)).on_press(on_confirm).style(appearance::p_button)
+        button(text(confirm_label))
+            .on_press(on_confirm)
+            .style(appearance::p_button)
     };
 
     let actions = row![
@@ -565,7 +576,11 @@ pub fn help<'a, M: 'a>(text_content: String) -> Element<'a, M> {
 }
 
 /// A labeled field: label on top, control in the middle, optional helper text below.
-pub fn field<'a, M: 'a>(label: String, helper: Option<String>, control: Element<'a, M>) -> Element<'a, M> {
+pub fn field<'a, M: 'a>(
+    label: String,
+    helper: Option<String>,
+    control: Element<'a, M>,
+) -> Element<'a, M> {
     let mut col = iced::widget::Column::new()
         .push(text(label).size(appearance::FONT_CAPTION))
         .push(control)

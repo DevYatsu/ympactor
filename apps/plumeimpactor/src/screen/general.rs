@@ -47,7 +47,7 @@ impl GeneralScreen {
                 Task::none()
             }
             Message::OpenFileDialog => {
-                return Task::perform(
+                Task::perform(
                     async {
                         rfd::AsyncFileDialog::new()
                             .add_filter(t!("ipa"), &["ipa", "tipa"])
@@ -57,7 +57,7 @@ impl GeneralScreen {
                             .map(|file| file.path().to_path_buf())
                     },
                     Message::FileSelected,
-                );
+                )
             }
             Message::FileSelected(path) => {
                 if let Some(path) = path {
@@ -67,9 +67,8 @@ impl GeneralScreen {
                             return Task::done(Message::NavigateToInstaller(package));
                         }
                         Err(e) => {
-                            self.error = Some(
-                                t!("home_invalid_file", reason = e.to_string()).to_string(),
-                            );
+                            self.error =
+                                Some(t!("home_invalid_file", reason = e.to_string()).to_string());
                         }
                     }
                 }
@@ -77,7 +76,7 @@ impl GeneralScreen {
             }
             Message::FilesDropped(paths) => {
                 self.is_hovering = false;
-                for path in paths {
+                if let Some(path) = paths.into_iter().next() {
                     let ext = path.extension().and_then(|e| e.to_str());
                     if ext == Some("ipa") || ext == Some("tipa") {
                         match Package::new(path) {
@@ -93,10 +92,7 @@ impl GeneralScreen {
                             }
                         }
                     } else {
-                        let name = path
-                            .file_name()
-                            .and_then(|n| n.to_str())
-                            .unwrap_or("file");
+                        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
                         self.error = Some(t!("home_unsupported_file", name = name).to_string());
                         return Task::none();
                     }
@@ -191,26 +187,23 @@ impl GeneralScreen {
             Some(name) => t!("home_ready", device = name).to_string(),
             None => t!("home_no_device").to_string(),
         };
-        let readiness_line: Element<'_, Message> = container(
-            text(readiness_text)
-                .size(appearance::FONT_CAPTION)
-                .style(|theme: &Theme| text::Style {
+        let readiness_line: Element<'_, Message> =
+            container(text(readiness_text).size(appearance::FONT_CAPTION).style(
+                |theme: &Theme| text::Style {
                     color: Some(appearance::muted_text(theme)),
-                }),
-        )
-        .width(Fill)
-        .align_x(Center)
-        .into();
+                },
+            ))
+            .width(Fill)
+            .align_x(Center)
+            .into();
 
         let footer_links: Element<'_, Message> = container(
             row![
-                button(
-                    text(t!("star_us"))
-                        .size(appearance::FONT_CAPTION)
-                        .style(|theme: &Theme| text::Style {
-                            color: Some(appearance::muted_text(theme)),
-                        }),
-                )
+                button(text(t!("star_us")).size(appearance::FONT_CAPTION).style(
+                    |theme: &Theme| text::Style {
+                        color: Some(appearance::muted_text(theme)),
+                    }
+                ),)
                 .on_press(Message::OpenGitHub)
                 .style(iced::widget::button::text),
             ]

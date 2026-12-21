@@ -1,6 +1,4 @@
-use iced::widget::{
-    button, checkbox, column, container, image, pick_list, row, text, text_input,
-};
+use iced::widget::{button, checkbox, column, container, image, pick_list, row, text, text_input};
 use iced::{Alignment, Center, Element, Fill, Task, Theme};
 use plume_utils::{Package, PlistInfoTrait, SignerInstallMode, SignerMode, SignerOptions};
 use rust_i18n::t;
@@ -227,14 +225,13 @@ impl PackageScreen {
 
                     SelectionKind::Bundle => {
                         for path in paths {
-                            if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-                                if ["framework", "bundle", "appex"].contains(&ext) {
+                            if let Some(ext) = path.extension().and_then(|e| e.to_str())
+                                && ["framework", "bundle", "appex"].contains(&ext) {
                                     match &mut self.options.tweaks {
                                         Some(tweaks) => tweaks.push(path),
                                         None => self.options.tweaks = Some(vec![path]),
                                     }
                                 }
-                            }
                         }
                     }
                     SelectionKind::Image => {
@@ -256,11 +253,10 @@ impl PackageScreen {
                 Task::none()
             }
             Message::RemoveTweak(index) => {
-                if let Some(tweaks) = &mut self.options.tweaks {
-                    if index < tweaks.len() {
+                if let Some(tweaks) = &mut self.options.tweaks
+                    && index < tweaks.len() {
                         tweaks.remove(index);
                     }
-                }
                 Task::none()
             }
             Message::SetCustomIcon => Task::perform(
@@ -372,12 +368,10 @@ impl PackageScreen {
             .or(self.package_icon_handle.as_ref());
 
         let icon: Element<'_, Message> = match handle {
-            Some(handle) => {
-                container(image(handle.clone()).width(ICON_SIZE).height(ICON_SIZE))
-                    .width(ICON_SIZE)
-                    .height(ICON_SIZE)
-                    .into()
-            }
+            Some(handle) => container(image(handle.clone()).width(ICON_SIZE).height(ICON_SIZE))
+                .width(ICON_SIZE)
+                .height(ICON_SIZE)
+                .into(),
             None => container(
                 text(t!("options_no_icon"))
                     .size(appearance::FONT_CAPTION)
@@ -467,11 +461,9 @@ impl PackageScreen {
 
         let bundle_id_field = match validate_bundle_id(id_value) {
             Ok(()) => bundle_id_field,
-            Err(err) => {
-                column![bundle_id_field, error_text(bundle_id_error_message(err)),]
-                    .spacing(appearance::SPACE_XS)
-                    .into()
-            }
+            Err(err) => column![bundle_id_field, error_text(bundle_id_error_message(err)),]
+                .spacing(appearance::SPACE_XS)
+                .into(),
         };
 
         let version_field = components::field(
@@ -506,12 +498,10 @@ impl PackageScreen {
             .or(self.package_icon_handle.as_ref());
 
         let preview: Element<'_, Message> = match handle {
-            Some(handle) => {
-                container(image(handle.clone()).width(ICON_SIZE).height(ICON_SIZE))
-                    .width(ICON_SIZE)
-                    .height(ICON_SIZE)
-                    .into()
-            }
+            Some(handle) => container(image(handle.clone()).width(ICON_SIZE).height(ICON_SIZE))
+                .width(ICON_SIZE)
+                .height(ICON_SIZE)
+                .into(),
             None => container(
                 text(t!("options_no_icon"))
                     .size(appearance::FONT_CAPTION)
@@ -617,13 +607,10 @@ impl PackageScreen {
 
     fn view_advanced_section(&self) -> Element<'_, Message> {
         let arrow = if self.show_advanced { "▾" } else { "▸" };
-        let header = button(text(format!(
-            "{arrow} {}",
-            t!("options_section_advanced")
-        )))
-        .on_press(Message::ToggleAdvanced)
-        .style(appearance::s_button)
-        .width(Fill);
+        let header = button(text(format!("{arrow} {}", t!("options_section_advanced"))))
+            .on_press(Message::ToggleAdvanced)
+            .style(appearance::s_button)
+            .width(Fill);
 
         let mut section = column![header].spacing(appearance::SPACE_M).width(Fill);
         if self.show_advanced {
@@ -814,10 +801,9 @@ impl PackageScreen {
                 .and_then(|n| n.to_str())
                 .map(str::to_string);
 
-            let title =
-                ent_name
-                    .clone()
-                    .unwrap_or_else(|| t!("options_no_entitlements").to_string());
+            let title = ent_name
+                .clone()
+                .unwrap_or_else(|| t!("options_no_entitlements").to_string());
 
             let mut actions = row![
                 button(text(t!("options_choose")))
@@ -835,7 +821,12 @@ impl PackageScreen {
                 );
             }
 
-            components::card(components::list_row(None, title, None, Some(actions.into())))
+            components::card(components::list_row(
+                None,
+                title,
+                None,
+                Some(actions.into()),
+            ))
         };
 
         components::section(t!("options_entitlements").to_string(), content)
@@ -1015,7 +1006,7 @@ fn icon_handle_from_image(image: ::image::DynamicImage) -> Option<image::Handle>
         Transform::identity(),
     );
 
-    for (pixel, coverage) in pixels.chunks_exact_mut(4).zip(mask.data()) {
+    for (pixel, coverage) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(mask.data()) {
         pixel[3] = ((u16::from(pixel[3]) * u16::from(*coverage) + 127) / 255) as u8;
     }
 

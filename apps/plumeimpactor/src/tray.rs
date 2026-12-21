@@ -1,5 +1,5 @@
-use std::collections::HashMap;
 use rust_i18n::t;
+use std::collections::HashMap;
 use tray_icon::{
     Icon, TrayIcon, TrayIconBuilder,
     menu::{Menu, MenuId, MenuItem, PredefinedMenuItem, Submenu},
@@ -19,7 +19,7 @@ pub(crate) fn build_tray_icon(menu: &Menu) -> TrayIcon {
 fn load_icon() -> Icon {
     #[cfg(target_os = "windows")]
     let bytes = include_bytes!("./tray_colored.png");
-    #[cfg(all(not(target_os = "windows")))]
+    #[cfg(not(target_os = "windows"))]
     let bytes = include_bytes!("./tray.png");
     let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
         .expect("Failed to load icon bytes")
@@ -47,9 +47,9 @@ pub(crate) struct ImpactorTray {
 impl ImpactorTray {
     pub(crate) fn new() -> Self {
         let tray_menu = Menu::new();
-        let show_item = MenuItem::new(t!("tray_open").to_string(), true, None);
+        let show_item = MenuItem::new(&t!("tray_open"), true, None);
         let quit_item = MenuItem::new(
-            t!("tray_quit", app = crate::APP_DISPLAY_NAME).to_string(),
+            &t!("tray_quit", app = crate::APP_DISPLAY_NAME),
             true,
             None,
         );
@@ -74,7 +74,7 @@ impl ImpactorTray {
 
     pub(crate) fn update_refresh_apps(&mut self, store: &plume_store::AccountStore) {
         let new_menu = Menu::new();
-        let show_item = MenuItem::new(t!("tray_open").to_string(), true, None);
+        let show_item = MenuItem::new(&t!("tray_open"), true, None);
 
         let mut action_map = HashMap::new();
         action_map.insert(show_item.id().clone(), TrayAction::Show);
@@ -85,7 +85,7 @@ impl ImpactorTray {
         let has_apps = store.refreshes().values().any(|d| !d.apps.is_empty());
 
         if has_apps {
-            let refresh_submenu = Submenu::new(t!("tray_auto_refresh_apps").to_string(), true);
+            let refresh_submenu = Submenu::new(&t!("tray_auto_refresh_apps"), true);
 
             for (udid, refresh_device) in store.refreshes() {
                 if refresh_device.apps.is_empty() {
@@ -108,13 +108,13 @@ impl ImpactorTray {
                             "tray_app_next",
                             app = app.name.clone().unwrap_or("???".to_string()),
                             scheduled = scheduled
-                        )
-                        .to_string(),
+                        ),
                         true,
                     );
 
-                    let refresh_item = MenuItem::new(t!("tray_refresh_now").to_string(), true, None);
-                    let forget_item = MenuItem::new(t!("tray_forget_app").to_string(), true, None);
+                    let refresh_item =
+                        MenuItem::new(&t!("tray_refresh_now"), true, None);
+                    let forget_item = MenuItem::new(&t!("tray_forget_app"), true, None);
 
                     action_map.insert(
                         refresh_item.id().clone(),
@@ -145,7 +145,7 @@ impl ImpactorTray {
         }
 
         let quit_item = MenuItem::new(
-            t!("tray_quit", app = crate::APP_DISPLAY_NAME).to_string(),
+            &t!("tray_quit", app = crate::APP_DISPLAY_NAME),
             true,
             None,
         );
@@ -159,7 +159,7 @@ impl ImpactorTray {
         self.action_map = action_map;
 
         if let Some(tray_icon) = &mut self.icon {
-            let _ = tray_icon.set_menu(Some(Box::new(self.menu.clone())));
+            tray_icon.set_menu(Some(Box::new(self.menu.clone())));
         }
     }
 

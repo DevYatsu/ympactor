@@ -7,7 +7,7 @@ use rust_i18n::t;
 
 use crate::appearance;
 use crate::screen::components;
-use crate::screen::sensitive_text::{sensitive_text, Mask};
+use crate::screen::sensitive_text::{Mask, sensitive_text};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Team {
@@ -200,7 +200,9 @@ impl SettingsScreen {
                     let teams_error = self.teams_errors.get(*email).cloned();
 
                     if let Some(ref err) = teams_error {
-                        subtitle = Some(t!("settings_couldnt_load_teams", error = err.clone()).to_string());
+                        subtitle = Some(
+                            t!("settings_couldnt_load_teams", error = err.clone()).to_string(),
+                        );
                     } else {
                         let current_team = if !team_id.is_empty() {
                             teams.iter().find(|t| t.id == *team_id).cloned()
@@ -223,7 +225,9 @@ impl SettingsScreen {
                         .on_open(Message::FetchTeams(email.to_string()))
                         .style(appearance::s_pick_list);
 
-                        let mut team_control = row![].spacing(appearance::SPACE_M).align_y(iced::Alignment::Center);
+                        let mut team_control = row![]
+                            .spacing(appearance::SPACE_M)
+                            .align_y(iced::Alignment::Center);
                         if !team_id.is_empty() {
                             team_control = team_control.push(
                                 sensitive_text(team_id.to_string(), Mask::Blur)
@@ -327,8 +331,7 @@ impl SettingsScreen {
         let auto_start_enabled = crate::startup::auto_start_enabled();
 
         // The row title already names the setting.
-        let auto_start_checkbox = checkbox(auto_start_enabled)
-            .on_toggle(Message::ToggleAutoStart);
+        let auto_start_checkbox = checkbox(auto_start_enabled).on_toggle(Message::ToggleAutoStart);
 
         let auto_start_row = components::list_row(
             None,

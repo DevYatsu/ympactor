@@ -87,45 +87,99 @@ mod tests {
 
     #[test]
     fn classify_session_expired() {
-        assert_eq!(classify("Session expired, please sign in again"), InstallErrorKind::SessionExpired);
-        assert_eq!(classify("Error: unauthorized"), InstallErrorKind::SessionExpired);
-        assert_eq!(classify("HTTP 401 Unauthorized"), InstallErrorKind::SessionExpired);
-        assert_eq!(classify("token is invalid"), InstallErrorKind::SessionExpired);
-        assert_eq!(classify("failed to authenticate"), InstallErrorKind::SessionExpired);
+        assert_eq!(
+            classify("Session expired, please sign in again"),
+            InstallErrorKind::SessionExpired
+        );
+        assert_eq!(
+            classify("Error: unauthorized"),
+            InstallErrorKind::SessionExpired
+        );
+        assert_eq!(
+            classify("HTTP 401 Unauthorized"),
+            InstallErrorKind::SessionExpired
+        );
+        assert_eq!(
+            classify("token is invalid"),
+            InstallErrorKind::SessionExpired
+        );
+        assert_eq!(
+            classify("failed to authenticate"),
+            InstallErrorKind::SessionExpired
+        );
     }
 
     #[test]
     fn classify_device_locked() {
         assert_eq!(classify("Device is locked"), InstallErrorKind::DeviceLocked);
-        assert_eq!(classify("passwordprotected device"), InstallErrorKind::DeviceLocked);
-        assert_eq!(classify("Password Protected"), InstallErrorKind::DeviceLocked);
+        assert_eq!(
+            classify("passwordprotected device"),
+            InstallErrorKind::DeviceLocked
+        );
+        assert_eq!(
+            classify("Password Protected"),
+            InstallErrorKind::DeviceLocked
+        );
     }
 
     #[test]
     fn classify_device_disconnected() {
-        assert_eq!(classify("Device disconnected"), InstallErrorKind::DeviceDisconnected);
-        assert_eq!(classify("No device connected"), InstallErrorKind::DeviceDisconnected);
-        assert_eq!(classify("device not found"), InstallErrorKind::DeviceDisconnected);
-        assert_eq!(classify("connection refused"), InstallErrorKind::DeviceDisconnected);
-        assert_eq!(classify("broken pipe"), InstallErrorKind::DeviceDisconnected);
+        assert_eq!(
+            classify("Device disconnected"),
+            InstallErrorKind::DeviceDisconnected
+        );
+        assert_eq!(
+            classify("No device connected"),
+            InstallErrorKind::DeviceDisconnected
+        );
+        assert_eq!(
+            classify("device not found"),
+            InstallErrorKind::DeviceDisconnected
+        );
+        assert_eq!(
+            classify("connection refused"),
+            InstallErrorKind::DeviceDisconnected
+        );
+        assert_eq!(
+            classify("broken pipe"),
+            InstallErrorKind::DeviceDisconnected
+        );
     }
 
     #[test]
     fn classify_app_id_limit() {
-        assert_eq!(classify("App ID limit reached"), InstallErrorKind::AppIdLimit);
-        assert_eq!(classify("Maximum app id count exceeded"), InstallErrorKind::AppIdLimit);
-        assert_eq!(classify("maximum number of app ids reached"), InstallErrorKind::AppIdLimit);
+        assert_eq!(
+            classify("App ID limit reached"),
+            InstallErrorKind::AppIdLimit
+        );
+        assert_eq!(
+            classify("Maximum app id count exceeded"),
+            InstallErrorKind::AppIdLimit
+        );
+        assert_eq!(
+            classify("maximum number of app ids reached"),
+            InstallErrorKind::AppIdLimit
+        );
     }
 
     #[test]
     fn classify_certificate_limit() {
-        assert_eq!(classify("Certificate limit reached"), InstallErrorKind::CertificateLimit);
-        assert_eq!(classify("Maximum certificates exceeded"), InstallErrorKind::CertificateLimit);
+        assert_eq!(
+            classify("Certificate limit reached"),
+            InstallErrorKind::CertificateLimit
+        );
+        assert_eq!(
+            classify("Maximum certificates exceeded"),
+            InstallErrorKind::CertificateLimit
+        );
     }
 
     #[test]
     fn classify_unknown() {
-        assert_eq!(classify("something weird happened"), InstallErrorKind::Unknown);
+        assert_eq!(
+            classify("something weird happened"),
+            InstallErrorKind::Unknown
+        );
         assert_eq!(classify(""), InstallErrorKind::Unknown);
     }
 

@@ -41,7 +41,7 @@ pub(crate) fn default_window_settings() -> window::Settings {
         resizable: true,
         min_size: Some(iced::Size::new(780.0, 540.0)),
         icon: Some(load_window_icon()),
-        platform_specific: platform_specific,
+        platform_specific,
         ..Default::default()
     }
 }
@@ -61,9 +61,7 @@ pub fn get_data_path() -> PathBuf {
     let base = if cfg!(windows) {
         env::var("APPDATA").unwrap()
     } else {
-        env::var("XDG_CONFIG_HOME").unwrap_or_else(|_| {
-            env::var("HOME").unwrap() + "/.config"
-        })
+        env::var("XDG_CONFIG_HOME").unwrap_or_else(|_| env::var("HOME").unwrap() + "/.config")
     };
 
     let dir = Path::new(&base).join("PlumeImpactor");

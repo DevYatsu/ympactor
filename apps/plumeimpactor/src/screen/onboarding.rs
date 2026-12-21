@@ -110,11 +110,10 @@ impl OnboardingScreen {
                         let first_team_id = teams.first().map(|t| t.id.clone());
                         self.teams = teams;
                         self.teams_error = None;
-                        if self.teams.len() == 1 {
-                            if let Some(id) = first_team_id {
+                        if self.teams.len() == 1
+                            && let Some(id) = first_team_id {
                                 self.selected_team_id = Some(id);
                             }
-                        }
                     }
                     Err(e) => {
                         self.teams_error = Some(e);
@@ -150,15 +149,11 @@ impl OnboardingScreen {
         if let Some(n) = step_indicator {
             card_content = card_content.push(
                 container(
-                    text(t!(
-                        "onboarding_step_indicator",
-                        current = n,
-                        total = 3
-                    ))
-                    .size(appearance::FONT_CAPTION)
-                    .style(|theme: &iced::Theme| text::Style {
-                        color: Some(appearance::muted_text(theme)),
-                    }),
+                    text(t!("onboarding_step_indicator", current = n, total = 3))
+                        .size(appearance::FONT_CAPTION)
+                        .style(|theme: &iced::Theme| text::Style {
+                            color: Some(appearance::muted_text(theme)),
+                        }),
                 )
                 .width(Fill)
                 .align_x(Alignment::Center),
@@ -171,15 +166,11 @@ impl OnboardingScreen {
 
         // Center the card both horizontally and vertically in the full-window layout.
         // The max_width caps the card at ~440px for readability.
-        container(
-            container(card)
-                .max_width(440.0)
-                .width(Fill),
-        )
-        .width(Fill)
-        .height(Fill)
-        .center(Fill)
-        .into()
+        container(container(card).max_width(440.0).width(Fill))
+            .width(Fill)
+            .height(Fill)
+            .center(Fill)
+            .into()
     }
 
     fn view_welcome(&self) -> Element<'_, Message> {
@@ -206,15 +197,14 @@ impl OnboardingScreen {
 
     fn view_signin(&self) -> Element<'_, Message> {
         // Back lives in the form's button row so it lines up with Next.
-        let back_label = (!self.login_form.is_logging_in())
-            .then(|| t!("onboarding_back").to_string());
+        let back_label =
+            (!self.login_form.is_logging_in()).then(|| t!("onboarding_back").to_string());
         self.login_form.view(back_label).map(Message::Login)
     }
 
     fn view_team(&self) -> Element<'_, Message> {
         if self.teams_loading {
-            return container(text(t!("onboarding_loading_teams")))
-                .into();
+            return container(text(t!("onboarding_loading_teams"))).into();
         }
 
         if let Some(ref error) = self.teams_error {
@@ -222,10 +212,7 @@ impl OnboardingScreen {
                 .on_press(Message::RetryTeams)
                 .style(appearance::s_button);
             return column![
-                components::copyable_error(
-                    error.clone(),
-                    appearance::FONT_BODY,
-                ),
+                components::copyable_error(error.clone(), appearance::FONT_BODY,),
                 retry,
             ]
             .spacing(appearance::SPACE_M)
@@ -258,14 +245,10 @@ impl OnboardingScreen {
             .on_press_maybe(self.selected_team_id.clone().map(Message::ContinueTeam))
             .style(appearance::p_button);
 
-        column![
-            team_buttons,
-            helper,
-            continue_button,
-        ]
-        .spacing(appearance::SPACE_M)
-        .align_x(Alignment::Center)
-        .into()
+        column![team_buttons, helper, continue_button,]
+            .spacing(appearance::SPACE_M)
+            .align_x(Alignment::Center)
+            .into()
     }
 
     fn view_device(&self, device: Option<&Device>) -> Element<'_, Message> {
@@ -281,10 +264,11 @@ impl OnboardingScreen {
         .spacing(appearance::SPACE_S);
 
         let status_line = match device {
-            None => text(t!("onboarding_waiting_device"))
-                .style(|theme: &iced::Theme| text::Style {
+            None => {
+                text(t!("onboarding_waiting_device")).style(|theme: &iced::Theme| text::Style {
                     color: Some(appearance::muted_text(theme)),
-                }),
+                })
+            }
             Some(d) => text(t!("onboarding_found_device", name = d.name.clone())),
         };
 
@@ -310,19 +294,17 @@ impl OnboardingScreen {
         if let Some(ref result) = self.pair_result {
             match result {
                 Ok(()) => {
-                    status_extra = status_extra.push(
-                        text(t!("onboarding_pair_success")).style(|theme: &iced::Theme| text::Style {
+                    status_extra = status_extra.push(text(t!("onboarding_pair_success")).style(
+                        |theme: &iced::Theme| text::Style {
                             color: Some(theme.palette().success),
-                        }),
-                    );
+                        },
+                    ));
                 }
                 Err(e) => {
-                    status_extra = status_extra.push(
-                        components::copyable_error(
-                            t!("onboarding_pair_error", error = e.clone()).to_string(),
-                            appearance::FONT_BODY,
-                        ),
-                    );
+                    status_extra = status_extra.push(components::copyable_error(
+                        t!("onboarding_pair_error", error = e.clone()).to_string(),
+                        appearance::FONT_BODY,
+                    ));
                 }
             }
         }
@@ -339,8 +321,7 @@ impl OnboardingScreen {
         .spacing(appearance::SPACE_S)
         .align_y(Alignment::Center);
 
-        let mut content = column![heading, checklist, status_line]
-            .spacing(appearance::SPACE_M);
+        let mut content = column![heading, checklist, status_line].spacing(appearance::SPACE_M);
 
         if let Some(tb) = trust_button {
             content = content.push(tb);

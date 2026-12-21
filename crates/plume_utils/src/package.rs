@@ -131,7 +131,7 @@ impl Package {
             .find(|p| p.is_dir() && p.extension().and_then(|e| e.to_str()) == Some("app"))
             .ok_or_else(|| Error::PackageInfoPlistMissing)?;
 
-        Ok(Bundle::new(app_dir)?)
+        Bundle::new(app_dir)
     }
 
     pub fn get_archive_based_on_path(&self, path: &PathBuf) -> Result<PathBuf, Error> {
@@ -323,8 +323,13 @@ pub fn bundle_icon_png(bundle_dir: &std::path::Path) -> Option<Vec<u8>> {
         if !icon_names.iter().any(|name| file_name.starts_with(name)) {
             continue;
         }
-        let Ok(metadata) = entry.metadata() else { continue };
-        if best.as_ref().is_none_or(|(best_len, _)| metadata.len() > *best_len) {
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if best
+            .as_ref()
+            .is_none_or(|(best_len, _)| metadata.len() > *best_len)
+        {
             best = Some((metadata.len(), path));
         }
     }

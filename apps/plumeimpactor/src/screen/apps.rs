@@ -25,19 +25,17 @@ pub fn app_status(app: &RefreshApp, now: DateTime<Utc>) -> AppStatus {
     if !app.enabled {
         return AppStatus::Paused;
     }
-    if let Some(expires_at) = app.expires_at {
-        if expires_at < now {
+    if let Some(expires_at) = app.expires_at
+        && expires_at < now {
             return AppStatus::Expired;
         }
-    }
     if app.failure_count > 0 {
         return AppStatus::RefreshFailed;
     }
-    if let Some(expires_at) = app.expires_at {
-        if expires_at <= now + chrono::Duration::hours(48) {
+    if let Some(expires_at) = app.expires_at
+        && expires_at <= now + chrono::Duration::hours(48) {
             return AppStatus::ExpiresSoon;
         }
-    }
     AppStatus::Active
 }
 
@@ -67,11 +65,7 @@ pub fn format_duration(d: chrono::Duration) -> String {
     }
 
     let s = parts.join(" ");
-    if negative {
-        format!("-{}", s)
-    } else {
-        s
-    }
+    if negative { format!("-{}", s) } else { s }
 }
 
 /// Count of enabled apps needing attention: expired, refresh failed, or expiring within 24h.
@@ -147,11 +141,11 @@ impl AppsScreen {
             .collect();
         self.icon_handles.retain(|path, _| paths.contains(path));
         for path in paths {
-            if !self.icon_handles.contains_key(&path) {
-                let handle = plume_utils::bundle_icon_png(&path)
-                    .and_then(|bytes| super::package::icon_handle_from_bytes(&bytes));
-                self.icon_handles.insert(path, handle);
-            }
+            self.icon_handles.entry(path.clone()).or_insert_with(|| {
+                
+                plume_utils::bundle_icon_png(&path)
+                    .and_then(|bytes| super::package::icon_handle_from_bytes(&bytes))
+            });
         }
     }
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -179,11 +173,7 @@ impl AppsScreen {
             .unwrap_or(0);
 
         if total_apps == 0 {
-            return components::page_empty(
-                t!("apps_title").to_string(),
-                None,
-                self.empty_view(),
-            );
+            return components::page_empty(t!("apps_title").to_string(), None, self.empty_view());
         }
 
         let subtitle = Some(t!("apps_subtitle_count", count = total_apps).to_string());
@@ -313,12 +303,9 @@ impl AppsScreen {
             .map(|app| self.app_row(&device.udid, app, connected, now))
             .collect();
 
-        column![
-            header,
-            components::card(components::list(rows)),
-        ]
-        .spacing(appearance::SPACE_S)
-        .into()
+        column![header, components::card(components::list(rows)),]
+            .spacing(appearance::SPACE_S)
+            .into()
     }
 
     fn app_row(
@@ -342,7 +329,12 @@ impl AppsScreen {
         // placeholder with the app's first letter keeps rows aligned when the
         // bundle has no decodable icon.
         const ROW_ICON_SIZE: f32 = 40.0;
-        let first_letter = title.chars().next().unwrap_or('?').to_uppercase().to_string();
+        let first_letter = title
+            .chars()
+            .next()
+            .unwrap_or('?')
+            .to_uppercase()
+            .to_string();
         let icon: Element<'_, Message> = match self.icon_handles.get(&app.path) {
             Some(Some(handle)) => container(
                 image(handle.clone())
@@ -352,13 +344,11 @@ impl AppsScreen {
             .width(ROW_ICON_SIZE)
             .height(ROW_ICON_SIZE)
             .into(),
-            _ => container(
-                text(first_letter)
-                    .size(appearance::FONT_SUBHEAD)
-                    .style(|theme: &Theme| text::Style {
-                        color: Some(appearance::muted_text(theme)),
-                    }),
-            )
+            _ => container(text(first_letter).size(appearance::FONT_SUBHEAD).style(
+                |theme: &Theme| text::Style {
+                    color: Some(appearance::muted_text(theme)),
+                },
+            ))
             .width(ROW_ICON_SIZE)
             .height(ROW_ICON_SIZE)
             .align_x(Alignment::Center)
@@ -379,13 +369,9 @@ impl AppsScreen {
         if let Some(expires_at) = app.expires_at {
             let diff = expires_at - now;
             if diff.num_seconds() >= 0 {
-                info_parts.push(
-                    t!("apps_expires_in", time = format_duration(diff)).to_string(),
-                );
+                info_parts.push(t!("apps_expires_in", time = format_duration(diff)).to_string());
             } else {
-                info_parts.push(
-                    t!("apps_expired_ago", time = format_duration(-diff)).to_string(),
-                );
+                info_parts.push(t!("apps_expired_ago", time = format_duration(-diff)).to_string());
             }
         }
         if !app.enabled {
@@ -397,9 +383,8 @@ impl AppsScreen {
                 .map_or(app.scheduled_refresh, |t| t.max(app.scheduled_refresh));
             let diff = next - now;
             if diff.num_seconds() > 0 {
-                info_parts.push(
-                    t!("apps_next_refresh_in", time = format_duration(diff)).to_string(),
-                );
+                info_parts
+                    .push(t!("apps_next_refresh_in", time = format_duration(diff)).to_string());
             } else if connected {
                 info_parts.push(t!("apps_refresh_due").to_string());
             } else {
@@ -471,8 +456,8 @@ impl AppsScreen {
             .spacing(appearance::SPACE_S)
             .align_y(Alignment::Center);
 
-        let mut title_col = column![text(title).size(appearance::FONT_BODY)]
-            .spacing(appearance::SPACE_XS);
+        let mut title_col =
+            column![text(title).size(appearance::FONT_BODY)].spacing(appearance::SPACE_XS);
         if let Some(bundle_id) = &app.bundle_id {
             title_col = title_col.push(
                 text(bundle_id.clone())
@@ -484,13 +469,11 @@ impl AppsScreen {
             );
         }
         if let Some(info) = info_line {
-            title_col = title_col.push(
-                text(info)
-                    .size(appearance::FONT_CAPTION)
-                    .style(|theme: &Theme| text::Style {
-                        color: Some(appearance::muted_text(theme)),
-                    }),
-            );
+            title_col = title_col.push(text(info).size(appearance::FONT_CAPTION).style(
+                |theme: &Theme| text::Style {
+                    color: Some(appearance::muted_text(theme)),
+                },
+            ));
         }
 
         // Two lines: details and status on top, actions below, so the buttons never
@@ -499,7 +482,9 @@ impl AppsScreen {
             .spacing(appearance::SPACE_M)
             .align_y(Alignment::Center);
 
-        let mut actions_row = row![].spacing(appearance::SPACE_S).align_y(Alignment::Center);
+        let mut actions_row = row![]
+            .spacing(appearance::SPACE_S)
+            .align_y(Alignment::Center);
         let mut error_text = None;
 
         if let Some(error) = &app.last_error {
@@ -560,8 +545,14 @@ mod tests {
 
     #[test]
     fn format_duration_days_hours() {
-        assert_eq!(format_duration(chrono::Duration::days(3) + chrono::Duration::hours(4)), "3d 4h");
-        assert_eq!(format_duration(chrono::Duration::hours(2) + chrono::Duration::minutes(15)), "2h 15m");
+        assert_eq!(
+            format_duration(chrono::Duration::days(3) + chrono::Duration::hours(4)),
+            "3d 4h"
+        );
+        assert_eq!(
+            format_duration(chrono::Duration::hours(2) + chrono::Duration::minutes(15)),
+            "2h 15m"
+        );
         assert_eq!(format_duration(chrono::Duration::minutes(45)), "45m");
         assert_eq!(format_duration(chrono::Duration::seconds(30)), "0m");
         assert_eq!(format_duration(chrono::Duration::zero()), "0m");
@@ -570,7 +561,10 @@ mod tests {
     #[test]
     fn format_duration_negative() {
         assert_eq!(format_duration(-chrono::Duration::hours(2)), "-2h");
-        assert_eq!(format_duration(-(chrono::Duration::days(1) + chrono::Duration::hours(5))), "-1d 5h");
+        assert_eq!(
+            format_duration(-(chrono::Duration::days(1) + chrono::Duration::hours(5))),
+            "-1d 5h"
+        );
     }
 
     #[test]

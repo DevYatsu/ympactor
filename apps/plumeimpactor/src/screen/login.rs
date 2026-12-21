@@ -84,11 +84,6 @@ impl LoginForm {
         self.is_logging_in || self.show_two_factor
     }
 
-    /// True when a server failure card is currently displayed.
-    pub fn has_failure(&self) -> bool {
-        self.failure.is_some()
-    }
-
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::EmailChanged(email) => {
@@ -103,16 +98,18 @@ impl LoginForm {
                 self.show_password = checked;
                 Task::none()
             }
-            Message::LoginSubmit => {
-                self.start_login()
-            }
+            Message::LoginSubmit => self.start_login(),
             Message::RetryLogin => {
                 self.show_two_factor = false;
                 self.failure = None;
                 self.show_details = false;
                 self.start_login()
             }
-            Message::RequestTwoFactor { sms, phones, code_rejected } => {
+            Message::RequestTwoFactor {
+                sms,
+                phones,
+                code_rejected,
+            } => {
                 self.show_two_factor = true;
                 self.is_logging_in = false;
                 self.two_factor_is_sms = sms;
@@ -252,11 +249,9 @@ impl LoginForm {
         };
 
         // Button row: cancel/back on the left, primary action on the right.
-        let mut buttons = row![
-            container(text("")).width(Fill),
-        ]
-        .spacing(appearance::SPACE_S)
-        .align_y(Alignment::Center);
+        let mut buttons = row![container(text("")).width(Fill),]
+            .spacing(appearance::SPACE_S)
+            .align_y(Alignment::Center);
 
         if let Some(cancel_label) = cancel_label {
             let cancel_msg = if self.show_two_factor {
@@ -287,12 +282,7 @@ impl LoginForm {
             );
         }
 
-        let content = column![
-            title,
-            body,
-            buttons,
-        ]
-        .spacing(appearance::SPACE_L);
+        let content = column![title, body, buttons,].spacing(appearance::SPACE_L);
 
         container(content).into()
     }
@@ -317,25 +307,17 @@ impl LoginForm {
             .label(t!("login_show_password"))
             .on_toggle(Message::ToggleShowPassword);
 
-        let email_field = components::field(
-            t!("login_email").to_string(),
-            None,
-            email_input.into(),
-        );
+        let email_field =
+            components::field(t!("login_email").to_string(), None, email_input.into());
 
-        let mut password_field_content = column![
-            password_input,
-            show_password_checkbox,
-        ]
-        .spacing(appearance::SPACE_XS);
+        let mut password_field_content =
+            column![password_input, show_password_checkbox,].spacing(appearance::SPACE_XS);
 
         if let Some(error) = &self.login_error {
-            password_field_content = password_field_content.push(
-                components::copyable_error(
-                    error.clone(),
-                    appearance::FONT_BODY,
-                ),
-            );
+            password_field_content = password_field_content.push(components::copyable_error(
+                error.clone(),
+                appearance::FONT_BODY,
+            ));
         }
 
         let password_field = components::field(
@@ -386,12 +368,10 @@ impl LoginForm {
         let mut code_field_content = column![code_input, latest_hint].spacing(appearance::SPACE_XS);
 
         if let Some(error) = &self.two_factor_error {
-            code_field_content = code_field_content.push(
-                components::copyable_error(
-                    error.clone(),
-                    appearance::FONT_BODY,
-                ),
-            );
+            code_field_content = code_field_content.push(components::copyable_error(
+                error.clone(),
+                appearance::FONT_BODY,
+            ));
         }
 
         let code_field = components::field(
@@ -443,12 +423,9 @@ impl LoginForm {
         })
         .style(appearance::p_button);
 
-        let buttons = row![
-            container(text("")).width(Fill),
-            verify_button,
-        ]
-        .spacing(appearance::SPACE_S)
-        .align_y(Alignment::Center);
+        let buttons = row![container(text("")).width(Fill), verify_button,]
+            .spacing(appearance::SPACE_S)
+            .align_y(Alignment::Center);
 
         content = content.push(buttons);
 
@@ -466,8 +443,7 @@ impl LoginForm {
                 color: Some(theme.palette().danger),
             });
 
-        let summary = text(troubleshooting.summary)
-            .size(appearance::FONT_BODY);
+        let summary = text(troubleshooting.summary).size(appearance::FONT_BODY);
 
         let things_to_try = text(t!("login_trouble_things_to_try"))
             .font(appearance::bold_font())
@@ -481,14 +457,15 @@ impl LoginForm {
                 .style(|theme: &Theme| text::Style {
                     color: Some(appearance::muted_text(theme)),
                 });
-            let mut step_body = column![text(step.clone()).size(appearance::FONT_BODY)].spacing(appearance::SPACE_XS).width(Fill);
+            let mut step_body = column![text(step.clone()).size(appearance::FONT_BODY)]
+                .spacing(appearance::SPACE_XS)
+                .width(Fill);
             // The link sits under the step that mentions it, so "check the status page"
             // is directly followed by the page itself.
-            if troubleshooting.link_step == Some(i) {
-                if let Some((label, url)) = &troubleshooting.link {
+            if troubleshooting.link_step == Some(i)
+                && let Some((label, url)) = &troubleshooting.link {
                     step_body = step_body.push(link_button(label.clone(), url));
                 }
-            }
             steps_column = steps_column.push(row![number, step_body].spacing(appearance::SPACE_S));
         }
 
@@ -562,7 +539,9 @@ impl LoginForm {
             .padding(appearance::SPACE_L)
             .width(Fill)
             .style(|theme: &Theme| container::Style {
-                background: Some(iced::Background::Color(theme.palette().danger.scale_alpha(0.08))),
+                background: Some(iced::Background::Color(
+                    theme.palette().danger.scale_alpha(0.08),
+                )),
                 border: iced::Border {
                     width: 1.0,
                     color: theme.palette().danger.scale_alpha(0.4),
@@ -610,9 +589,7 @@ impl LoginForm {
 
                             match two_factor_rx.recv() {
                                 Ok(result) => result,
-                                Err(_) => {
-                                    Err(t!("login_error_two_factor_cancelled").to_string())
-                                }
+                                Err(_) => Err(t!("login_error_two_factor_cancelled").to_string()),
                             }
                         },
                         anisette_config,
@@ -626,7 +603,9 @@ impl LoginForm {
                             )) {
                                 Ok(gsa) => Message::LoginSuccess(gsa),
                                 Err(e) => {
-                                    log::warn!("Sign-in failed after Apple login (account setup): {e}");
+                                    log::warn!(
+                                        "Sign-in failed after Apple login (account setup): {e}"
+                                    );
                                     Message::LoginFailed(e.to_string())
                                 }
                             }
