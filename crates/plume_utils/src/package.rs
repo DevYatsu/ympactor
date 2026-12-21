@@ -23,22 +23,32 @@ impl Package {
             "plume_stage_{:08}",
             Uuid::new_v4().to_string().to_uppercase()
         ));
+
+        let package = Self::load_into_stage(&package_file, &stage_dir);
+        if package.is_err() {
+            fs::remove_dir_all(&stage_dir).ok();
+        }
+        package
+    }
+
+    fn load_into_stage(package_file: &PathBuf, stage_dir: &PathBuf) -> Result<Self, Error> {
         let out_package_file = stage_dir.join("stage.ipa");
 
-        fs::create_dir_all(&stage_dir).ok();
-        fs::copy(&package_file, &out_package_file)?;
+        fs::create_dir_all(stage_dir)?;
+        fs::copy(package_file, &out_package_file)?;
 
         let file = fs::File::open(&out_package_file)?;
         let mut archive = ZipArchive::new(file)?;
-        let archive_entries = (0..archive.len())
-            .filter_map(|i| archive.by_index(i).ok().map(|f| f.name().to_string()))
+        let archive_entries = archive
+            .file_names()
+            .map(str::to_string)
             .collect::<Vec<_>>();
 
         let info_plist_dictionary =
-            Self::get_info_plist_from_archive(&out_package_file, &archive_entries)?;
+            Self::get_info_plist_from_archive(&mut archive, &archive_entries)?;
 
         let app_icon_data = Self::extract_icon_from_archive(
-            &out_package_file,
+            &mut archive,
             &archive_entries,
             &info_plist_dictionary,
         );
@@ -58,12 +68,9 @@ impl Package {
     }
 
     fn get_info_plist_from_archive(
-        archive_path: &PathBuf,
+        archive: &mut ZipArchive<fs::File>,
         archive_entries: &[String],
     ) -> Result<Dictionary, Error> {
-        let file = fs::File::open(archive_path)?;
-        let mut archive = ZipArchive::new(file)?;
-
         let info_plist_path = archive_entries
             .iter()
             .find(|entry| {
@@ -81,7 +88,7 @@ impl Package {
     }
 
     fn extract_icon_from_archive(
-        archive_path: &PathBuf,
+        archive: &mut ZipArchive<fs::File>,
         archive_entries: &[String],
         plist: &Dictionary,
     ) -> Option<Vec<u8>> {
@@ -99,9 +106,6 @@ impl Package {
                     && e.matches('/').count() == 2
             })?
             .trim_end_matches("/Info.plist");
-
-        let file = fs::File::open(archive_path).ok()?;
-        let mut archive = ZipArchive::new(file).ok()?;
 
         let suffixes = ["@3x.png", "@2x.png", "@1x.png", ".png"];
 
@@ -165,7 +169,21 @@ impl Package {
                     .to_string_lossy()
                     .replace('\\', "/");
 
-                if entry_path.is_file() {
+                let metadata = fs::symlink_metadata(&entry_path)?;
+                // Keep the executable bits: an exported IPA without them does not launch
+                // when installed by tools that trust the archive's modes.
+                #[cfg(unix)]
+                let options = {
+                    use std::os::unix::fs::PermissionsExt;
+                    &options
+                        .clone()
+                        .unix_permissions(metadata.permissions().mode() & 0o777)
+                };
+
+                if metadata.is_symlink() {
+                    let target = fs::read_link(&entry_path)?;
+                    zip.add_symlink(&name, target.to_string_lossy(), options.clone())?;
+                } else if entry_path.is_file() {
                     zip.start_file(&name, options.clone())?;
                     let mut f = fs::File::open(&entry_path)?;
                     std::io::copy(&mut f, zip)?;
@@ -340,4 +358,75 @@ pub fn bundle_icon_png(bundle_dir: &std::path::Path) -> Option<Vec<u8>> {
         return None;
     }
     Some(crate::cgbi::normalize(data))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn temp_file(name: &str) -> PathBuf {
+        env::temp_dir().join(format!("plume_test_{}_{name}", Uuid::new_v4()))
+    }
+
+    fn write_ipa(path: &PathBuf) {
+        let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("Payload/Test.app/Info.plist", options)
+            .unwrap();
+        zip.write_all(
+            br#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>
+            <key>CFBundleName</key><string>Test</string>
+            <key>CFBundleExecutable</key><string>Test</string></dict></plist>"#,
+        )
+        .unwrap();
+        zip.start_file("Payload/Test.app/Test", options.unix_permissions(0o755))
+            .unwrap();
+        zip.write_all(b"binary").unwrap();
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn repackaged_ipa_keeps_modes_and_symlinks() {
+        let ipa = temp_file("app.ipa");
+        write_ipa(&ipa);
+        let package = Package::new(ipa.clone()).unwrap();
+        assert_eq!(package.get_name().as_deref(), Some("Test"));
+
+        let bundle = package.get_package_bundle().unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("Test", bundle.bundle_dir().join("Link")).unwrap();
+
+        let output = package
+            .get_archive_based_on_path(bundle.bundle_dir())
+            .unwrap();
+        let mut archive = ZipArchive::new(fs::File::open(output).unwrap()).unwrap();
+        let binary = archive.by_name("Payload/Test.app/Test").unwrap();
+        #[cfg(unix)]
+        assert_eq!(binary.unix_mode().unwrap() & 0o777, 0o755);
+        drop(binary);
+        #[cfg(unix)]
+        assert!(
+            archive
+                .by_name("Payload/Test.app/Link")
+                .unwrap()
+                .is_symlink()
+        );
+
+        package.remove_package_stage();
+        fs::remove_file(ipa).unwrap();
+    }
+
+    #[test]
+    fn invalid_package_leaves_no_stage() {
+        let file = temp_file("bad.ipa");
+        fs::write(&file, "not a zip").unwrap();
+        let stage = temp_file("stage");
+
+        assert!(Package::load_into_stage(&file, &stage).is_err());
+        assert!(Package::new(file.clone()).is_err());
+
+        fs::remove_dir_all(stage).unwrap();
+        fs::remove_file(file).unwrap();
+    }
 }
