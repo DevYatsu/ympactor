@@ -63,6 +63,9 @@ reqwest = { version = "0.13", features = [
     "system-proxy",
 ] }
 
+[dev-dependencies]
+futures.workspace = true
+
 [features]
 default = []
 tweaks = []
