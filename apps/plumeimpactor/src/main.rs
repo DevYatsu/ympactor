@@ -72,7 +72,6 @@ fn main() -> iced::Result {
     // For notifications on macOS.
     #[cfg(target_os = "macos")]
     {
-        notify_rust::get_bundle_identifier_or_default("Impactor");
         notify_rust::set_application("dev.khcrysalis.PlumeImpactor").ok();
     }
 
