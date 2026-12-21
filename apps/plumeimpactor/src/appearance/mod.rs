@@ -4,7 +4,7 @@ mod button;
 mod fonts;
 mod picklist;
 
-pub(crate) use button::{p_button, s_button};
+pub(crate) use button::{d_button, p_button, s_button};
 #[allow(unused)]
 pub(crate) use fonts::{
     CHEVRON_BACK, DOWNLOAD, FILE, GEAR, MINUS, PLUS, SHARE, STAR, WRENCH, icon, icon_text,
@@ -13,14 +13,36 @@ pub(crate) use fonts::{
 pub(crate) use picklist::s_pick_list;
 
 pub(crate) const THEME_CORNER_RADIUS: f32 = 4.0;
-pub(crate) const THEME_FONT_SIZE: f32 = 12.0;
+pub(crate) const THEME_FONT_SIZE: f32 = 14.0;
+pub(crate) const THEME_FONT_SIZE_SMALL: f32 = 12.0;
+pub(crate) const THEME_FONT_SIZE_HEADING: f32 = 18.0;
 pub(crate) const THEME_PADDING: f32 = 9.0;
-pub(crate) const THEME_ICON_SIZE: f32 = 12.0;
+/// Right-hand space kept free inside scrollables so the floating scrollbar (10px) never covers content.
+pub(crate) const SCROLLBAR_GUTTER: f32 = 16.0;
+pub(crate) const THEME_ICON_SIZE: f32 = 14.0;
 
 pub(crate) fn p_font() -> iced::Font {
     iced::Font {
+        family: iced::font::Family::Name("Inter".into()),
+        weight: iced::font::Weight::Normal,
+        stretch: iced::font::Stretch::Normal,
+        style: iced::font::Style::Normal,
+    }
+}
+
+pub(crate) fn mono_font() -> iced::Font {
+    iced::Font {
         family: iced::font::Family::Name("Hack".into()),
         weight: iced::font::Weight::Normal,
+        stretch: iced::font::Stretch::Normal,
+        style: iced::font::Style::Normal,
+    }
+}
+
+pub(crate) fn bold_font() -> iced::Font {
+    iced::Font {
+        family: iced::font::Family::Name("Inter".into()),
+        weight: iced::font::Weight::Semibold,
         stretch: iced::font::Stretch::Normal,
         style: iced::font::Style::Normal,
     }
