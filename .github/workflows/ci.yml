@@ -33,8 +33,9 @@ jobs:
           sudo apt-get install -y libglib2.0-dev libsecret-1-dev libgtk-3-dev libxkbcommon-dev libxdo-dev libappindicator3-dev
 
       - name: Check
-        run: cargo check --workspace --locked
+        run: cargo check --bins --workspace --locked
 
-      # omnisette's tests need Apple's libraries and network access.
+      # omnisette's tests need Apple's libraries and network access, and plume_gestalt
+      # only builds on macOS, where plumeimpactor pulls it in.
       - name: Test
-        run: cargo test --workspace --exclude omnisette --locked
+        run: cargo test --workspace --exclude omnisette --exclude plume_gestalt --locked
