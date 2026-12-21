@@ -70,6 +70,10 @@ impl Signer {
             bundle.set_info_plist_key("CADisableMinimumFrameDurationOnPhone", true)?;
         }
 
+        if self.options.features.remove_url_schemes {
+            bundle.remove_info_plist_key("CFBundleURLTypes")?;
+        }
+
         let identifier = bundle.get_bundle_identifier();
 
         if self.options.mode != SignerMode::Adhoc && self.options.custom_identifier.is_none()
@@ -473,5 +477,43 @@ impl Signer {
         settings.set_shallow(true);
 
         Ok(settings)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remove_url_schemes_drops_only_the_url_types() {
+        let app = std::env::temp_dir().join(format!("plume_urls_{}.app", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&app).unwrap();
+        let mut plist = plist::Dictionary::new();
+        plist.insert("CFBundleName".into(), "Test".into());
+        plist.insert("CFBundleURLTypes".into(), Value::Array(Vec::new()));
+        Value::Dictionary(plist)
+            .to_file_xml(app.join("Info.plist"))
+            .unwrap();
+        let bundle = Bundle::new(&app).unwrap();
+        let has_url_types = || {
+            let plist = Value::from_file(app.join("Info.plist")).unwrap();
+            plist.as_dictionary().unwrap().contains_key("CFBundleURLTypes")
+        };
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+
+        for remove in [false, true] {
+            let mut options = SignerOptions {
+                mode: SignerMode::Adhoc,
+                ..Default::default()
+            };
+            options.features.remove_url_schemes = remove;
+            runtime
+                .block_on(Signer::new(None, options).modify_bundle(&bundle, &None))
+                .unwrap();
+            assert_eq!(has_url_types(), !remove);
+        }
+        assert_eq!(bundle.get_bundle_name().as_deref(), Some("Test"));
+
+        std::fs::remove_dir_all(app).unwrap();
     }
 }

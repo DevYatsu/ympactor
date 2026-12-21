@@ -20,6 +20,7 @@ pub enum Message {
     ToggleProMotion(bool),
     ToggleSingleProfile(bool),
     ToggleLiquidGlass(bool),
+    ToggleRemoveUrlSchemes(bool),
     ToggleRefresh(bool),
     ToggleElleKit(bool),
     ToggleAdvanced,
@@ -176,6 +177,10 @@ impl PackageScreen {
             }
             Message::ToggleLiquidGlass(value) => {
                 self.options.features.support_liquid_glass = value;
+                Task::none()
+            }
+            Message::ToggleRemoveUrlSchemes(value) => {
+                self.options.features.remove_url_schemes = value;
                 Task::none()
             }
             Message::ToggleRefresh(value) => {
@@ -590,6 +595,12 @@ impl PackageScreen {
                         t!("options_liquid_glass"),
                         t!("options_helper_liquid_glass"),
                         Message::ToggleLiquidGlass,
+                    ),
+                    feature_toggle(
+                        self.options.features.remove_url_schemes,
+                        t!("options_remove_url_schemes"),
+                        t!("options_helper_remove_url_schemes"),
+                        Message::ToggleRemoveUrlSchemes,
                     ),
                     feature_toggle(
                         self.options.refresh,
