@@ -181,9 +181,9 @@ jobs:
             --window-pos 200 120 \
             --window-size 660 400 \
             --icon-size 128 \
-            --icon ${{ env.BUNDLE_NAME }}.app 180 220 \
+            --icon ${{ env.BUNDLE_NAME }}.app 180 205 \
             --hide-extension "${{ env.BUNDLE_NAME }}.app" \
-            --app-drop-link 480 220 \
+            --app-drop-link 480 205 \
             dist/${{ env.BUNDLE_NAME }}-macos-arm64.dmg dist/dmg
 
       - name: Notarize DMG

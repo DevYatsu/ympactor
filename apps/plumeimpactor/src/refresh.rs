@@ -21,6 +21,10 @@ pub type ConnectedDevices = Arc<Mutex<HashMap<String, Device>>>;
 static ACTIVE_TASKS: LazyLock<Mutex<HashSet<String>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
 
+pub(crate) fn is_refreshing() -> bool {
+    ACTIVE_TASKS.lock().is_ok_and(|tasks| !tasks.is_empty())
+}
+
 struct RefreshGuard {
     udid: String,
 }
