@@ -35,11 +35,11 @@ pub(crate) fn default_window_settings() -> window::Settings {
     let platform_specific = window::settings::PlatformSpecific::default();
 
     window::Settings {
-        // Sized to fit the installer screen (the tallest) without scrolling.
-        size: iced::Size::new(575.0, 475.0),
+        size: iced::Size::new(600.0, 500.0),
         position: window::Position::Centered,
         exit_on_close_request: false,
-        resizable: false,
+        resizable: true,
+        min_size: Some(iced::Size::new(560.0, 460.0)),
         icon: Some(load_window_icon()),
         platform_specific: platform_specific,
         ..Default::default()

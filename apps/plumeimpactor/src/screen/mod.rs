@@ -1,9 +1,14 @@
+pub(crate) mod components;
 pub(crate) mod general;
+pub(crate) mod install_error;
+pub(crate) mod login;
+pub(crate) mod login_error;
+pub(crate) mod onboarding;
 mod package;
 mod progress;
+mod selectable_text;
 pub(crate) mod settings;
 mod utilties;
-mod windows;
 
 use std::collections::VecDeque;
 
@@ -17,11 +22,22 @@ use iced::{Element, Subscription, Task};
 
 use plume_store::AccountStore;
 use plume_utils::{Device, SignerOptions};
+use rust_i18n::t;
 
 use crate::subscriptions;
 use crate::tray::ImpactorTray;
 use crate::{appearance, defaults};
-use windows::login_window;
+
+#[cfg(target_os = "macos")]
+const TITLEBAR_BUTTONS_INSET: f32 = 72.0;
+#[cfg(not(target_os = "macos"))]
+const TITLEBAR_BUTTONS_INSET: f32 = 0.0;
+
+// On macOS the top bar sits in the titlebar row; a small top padding centres it on the traffic lights.
+#[cfg(target_os = "macos")]
+const WINDOW_TOP_PADDING: f32 = 2.0;
+#[cfg(not(target_os = "macos"))]
+const WINDOW_TOP_PADDING: f32 = appearance::THEME_PADDING;
 
 static REFRESH_DAEMON_DEVICES: std::sync::OnceLock<crate::refresh::ConnectedDevices> =
     std::sync::OnceLock::new();
@@ -69,8 +85,26 @@ pub enum Message {
     HideWindow,
     Quit,
 
-    // Login window
-    LoginWindowMessage(window::Id, login_window::Message),
+    // Login sheet
+    Login(login::Message),
+
+    // Onboarding
+    OnboardingScreen(onboarding::Message),
+
+    // Banner
+    ShowBanner(components::Banner),
+    DismissBanner,
+    AutoDismissBanner(u64),
+
+    // Pending confirmations
+    ConfirmPending,
+    CancelPending,
+
+    // Export P12
+    ExportP12Finished(Result<Option<std::path::PathBuf>, String>),
+
+    // Keyboard
+    EscapePressed,
 
     // Screen-specific messages
     MainScreen(general::Message),
@@ -86,19 +120,29 @@ pub enum Message {
     StartInstallation,
 }
 
+#[derive(Debug, Clone)]
+pub enum PendingConfirm {
+    RemoveAccount(String), // email
+    ResetAnisette,
+    ForgetApp { udid: String, app_path: String },
+}
+
 pub struct Impactor {
     current_screen: ImpactorScreen,
-    previous_screen: Option<Box<ImpactorScreen>>,
     installer_screen: Option<package::PackageScreen>,
     devices: Vec<Device>,
     selected_device: Option<Device>,
     tray: Option<ImpactorTray>,
     main_window: Option<window::Id>,
     account_store: Option<AccountStore>,
-    login_windows: std::collections::HashMap<window::Id, login_window::LoginWindow>,
+    login_sheet: Option<login::LoginForm>,
+    banner: Option<components::Banner>,
+    banner_generation: u64,
     pending_installation: bool,
     certificate_reset_queue: VecDeque<crate::certificate_reset::ConfirmationRequest>,
     selected_locale: Option<String>,
+    pending_confirm: Option<PendingConfirm>,
+    exporting_p12: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -116,6 +160,7 @@ enum ImpactorScreen {
     Settings(settings::SettingsScreen),
     Installer(package::PackageScreen),
     Progress(progress::ProgressScreen),
+    Onboarding(onboarding::OnboardingScreen),
 }
 
 impl Impactor {
@@ -128,7 +173,8 @@ impl Impactor {
             rust_i18n::set_locale(code);
         }
         let start_in_tray = crate::startup::start_in_tray_from_args();
-        let (main_window, open_task) = if start_in_tray {
+        let needs_onboarding = store.accounts().is_empty();
+        let (main_window, open_task) = if start_in_tray && !needs_onboarding {
             (None, Task::none())
         } else {
             let (id, open_task) = window::open(defaults::default_window_settings());
@@ -137,20 +183,29 @@ impl Impactor {
         crate::macos_app::set_main_window_visible(true);
         crate::macos_app::reset_activation_state();
 
+        let current_screen = if needs_onboarding {
+            ImpactorScreen::Onboarding(onboarding::OnboardingScreen::new())
+        } else {
+            ImpactorScreen::Main(general::GeneralScreen::new())
+        };
+
         (
             Self {
-                current_screen: ImpactorScreen::Main(general::GeneralScreen::new()),
-                previous_screen: None,
+                current_screen,
                 installer_screen: None,
                 devices: Vec::new(),
                 selected_device: None,
                 tray: Some(tray),
                 main_window,
                 account_store: Some(store),
-                login_windows: std::collections::HashMap::new(),
+                login_sheet: None,
+                banner: None,
+                banner_generation: 0,
                 pending_installation: false,
                 certificate_reset_queue: VecDeque::new(),
                 selected_locale,
+                pending_confirm: None,
+                exporting_p12: false,
             },
             open_task,
         )
@@ -159,6 +214,100 @@ impl Impactor {
     fn init_account_store_sync() -> AccountStore {
         let path = defaults::get_data_path().join("accounts.json");
         AccountStore::load_sync(&Some(path)).unwrap_or_default()
+    }
+
+    fn needs_onboarding(&self) -> bool {
+        match &self.account_store {
+            None => true,
+            Some(store) => store.accounts().is_empty(),
+        }
+    }
+
+    fn ensure_selected_account(&mut self) {
+        if let Some(store) = &mut self.account_store {
+            if !store.accounts().is_empty() && store.selected_account().is_none() {
+                let mut emails: Vec<_> = store.accounts().keys().cloned().collect();
+                emails.sort();
+                if let Some(email) = emails.first() {
+                    let _ = store.account_select_sync(email);
+                }
+            }
+        }
+    }
+
+    fn save_signed_in_account(&mut self, account: plume_store::GsaAccount) -> String {
+        let email = account.email().clone();
+        let mut store = self
+            .account_store
+            .take()
+            .unwrap_or_else(Self::init_account_store_sync);
+        if let Err(e) = store.accounts_add_sync(account) {
+            log::error!("Failed to save account: {:?}", e);
+        }
+        self.account_store = Some(Self::init_account_store_sync());
+        email
+    }
+
+    async fn fetch_teams_for_account(
+        account: plume_store::GsaAccount,
+    ) -> Result<Vec<settings::Team>, String> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let result = rt.block_on(crate::subscriptions::fetch_teams(&account));
+            let _ = tx.send(result);
+        });
+        rx.recv()
+            .unwrap_or_else(|_| Err("Failed to receive teams result".to_string()))
+    }
+
+    fn forward_to_onboarding(&mut self, msg: onboarding::Message) -> Task<Message> {
+        match &mut self.current_screen {
+            ImpactorScreen::Onboarding(screen) => {
+                screen.update(msg).map(Message::OnboardingScreen)
+            }
+            _ => Task::none(),
+        }
+    }
+
+    fn start_teams_fetch(
+        account_store: &Option<AccountStore>,
+        email: String,
+    ) -> Task<Message> {
+        if let Some(store) = account_store {
+            if let Some(account) = store.accounts().get(&email) {
+                let account_clone = account.clone();
+                return Task::perform(
+                    Self::fetch_teams_for_account(account_clone),
+                    |result| {
+                        Message::OnboardingScreen(onboarding::Message::TeamsLoaded(result))
+                    },
+                );
+            }
+        }
+        Task::none()
+    }
+
+    fn start_teams_fetch_for_settings(
+        account_store: &Option<AccountStore>,
+        email: String,
+    ) -> Task<Message> {
+        if let Some(store) = account_store {
+            if let Some(account) = store.accounts().get(&email) {
+                let account_clone = account.clone();
+                let email_clone = email.clone();
+                return Task::perform(
+                    Self::fetch_teams_for_account(account_clone),
+                    move |result| {
+                        Message::SettingsScreen(settings::Message::TeamsLoaded(
+                            email_clone,
+                            result,
+                        ))
+                    },
+                );
+            }
+        }
+        Task::none()
     }
 
     fn respond_to_next_certificate_reset(&mut self, accepted: bool) {
@@ -201,7 +350,10 @@ impl Impactor {
                 if !self.devices.iter().any(|d| d.device_id == device.device_id) {
                     self.devices.push(device.clone());
 
-                    if self.selected_device.is_none() && device.device_id != u32::MAX {
+                    if self.selected_device.is_none()
+                        && device.device_id != u32::MAX
+                        && !device.is_mac
+                    {
                         self.selected_device = Some(device.clone());
                     }
                 }
@@ -237,7 +389,7 @@ impl Impactor {
                 self.devices.retain(|d| d.device_id != id);
 
                 if self.selected_device.as_ref().map(|d| d.device_id) == Some(id) {
-                    self.selected_device = self.devices.first().cloned();
+                    self.selected_device = self.devices.iter().find(|d| !d.is_mac).cloned();
                 }
 
                 if let (Some(udid), Some(daemon_devices)) = (udid, REFRESH_DAEMON_DEVICES.get()) {
@@ -262,13 +414,8 @@ impl Impactor {
                 Task::none()
             }
             Message::NavigateToScreen(screen_type) => {
-                if screen_type == ImpactorScreenType::Settings {
-                    if !matches!(self.current_screen, ImpactorScreen::Progress(_)) {
-                        self.previous_screen = Some(Box::new(std::mem::replace(
-                            &mut self.current_screen,
-                            ImpactorScreen::Main(general::GeneralScreen::new()),
-                        )));
-                    }
+                if matches!(self.current_screen, ImpactorScreen::Onboarding(_)) {
+                    return Task::none();
                 }
 
                 self.navigate_to_screen(screen_type.clone());
@@ -281,6 +428,19 @@ impl Impactor {
                     return Task::done(Message::UtilitiesScreen(utilties::Message::RefreshApps(
                         rppairing_enabled,
                     )));
+                }
+
+                if screen_type == ImpactorScreenType::Settings {
+                    if let Some(email) = self
+                        .account_store
+                        .as_ref()
+                        .and_then(|s| s.selected_account())
+                        .map(|a| a.email().clone())
+                    {
+                        return Task::done(Message::SettingsScreen(
+                            settings::Message::FetchTeams(email),
+                        ));
+                    }
                 }
 
                 Task::none()
@@ -300,6 +460,7 @@ impl Impactor {
                     ImpactorScreen::Installer(_) => ImpactorScreenType::Progress,
                     ImpactorScreen::Settings(_) => return Task::none(),
                     ImpactorScreen::Progress(_) => return Task::none(),
+                    ImpactorScreen::Onboarding(_) => return Task::none(),
                 };
 
                 self.navigate_to_screen(next_screen);
@@ -324,13 +485,10 @@ impl Impactor {
                     Task::none()
                 }
                 ImpactorScreen::Settings(_) => {
-                    if let Some(prev_screen) = self.previous_screen.take() {
-                        self.current_screen = *prev_screen;
-                    } else {
-                        self.navigate_to_screen(ImpactorScreenType::Main);
-                    }
+                    self.navigate_to_screen(ImpactorScreenType::Main);
                     Task::none()
                 }
+                ImpactorScreen::Onboarding(_) => Task::none(),
             },
             Message::TrayIconClicked => Task::done(Message::ShowWindow),
             Message::TrayMenuClicked(id) => {
@@ -419,43 +577,239 @@ impl Impactor {
                 self.tray.take();
                 std::process::exit(0);
             }
-            Message::LoginWindowMessage(id, msg) => {
-                if let Some(login_window) = self.login_windows.get_mut(&id) {
-                    let task = login_window.update(msg.clone());
+            Message::Login(msg) => {
+                let Some(form) = self.login_sheet.as_mut() else {
+                    return Task::none();
+                };
+                // A cancelled attempt keeps running in the background; drop its late results
+                // so they can't land in a sheet that was reopened since.
+                let is_attempt_result = matches!(
+                    msg,
+                    login::Message::LoginSuccess(_)
+                        | login::Message::LoginFailed(_)
+                        | login::Message::RequestTwoFactor { .. }
+                );
+                if is_attempt_result && !form.is_awaiting_result() {
+                    return Task::none();
+                }
+                let task = form.update(msg.clone());
 
-                    if matches!(
-                        msg,
-                        login_window::Message::LoginSuccess(_)
-                            | login_window::Message::LoginCancel
-                            | login_window::Message::TwoFactorCancel
-                    ) {
-                        self.login_windows.remove(&id);
-                        self.account_store = Some(Self::init_account_store_sync());
+                match msg {
+                    login::Message::LoginSuccess(account) => {
+                        let email = self.save_signed_in_account(account);
+                        self.login_sheet = None;
+                        self.ensure_selected_account();
 
                         if let ImpactorScreen::Settings(_) = self.current_screen {
                             self.current_screen =
                                 ImpactorScreen::Settings(settings::SettingsScreen::new());
                         }
 
+                        let mut tasks = vec![Task::done(Message::ShowBanner(
+                            components::Banner::success(t!("login_success", email = email).to_string()),
+                        ))];
+
                         if self.pending_installation {
-                            if matches!(msg, login_window::Message::LoginSuccess(_)) {
-                                self.pending_installation = false;
-                                return Task::batch(vec![
-                                    window::close(id),
-                                    Task::done(Message::InstallerScreen(
-                                        package::Message::RequestInstallation,
-                                    )),
-                                ]);
-                            }
+                            self.pending_installation = false;
+                            tasks.push(Task::done(Message::InstallerScreen(
+                                package::Message::RequestInstallation,
+                            )));
                         }
 
-                        return window::close(id);
+                        Task::batch(tasks)
                     }
+                    login::Message::LoginCancel | login::Message::TwoFactorCancel => {
+                        self.login_sheet = None;
+                        self.pending_installation = false;
+                        Task::none()
+                    }
+                    login::Message::ResetAnisette => {
+                        self.pending_confirm = Some(PendingConfirm::ResetAnisette);
+                        Task::none()
+                    }
+                    _ => task.map(Message::Login),
+                }
+            }
+            Message::OnboardingScreen(msg) => {
+                if !matches!(self.current_screen, ImpactorScreen::Onboarding(_)) {
+                    return Task::none();
+                }
 
-                    task.map(move |msg| Message::LoginWindowMessage(id, msg))
+                match msg {
+                    onboarding::Message::ResetAnisette => {
+                        self.pending_confirm = Some(PendingConfirm::ResetAnisette);
+                        Task::none()
+                    }
+                    onboarding::Message::Login(login::Message::LoginSuccess(account)) => {
+                        let email = self.save_signed_in_account(account.clone());
+                        let fetch_task = Self::start_teams_fetch(&self.account_store, email);
+                        let task = self
+                            .forward_to_onboarding(onboarding::Message::Login(
+                                login::Message::LoginSuccess(account),
+                            ));
+                        Task::batch([task, fetch_task])
+                    }
+                    onboarding::Message::TeamsLoaded(result) => {
+                        // Without a team nothing can be signed, so surface it here instead of
+                        // letting every later install fail.
+                        let result = match result {
+                            Ok(teams) if teams.is_empty() => {
+                                Err(t!("onboarding_no_teams").to_string())
+                            }
+                            other => other,
+                        };
+                        let auto_advance = matches!(&result, Ok(teams) if teams.len() == 1);
+                        if auto_advance {
+                            if let Ok(teams) = &result {
+                                if teams.len() == 1 {
+                                    if let Some(store) = &mut self.account_store {
+                                        if let Some(account) = store.selected_account().cloned() {
+                                            let email = account.email().clone();
+                                            let team_id = teams[0].id.clone();
+                                            if let Err(e) =
+                                                store.update_account_team_sync(&email, team_id)
+                                            {
+                                                log::error!("Failed to update team: {:?}", e);
+                                            } else {
+                                                self.account_store =
+                                                    Some(Self::init_account_store_sync());
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            self.forward_to_onboarding(onboarding::Message::AutoAdvance)
+                        } else {
+                            self.forward_to_onboarding(onboarding::Message::TeamsLoaded(result))
+                        }
+                    }
+                    onboarding::Message::ContinueTeam(team_id) => {
+                        if let Some(store) = &mut self.account_store {
+                            if let Some(account) = store.selected_account().cloned() {
+                                let email = account.email().clone();
+                                if let Err(e) =
+                                    store.update_account_team_sync(&email, team_id.clone())
+                                {
+                                    log::error!("Failed to update team: {:?}", e);
+                                } else {
+                                    self.account_store = Some(Self::init_account_store_sync());
+                                }
+                            }
+                        }
+                        self.forward_to_onboarding(onboarding::Message::ContinueTeam(team_id))
+                    }
+                    onboarding::Message::RetryTeams => {
+                        let email = self
+                            .account_store
+                            .as_ref()
+                            .and_then(|s| s.selected_account().map(|a| a.email().clone()));
+                        if let Some(email) = email {
+                            let fetch_task =
+                                Self::start_teams_fetch(&self.account_store, email);
+                            let task = self
+                                .forward_to_onboarding(onboarding::Message::RetryTeams);
+                            Task::batch([task, fetch_task])
+                        } else {
+                            Task::none()
+                        }
+                    }
+                    onboarding::Message::TrustDevice => {
+                        if let Some(device) = self.selected_device.clone() {
+                            let _ = self.forward_to_onboarding(
+                                onboarding::Message::TrustDevice,
+                            );
+                            let (tx, rx) = futures::channel::oneshot::channel();
+                            std::thread::spawn(move || {
+                                let rt = tokio::runtime::Runtime::new().unwrap();
+                                let result = rt.block_on(async move {
+                                    device.pair().await.map_err(|e| e.to_string())
+                                });
+                                let _ = tx.send(result);
+                            });
+                            Task::perform(
+                                async move {
+                                    rx.await.unwrap_or_else(|_| {
+                                        Err("Failed to receive pairing result".to_string())
+                                    })
+                                },
+                                |result| {
+                                    Message::OnboardingScreen(
+                                        onboarding::Message::PairResult(result),
+                                    )
+                                },
+                            )
+                        } else {
+                            Task::none()
+                        }
+                    }
+                    onboarding::Message::Finish => {
+                        self.account_store = Some(Self::init_account_store_sync());
+                        self.navigate_to_screen(ImpactorScreenType::Main);
+                        Task::done(Message::ShowBanner(components::Banner::success(
+                            t!("onboarding_done").to_string(),
+                        )))
+                    }
+                    _ => self.forward_to_onboarding(msg),
+                }
+            }
+            Message::ShowBanner(banner) => {
+                let kind = banner.kind;
+                self.banner = Some(banner);
+                self.banner_generation += 1;
+                let generation = self.banner_generation;
+
+                if matches!(kind, components::BannerKind::Success | components::BannerKind::Info) {
+                    Task::perform(
+                        async move {
+                            let (tx, rx) = futures::channel::oneshot::channel();
+                            std::thread::spawn(move || {
+                                std::thread::sleep(std::time::Duration::from_secs(5));
+                                let _ = tx.send(());
+                            });
+                            let _ = rx.await;
+                            generation
+                        },
+                        Message::AutoDismissBanner,
+                    )
                 } else {
                     Task::none()
                 }
+            }
+            Message::DismissBanner => {
+                self.banner = None;
+                Task::none()
+            }
+            Message::AutoDismissBanner(generation) => {
+                if generation == self.banner_generation {
+                    self.banner = None;
+                }
+                Task::none()
+            }
+            Message::EscapePressed => {
+                if self.certificate_reset_queue.front().is_some() {
+                    return Task::done(Message::CancelCertificateReset);
+                }
+                if self.pending_confirm.is_some() {
+                    self.pending_confirm = None;
+                    return Task::none();
+                }
+                if self.login_sheet.is_some() {
+                    self.login_sheet = None;
+                    self.pending_installation = false;
+                    return Task::none();
+                }
+                if matches!(self.current_screen, ImpactorScreen::Onboarding(_)) {
+                    return Task::none();
+                }
+                if matches!(
+                    self.current_screen,
+                    ImpactorScreen::Settings(_)
+                        | ImpactorScreen::Utilities(_)
+                        | ImpactorScreen::Installer(_)
+                ) {
+                    return Task::done(Message::PreviousScreen);
+                }
+                Task::none()
             }
             Message::MainScreen(msg) => {
                 if let ImpactorScreen::Main(ref mut screen) = self.current_screen {
@@ -496,27 +850,33 @@ impl Impactor {
                 if let ImpactorScreen::Settings(ref mut screen) = self.current_screen {
                     match msg {
                         settings::Message::ShowLogin => {
-                            let (login_window, task) = login_window::LoginWindow::new();
-                            let id = login_window.window_id().unwrap();
-                            self.login_windows.insert(id, login_window);
-                            task.map(move |msg| Message::LoginWindowMessage(id, msg))
+                            self.login_sheet = Some(login::LoginForm::new());
+                            if self.main_window.is_none() {
+                                return Task::done(Message::ShowWindow);
+                            }
+                            Task::none()
                         }
                         settings::Message::SelectAccount(index) => {
+                            let mut selected_email = None;
                             if let Some(store) = &mut self.account_store {
                                 let mut emails: Vec<_> = store.accounts().keys().cloned().collect();
                                 emails.sort();
                                 if let Some(email) = emails.get(index) {
                                     let _ = store.account_select_sync(email);
+                                    selected_email = Some(email.clone());
                                 }
+                            }
+                            if let Some(email) = selected_email {
+                                return Task::done(Message::SettingsScreen(settings::Message::FetchTeams(email)));
                             }
                             Task::none()
                         }
                         settings::Message::RemoveAccount(index) => {
-                            if let Some(store) = &mut self.account_store {
+                            if let Some(store) = &self.account_store {
                                 let mut emails: Vec<_> = store.accounts().keys().cloned().collect();
                                 emails.sort();
                                 if let Some(email) = emails.get(index) {
-                                    let _ = store.accounts_remove_sync(email);
+                                    self.pending_confirm = Some(PendingConfirm::RemoveAccount(email.clone()));
                                 }
                             }
                             Task::none()
@@ -527,16 +887,26 @@ impl Impactor {
                                 .as_ref()
                                 .and_then(|s| s.selected_account().cloned())
                             {
+                                self.exporting_p12 = true;
+                                let (tx, rx) = futures::channel::oneshot::channel();
                                 std::thread::spawn(move || {
                                     let rt = tokio::runtime::Builder::new_current_thread()
                                         .enable_all()
                                         .build()
                                         .unwrap();
-
-                                    let _ = rt.block_on(async move {
+                                    let result = rt.block_on(async move {
                                         crate::subscriptions::export_certificate(account).await
                                     });
+                                    let _ = tx.send(result);
                                 });
+                                return Task::perform(
+                                    async move {
+                                        rx.await.unwrap_or_else(|_| {
+                                            Err("Failed to receive export result".to_string())
+                                        })
+                                    },
+                                    Message::ExportP12Finished,
+                                );
                             }
                             Task::none()
                         }
@@ -547,42 +917,10 @@ impl Impactor {
                             Task::none()
                         }
                         settings::Message::FetchTeams(ref email) => {
-                            if let Some(account_store) = &self.account_store {
-                                if let Some(account) = account_store.accounts().get(email) {
-                                    let account_clone = account.clone();
-                                    let email_clone = email.clone();
-
-                                    return Task::perform(
-                                        async move {
-                                            let (tx, rx) = std::sync::mpsc::channel();
-
-                                            std::thread::spawn(move || {
-                                                let rt = tokio::runtime::Runtime::new().unwrap();
-                                                let result = rt.block_on(async move {
-                                                    crate::subscriptions::fetch_teams(
-                                                        &account_clone,
-                                                    )
-                                                    .await
-                                                    .unwrap_or_else(|e| {
-                                                        log::error!("Failed to fetch teams: {}", e);
-                                                        Vec::new()
-                                                    })
-                                                });
-                                                let _ = tx.send(result);
-                                            });
-
-                                            rx.recv().unwrap_or_default()
-                                        },
-                                        move |teams| {
-                                            Message::SettingsScreen(settings::Message::TeamsLoaded(
-                                                email_clone,
-                                                teams,
-                                            ))
-                                        },
-                                    );
-                                }
-                            }
-                            screen.update(msg).map(Message::SettingsScreen)
+                            // Let the screen mark the email as loading before the fetch starts.
+                            let email = email.clone();
+                            let _ = screen.update(msg);
+                            Self::start_teams_fetch_for_settings(&self.account_store, email)
                         }
                         settings::Message::SelectTeam(ref email, ref team_id) => {
                             if let Some(store) = &mut self.account_store {
@@ -610,6 +948,10 @@ impl Impactor {
                             }
                             Task::none()
                         }
+                        settings::Message::ResetAnisetteData => {
+                            self.pending_confirm = Some(PendingConfirm::ResetAnisette);
+                            Task::none()
+                        }
                         _ => screen.update(msg).map(Message::SettingsScreen),
                     }
                 } else {
@@ -634,12 +976,11 @@ impl Impactor {
                                     .is_none()
                                 {
                                     self.pending_installation = true;
-
-                                    let (login_window, task) = login_window::LoginWindow::new();
-                                    let id = login_window.window_id().unwrap();
-                                    self.login_windows.insert(id, login_window);
-                                    return task
-                                        .map(move |msg| Message::LoginWindowMessage(id, msg));
+                                    self.login_sheet = Some(login::LoginForm::new());
+                                    if self.main_window.is_none() {
+                                        return Task::done(Message::ShowWindow);
+                                    }
+                                    return Task::none();
                                 }
                             }
 
@@ -655,6 +996,45 @@ impl Impactor {
                 if let ImpactorScreen::Progress(ref mut screen) = self.current_screen {
                     match msg {
                         progress::Message::Back => Task::done(Message::PreviousScreen),
+                        progress::Message::Retry => {
+                            if let Some(installer) = self.installer_screen.take() {
+                                self.current_screen = ImpactorScreen::Installer(installer);
+                            } else {
+                                self.navigate_to_screen(ImpactorScreenType::Main);
+                                return Task::none();
+                            }
+                            Task::done(Message::InstallerScreen(
+                                package::Message::RequestInstallation,
+                            ))
+                        }
+                        progress::Message::SignInAgain => {
+                            if let Some(installer) = self.installer_screen.take() {
+                                self.current_screen = ImpactorScreen::Installer(installer);
+                            } else {
+                                self.navigate_to_screen(ImpactorScreenType::Main);
+                                return Task::none();
+                            }
+                            self.pending_installation = true;
+                            self.login_sheet = Some(login::LoginForm::new());
+                            if self.main_window.is_none() {
+                                return Task::done(Message::ShowWindow);
+                            }
+                            Task::none()
+                        }
+                        progress::Message::InstallAnother | progress::Message::Done => {
+                            self.navigate_to_screen(ImpactorScreenType::Main);
+                            Task::none()
+                        }
+                        progress::Message::ExportCancelled => {
+                            if let Some(installer) = self.installer_screen.take() {
+                                self.current_screen = ImpactorScreen::Installer(installer);
+                            } else {
+                                self.navigate_to_screen(ImpactorScreenType::Main);
+                            }
+                            Task::done(Message::ShowBanner(components::Banner::info(
+                                t!("progress_export_cancelled").to_string(),
+                            )))
+                        }
                         progress::Message::InstallationFinished => {
                             Task::done(Message::UpdateTrayMenu)
                         }
@@ -718,14 +1098,16 @@ impl Impactor {
                                                     udid,
                                                     e
                                                 );
+                                                let body = t!(
+                                                    "notify_refresh_failed",
+                                                    app = app.name.as_deref().unwrap_or("???"),
+                                                    device = refresh_device.name.clone(),
+                                                    error = e.to_string()
+                                                )
+                                                .to_string();
                                                 notify_rust::Notification::new()
                                                     .summary("Impactor")
-                                                    .body(&format!(
-                                                        "Failed to refresh {} for {}: {}",
-                                                        app.name.as_deref().unwrap_or("???"),
-                                                        &refresh_device.name,
-                                                        e
-                                                    ))
+                                                    .body(&body)
                                                     .show()
                                                     .ok();
                                             }
@@ -739,43 +1121,11 @@ impl Impactor {
                 Task::done(Message::UpdateTrayMenu)
             }
             Message::ForgetApp { udid, app_path } => {
-                if let Some(store) = &mut self.account_store {
-                    if let Some(mut refresh_device) = store.get_refresh_device(&udid).cloned() {
-                        if let Some(app) = refresh_device
-                            .apps
-                            .iter()
-                            .find(|a| a.path.to_string_lossy() == app_path)
-                        {
-                            let app_path_buf = app.path.clone();
-                            std::thread::spawn(move || {
-                                if app_path_buf.exists() {
-                                    if let Err(e) = std::fs::remove_dir_all(&app_path_buf) {
-                                        log::error!(
-                                            "Failed to delete app at {:?}: {}",
-                                            app_path_buf,
-                                            e
-                                        );
-                                    } else {
-                                        log::info!("Deleted app at {:?}", app_path_buf);
-                                    }
-                                }
-                            });
-                        }
-
-                        refresh_device
-                            .apps
-                            .retain(|a| a.path.to_string_lossy() != app_path);
-
-                        if refresh_device.apps.is_empty() {
-                            let _ = store.remove_refresh_device_sync(&udid);
-                        } else {
-                            let _ = store.add_or_update_refresh_device_sync(refresh_device);
-                        }
-
-                        self.account_store = Some(Self::init_account_store_sync());
-                    }
+                self.pending_confirm = Some(PendingConfirm::ForgetApp { udid, app_path });
+                if self.main_window.is_none() {
+                    return Task::done(Message::ShowWindow);
                 }
-                Task::done(Message::UpdateTrayMenu)
+                Task::none()
             }
             Message::UpdateTrayMenu => {
                 self.account_store = Some(Self::init_account_store_sync());
@@ -790,6 +1140,104 @@ impl Impactor {
                             new_tray.update_refresh_apps(&store);
                             self.tray = Some(new_tray);
                         }
+                    }
+                }
+                Task::none()
+            }
+            Message::ConfirmPending => {
+                if let Some(pending) = self.pending_confirm.take() {
+                    match pending {
+                        PendingConfirm::RemoveAccount(email) => {
+                            if let Some(store) = &mut self.account_store {
+                                let _ = store.accounts_remove_sync(&email);
+                            }
+                            self.ensure_selected_account();
+                            if self.needs_onboarding() {
+                                self.current_screen = ImpactorScreen::Onboarding(
+                                    onboarding::OnboardingScreen::new(),
+                                );
+                            }
+                        }
+                        PendingConfirm::ResetAnisette => {
+                            let path = crate::defaults::get_data_path().join("state.plist");
+                            let _ = std::fs::remove_file(path);
+                            return Task::done(Message::ShowBanner(components::Banner::success(
+                                t!("settings_reset_adi_done").to_string(),
+                            )));
+                        }
+                        PendingConfirm::ForgetApp { udid, app_path } => {
+                            if let Some(store) = &mut self.account_store {
+                                if let Some(mut refresh_device) =
+                                    store.get_refresh_device(&udid).cloned()
+                                {
+                                    if let Some(app) = refresh_device
+                                        .apps
+                                        .iter()
+                                        .find(|a| a.path.to_string_lossy() == app_path)
+                                    {
+                                        let app_path_buf = app.path.clone();
+                                        std::thread::spawn(move || {
+                                            if app_path_buf.exists() {
+                                                if let Err(e) =
+                                                    std::fs::remove_dir_all(&app_path_buf)
+                                                {
+                                                    log::error!(
+                                                        "Failed to delete app at {:?}: {}",
+                                                        app_path_buf,
+                                                        e
+                                                    );
+                                                } else {
+                                                    log::info!(
+                                                        "Deleted app at {:?}",
+                                                        app_path_buf
+                                                    );
+                                                }
+                                            }
+                                        });
+                                    }
+
+                                    refresh_device
+                                        .apps
+                                        .retain(|a| a.path.to_string_lossy() != app_path);
+
+                                    if refresh_device.apps.is_empty() {
+                                        let _ = store.remove_refresh_device_sync(&udid);
+                                    } else {
+                                        let _ = store
+                                            .add_or_update_refresh_device_sync(refresh_device);
+                                    }
+
+                                    self.account_store =
+                                        Some(Self::init_account_store_sync());
+                                }
+                            }
+                            return Task::done(Message::UpdateTrayMenu);
+                        }
+                    }
+                }
+                Task::none()
+            }
+            Message::CancelPending => {
+                self.pending_confirm = None;
+                Task::none()
+            }
+            Message::ExportP12Finished(result) => {
+                self.exporting_p12 = false;
+                match result {
+                    Ok(Some(path)) => {
+                        return Task::done(Message::ShowBanner(components::Banner::success(
+                            t!(
+                                "settings_export_p12_done",
+                                path = path.display().to_string()
+                            )
+                            .to_string(),
+                        )));
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        return Task::done(Message::ShowBanner(components::Banner::error(
+                            t!("settings_export_p12_failed", error = e).to_string(),
+                        )));
                     }
                 }
                 Task::none()
@@ -812,12 +1260,7 @@ impl Impactor {
         let progress_subscription =
             if let ImpactorScreen::Progress(ref progress) = self.current_screen {
                 subscriptions::installation_progress_listener(progress.progress_rx.clone()).map(
-                    |(status, progress_val)| {
-                        Message::ProgressScreen(progress::Message::InstallationProgress(
-                            status,
-                            progress_val,
-                        ))
-                    },
+                    |event| Message::ProgressScreen(progress::Message::Event(event)),
                 )
             } else {
                 Subscription::none()
@@ -832,6 +1275,13 @@ impl Impactor {
                 }),
                 Status::Ignored,
             ) => Some(Message::TabPressed { shift: modifiers.shift() }),
+            (
+                Event::Keyboard(keyboard::Event::KeyPressed {
+                    key: Key::Named(key::Named::Escape),
+                    ..
+                }),
+                _,
+            ) => Some(Message::EscapePressed),
             _ => None,
         });
 
@@ -859,66 +1309,148 @@ impl Impactor {
         ])
     }
 
-    pub fn view(&self, window_id: window::Id) -> Element<'_, Message> {
-        if let Some(login_window) = self.login_windows.get(&window_id) {
-            return login_window
-                .view()
-                .map(move |msg| Message::LoginWindowMessage(window_id, msg));
-        }
-
+    pub fn view(&self, _window_id: window::Id) -> Element<'_, Message> {
         let has_device = self.selected_device.is_some();
         let screen_content = self.view_current_screen(has_device);
         let top_bar = self.view_top_bar();
+
+        // The macOS titlebar is transparent and drawn over the content, so the top bar
+        // shares that row and starts after the traffic-light buttons.
+        let top_bar = container(top_bar)
+            .padding(iced::Padding {
+                left: TITLEBAR_BUTTONS_INSET,
+                ..iced::Padding::ZERO
+            })
+            .into();
+        let mut column_children = vec![top_bar];
+        if let Some(banner) = &self.banner {
+            column_children.push(components::banner_view(banner, Message::DismissBanner));
+        }
+        column_children.push(screen_content);
+
         let base: Element<'_, Message> =
-            container(column(vec![top_bar, screen_content]).spacing(appearance::THEME_PADDING))
-                .padding(appearance::THEME_PADDING)
+            container(column(column_children).spacing(appearance::THEME_PADDING))
+                .padding(iced::Padding {
+                    top: WINDOW_TOP_PADDING,
+                    ..iced::Padding::new(appearance::THEME_PADDING)
+                })
                 .into();
 
+        // Overlay priority: certificate reset dialog on top, then pending_confirm, then login sheet.
+        let mut overlays: Vec<Element<'_, Message>> = Vec::new();
+        if let Some(form) = &self.login_sheet {
+            overlays.push(components::modal(form.view(Some(t!("cancel").to_string())).map(Message::Login)));
+        }
+        if let Some(pending) = &self.pending_confirm {
+            overlays.push(self.view_pending_confirm(pending));
+        }
         if self.certificate_reset_queue.front().is_some() {
-            stack![base, self.view_certificate_reset_prompt()].into()
-        } else {
+            overlays.push(self.view_certificate_reset_prompt());
+        }
+
+        if overlays.is_empty() {
             base
+        } else {
+            let mut all = vec![base];
+            all.extend(overlays);
+            stack(all).into()
         }
     }
 
     fn view_current_screen(&self, has_device: bool) -> Element<'_, Message> {
         match &self.current_screen {
-            ImpactorScreen::Main(screen) => screen.view().map(Message::MainScreen),
+            ImpactorScreen::Main(screen) => {
+                let device_name = self.selected_device.as_ref().map(|d| d.name.clone());
+                let account_email = self
+                    .account_store
+                    .as_ref()
+                    .and_then(|s| s.selected_account())
+                    .map(|a| a.email().clone());
+                screen
+                    .view(device_name, account_email)
+                    .map(Message::MainScreen)
+            }
             ImpactorScreen::Utilities(screen) => screen.view().map(Message::UtilitiesScreen),
             ImpactorScreen::Settings(screen) => screen
-                .view(&self.account_store, &self.selected_locale)
+                .view(&self.account_store, &self.selected_locale, self.exporting_p12)
                 .map(Message::SettingsScreen),
-            ImpactorScreen::Installer(screen) => {
-                screen.view(has_device).map(Message::InstallerScreen)
-            }
+            ImpactorScreen::Installer(screen) => screen
+                .view(has_device, self.selected_device.as_ref().map(|d| d.name.clone()))
+                .map(Message::InstallerScreen),
             ImpactorScreen::Progress(screen) => screen.view().map(Message::ProgressScreen),
+            ImpactorScreen::Onboarding(screen) => screen
+                .view(self.selected_device.as_ref())
+                .map(Message::OnboardingScreen),
         }
     }
 
     fn view_top_bar(&self) -> Element<'_, Message> {
-        let device_names: Vec<String> = self.devices.iter().map(|d| d.to_string()).collect();
+        if matches!(self.current_screen, ImpactorScreen::Onboarding(_)) {
+            // Empty spacer keeps onboarding content below the macOS traffic lights.
+            return container(text("")).width(Fill).height(28).into();
+        }
+
+        let current_is_home = matches!(
+            self.current_screen,
+            ImpactorScreen::Main(_) | ImpactorScreen::Installer(_) | ImpactorScreen::Progress(_)
+        );
+        let current_is_utilities = matches!(self.current_screen, ImpactorScreen::Utilities(_));
+        let current_is_settings = matches!(self.current_screen, ImpactorScreen::Settings(_));
+
+        let nav_disabled = matches!(&self.current_screen, ImpactorScreen::Progress(p) if p.is_installing);
+
+        let home_btn = button(text(t!("nav_home")))
+            .style(if current_is_home {
+                appearance::p_button
+            } else {
+                appearance::s_button
+            });
+        let home_btn = if nav_disabled {
+            home_btn.on_press_maybe(None)
+        } else {
+            home_btn.on_press(Message::NavigateToScreen(ImpactorScreenType::Main))
+        };
+
+        let tools_btn = button(text(t!("nav_device_tools")))
+            .style(if current_is_utilities {
+                appearance::p_button
+            } else {
+                appearance::s_button
+            });
+        let tools_btn = if nav_disabled {
+            tools_btn.on_press_maybe(None)
+        } else {
+            tools_btn.on_press(Message::NavigateToScreen(ImpactorScreenType::Utilities))
+        };
+
+        let settings_btn = button(text(t!("nav_settings")))
+            .style(if current_is_settings {
+                appearance::p_button
+            } else {
+                appearance::s_button
+            });
+        let settings_btn = if nav_disabled {
+            settings_btn.on_press_maybe(None)
+        } else {
+            settings_btn.on_press(Message::NavigateToScreen(ImpactorScreenType::Settings))
+        };
+
+        let device_names: Vec<String> = self
+            .devices
+            .iter()
+            .filter(|d| !d.is_mac)
+            .map(|d| d.to_string())
+            .collect();
         let selected_device_name = self.selected_device.as_ref().map(|d| d.to_string());
         let placeholder_str = selected_device_name
-            .as_ref()
-            .map(String::as_str)
-            .unwrap_or("No Device");
-
-        let right_button = if matches!(self.current_screen, ImpactorScreen::Settings(_)) {
-            button(appearance::icon(appearance::CHEVRON_BACK))
-                .on_press(Message::PreviousScreen)
-                .style(appearance::s_button)
-        } else if matches!(self.current_screen, ImpactorScreen::Utilities(_)) {
-            button(appearance::icon(appearance::CHEVRON_BACK))
-                .on_press(Message::PreviousScreen)
-                .style(appearance::s_button)
-        } else {
-            button(appearance::icon(appearance::GEAR))
-                .style(appearance::s_button)
-                .on_press(Message::NavigateToScreen(ImpactorScreenType::Settings))
-        };
+            .clone()
+            .unwrap_or_else(|| t!("topbar_no_device").to_string());
 
         container(
             row![
+                home_btn,
+                tools_btn,
+                settings_btn,
                 container(text("")).width(Fill),
                 pick_list(
                     device_names,
@@ -927,10 +1459,10 @@ impl Impactor {
                 )
                 .style(appearance::s_pick_list)
                 .placeholder(placeholder_str)
-                .width(250),
-                right_button
+                .width(170),
             ]
-            .spacing(appearance::THEME_PADDING),
+            .spacing(appearance::THEME_PADDING)
+            .align_y(iced::Alignment::Center),
         )
         .width(Fill)
         .into()
@@ -941,62 +1473,76 @@ impl Impactor {
             return container(text("")).into();
         };
 
-        let actions = row![
-            button(text("Cancel"))
-                .on_press(Message::CancelCertificateReset)
-                .style(appearance::s_button),
-            button(text("Continue"))
-                .on_press(Message::ConfirmCertificateReset)
-                .style(appearance::p_button),
-        ]
-        .spacing(appearance::THEME_PADDING);
-
-        let dialog = container(
-            column![
-                text("Certificate reset required").size(appearance::THEME_FONT_SIZE + 2.0),
-                text(&request.message),
-                actions,
-            ]
-            .spacing(appearance::THEME_PADDING),
+        components::confirm_dialog(
+            t!("certificate_reset_required").to_string(),
+            request.message.clone(),
+            t!("certificate_reset_continue").to_string(),
+            Message::CancelCertificateReset,
+            Message::ConfirmCertificateReset,
+            true,
         )
-        .padding(appearance::THEME_PADDING * 2.0)
-        .max_width(420.0)
-        .style(|theme: &iced::Theme| container::Style {
-            background: Some(iced::Background::Color(theme.palette().background)),
-            border: iced::Border {
-                width: 1.0,
-                color: theme.palette().warning,
-                radius: appearance::THEME_CORNER_RADIUS.into(),
-            },
-            ..Default::default()
-        });
+    }
 
-        container(dialog)
-            .width(Fill)
-            .height(Fill)
-            .center(Fill)
-            .style(|_theme: &iced::Theme| container::Style {
-                background: Some(iced::Background::Color(iced::Color {
-                    r: 0.0,
-                    g: 0.0,
-                    b: 0.0,
-                    a: 0.45,
-                })),
-                ..Default::default()
-            })
-            .into()
+    fn view_pending_confirm(&self, pending: &PendingConfirm) -> Element<'_, Message> {
+        match pending {
+            PendingConfirm::RemoveAccount(email) => {
+                let mut body = t!("confirm_remove_account_body", email = email.clone()).to_string();
+                let is_last = self
+                    .account_store
+                    .as_ref()
+                    .map(|s| s.accounts().len() <= 1)
+                    .unwrap_or(false);
+                if is_last {
+                    body.push_str(&t!("confirm_remove_last_account").to_string());
+                }
+                components::confirm_dialog(
+                    t!("confirm_remove_account_title").to_string(),
+                    body,
+                    t!("confirm_remove").to_string(),
+                    Message::CancelPending,
+                    Message::ConfirmPending,
+                    true,
+                )
+            }
+            PendingConfirm::ResetAnisette => {
+                components::confirm_dialog(
+                    t!("confirm_reset_anisette_title").to_string(),
+                    t!("confirm_reset_anisette_body").to_string(),
+                    t!("confirm_reset").to_string(),
+                    Message::CancelPending,
+                    Message::ConfirmPending,
+                    true,
+                )
+            }
+            PendingConfirm::ForgetApp { .. } => {
+                components::confirm_dialog(
+                    t!("confirm_forget_app_title").to_string(),
+                    t!("confirm_forget_app_body").to_string(),
+                    t!("confirm_forget").to_string(),
+                    Message::CancelPending,
+                    Message::ConfirmPending,
+                    true,
+                )
+            }
+        }
     }
 
     fn navigate_to_screen(&mut self, screen_type: ImpactorScreenType) {
+        // Leaving the install flow through the top nav abandons the staged package.
+        if matches!(
+            screen_type,
+            ImpactorScreenType::Main | ImpactorScreenType::Utilities | ImpactorScreenType::Settings
+        ) {
+            if let ImpactorScreen::Installer(installer) = &self.current_screen {
+                Self::cleanup_package_stage(installer);
+            }
+            if let Some(installer) = self.installer_screen.take() {
+                Self::cleanup_package_stage(&installer);
+            }
+        }
+
         match screen_type {
             ImpactorScreenType::Main => {
-                if let ImpactorScreen::Installer(installer) = &self.current_screen {
-                    Self::cleanup_package_stage(installer);
-                }
-                if let Some(installer) = self.installer_screen.take() {
-                    Self::cleanup_package_stage(&installer);
-                }
-
                 self.current_screen = ImpactorScreen::Main(general::GeneralScreen::new());
             }
             ImpactorScreenType::Utilities => {
@@ -1008,7 +1554,19 @@ impl Impactor {
                 self.current_screen = ImpactorScreen::Settings(settings::SettingsScreen::new());
             }
             ImpactorScreenType::Progress => {
-                self.current_screen = ImpactorScreen::Progress(progress::ProgressScreen::new());
+                // Progress screen is normally created by start_installation_task with a
+                // proper context. This path is only reachable via the unused NextScreen
+                // message, so use a placeholder context.
+                self.current_screen = ImpactorScreen::Progress(progress::ProgressScreen::new(
+                    progress::ProgressContext {
+                        app_name: String::new(),
+                        device_name: None,
+                        export: false,
+                        apple_id_signing: false,
+                        re_signs: false,
+                        auto_refresh: false,
+                    },
+                ));
             }
             _ => {}
         }
@@ -1037,10 +1595,22 @@ impl Impactor {
                 .and_then(|s| s.selected_account().cloned());
             let mut store = self.account_store.clone();
 
+            use plume_utils::{PlistInfoTrait, SignerInstallMode, SignerMode};
+            let ctx = progress::ProgressContext {
+                app_name: package
+                    .get_name()
+                    .unwrap_or_else(|| "App".to_string()),
+                device_name: device.as_ref().map(|d| d.name.clone()),
+                export: matches!(options.install_mode, SignerInstallMode::Export),
+                apple_id_signing: matches!(options.mode, SignerMode::Pem),
+                re_signs: !matches!(options.mode, SignerMode::None),
+                auto_refresh: options.refresh,
+            };
+
             let (tx, rx) = std::sync::mpsc::channel();
             let progress_rx = std::sync::Arc::new(std::sync::Mutex::new(rx));
 
-            let mut progress_screen = progress::ProgressScreen::new();
+            let mut progress_screen = progress::ProgressScreen::new(ctx);
             progress_screen.start_installation(progress_rx.clone());
 
             let previous = std::mem::replace(
@@ -1067,11 +1637,11 @@ impl Impactor {
                     )
                     .await
                     {
-                        Ok(_) => {
-                            let _ = tx.send(("Installation complete!".to_string(), 100));
+                        Ok(outcome) => {
+                            let _ = tx.send(subscriptions::InstallEvent::Done(outcome));
                         }
                         Err(e) => {
-                            let _ = tx_error.send((format!("Error: {}", e), -1));
+                            let _ = tx_error.send(subscriptions::InstallEvent::Failed(e));
                         }
                     }
                 });
