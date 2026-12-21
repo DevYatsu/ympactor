@@ -32,6 +32,7 @@ fn load_icon() -> Icon {
 pub enum TrayAction {
     Show,
     Quit,
+    RefreshAll,
     RefreshApp { udid: String, app_path: String },
     ForgetApp { udid: String, app_path: String },
 }
@@ -85,6 +86,24 @@ impl ImpactorTray {
         let has_apps = store.refreshes().values().any(|d| !d.apps.is_empty());
 
         if has_apps {
+            let apps = store.refreshes().values().flat_map(|d| &d.apps);
+            let next = apps
+                .filter(|app| app.enabled)
+                .map(|app| app.next_refresh())
+                .min();
+            if let Some(next) = next {
+                let wait = (next - chrono::Utc::now()).max(chrono::Duration::zero());
+                let label = t!(
+                    "apps_next_refresh_in",
+                    time = crate::screen::apps::format_duration(wait)
+                );
+                let _ = new_menu.append(&MenuItem::new(&label, false, None));
+
+                let refresh_all_item = MenuItem::new(&t!("refresh_all"), true, None);
+                action_map.insert(refresh_all_item.id().clone(), TrayAction::RefreshAll);
+                let _ = new_menu.append(&refresh_all_item);
+            }
+
             let refresh_submenu = Submenu::new(&t!("tray_auto_refresh_apps"), true);
 
             for (udid, refresh_device) in store.refreshes() {

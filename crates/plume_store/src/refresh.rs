@@ -63,6 +63,32 @@ pub struct RefreshApp {
     pub certificate_serial: Option<String>,
 }
 
+impl RefreshApp {
+    /// When the next automatic attempt happens: a failed refresh waits for its backoff.
+    pub fn next_refresh(&self) -> DateTime<Utc> {
+        self.next_attempt
+            .map_or(self.scheduled_refresh, |t| t.max(self.scheduled_refresh))
+    }
+
+    pub fn display_name(&self) -> &str {
+        self.name
+            .as_deref()
+            .or(self.bundle_id.as_deref())
+            .unwrap_or("???")
+    }
+}
+
+/// One finished refresh attempt.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+pub struct RefreshRecord {
+    pub app: String,
+    pub device: String,
+    pub at: DateTime<Utc>,
+    /// None when the refresh succeeded.
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
 // to support autorefreshing of apps we need to store a modified copy of the app first
 // MISAGENT:
 //   for this, we can just reregister the bundle and collect the provisioning profiles,

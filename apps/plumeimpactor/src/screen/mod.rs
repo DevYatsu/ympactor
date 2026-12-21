@@ -86,6 +86,11 @@ pub enum Message {
         udid: String,
         app_path: String,
     },
+    RefreshAllNow,
+    RefreshFinished {
+        total: usize,
+        failed: usize,
+    },
     UpdateTrayMenu,
 
     // Window management
@@ -279,6 +284,20 @@ impl Impactor {
             Some(device) => daemon_devices.insert(udid.to_string(), device.clone()),
             None => daemon_devices.remove(udid),
         };
+    }
+
+    fn refresh_targets(targets: Vec<crate::refresh::RefreshTarget>) -> Task<Message> {
+        let Some(devices) = REFRESH_DAEMON_DEVICES.get().cloned() else {
+            return Task::none();
+        };
+        let total = targets.len();
+        subscriptions::run_in_background(
+            move || async move { Ok(crate::refresh::refresh_now(devices, targets).await) },
+            move |result| Message::RefreshFinished {
+                total,
+                failed: result.unwrap_or(total),
+            },
+        )
     }
 
     fn needs_onboarding(&self) -> bool {
@@ -554,6 +573,9 @@ impl Impactor {
                         match action {
                             crate::tray::TrayAction::Show => Task::done(Message::ShowWindow),
                             crate::tray::TrayAction::Quit => Task::done(Message::Quit),
+                            crate::tray::TrayAction::RefreshAll => {
+                                Task::done(Message::RefreshAllNow)
+                            }
                             crate::tray::TrayAction::RefreshApp { udid, app_path } => {
                                 Task::done(Message::RefreshAppNow {
                                     udid: udid.clone(),
@@ -930,6 +952,7 @@ impl Impactor {
                     apps::Message::RefreshNow { udid, app_path } => {
                         Task::done(Message::RefreshAppNow { udid, app_path })
                     }
+                    apps::Message::RefreshAll => Task::done(Message::RefreshAllNow),
                     apps::Message::Forget { udid, app_path } => {
                         Task::done(Message::ForgetApp { udid, app_path })
                     }
@@ -1249,77 +1272,45 @@ impl Impactor {
                 }
             }
             Message::RefreshAppNow { udid, app_path } => {
-                if let Some(daemon_devices) = REFRESH_DAEMON_DEVICES.get() {
-                    let daemon_devices = daemon_devices.clone();
-                    let store_opt = Some(Self::init_account_store_sync());
-
-                    std::thread::spawn(move || {
-                        let rt = tokio::runtime::Builder::new_current_thread()
-                            .enable_all()
-                            .build()
-                            .unwrap();
-
-                        rt.block_on(async move {
-                            if let Some(store) = store_opt
-                                && let Some(refresh_device) = store.get_refresh_device(&udid)
-                                    && let Some(app) = refresh_device
-                                        .apps
-                                        .iter()
-                                        .find(|a| a.path.to_string_lossy() == app_path)
-                                    {
-                                        let start = std::time::Instant::now();
-                                        let timeout = std::time::Duration::from_secs(60);
-
-                                        log::info!(
-                                            "Attempting to refresh app at {:?} on device {}, waiting...",
-                                            app.path, udid
-                                        );
-
-                                        let device_opt = loop {
-                                            if start.elapsed() > timeout {
-                                                log::error!("Timeout waiting for device {}", udid);
-                                                break None;
-                                            }
-
-                                            if let Ok(devices) = daemon_devices.lock()
-                                                && let Some(dev) = devices.get(&udid) {
-                                                    break Some(dev.clone());
-                                                }
-                                            tokio::time::sleep(std::time::Duration::from_secs(1))
-                                                .await;
-                                        };
-
-                                        if let Some(device) = device_opt {
-                                            let daemon = crate::refresh::RefreshDaemon::new();
-                                            if let Err(e) = daemon
-                                                .refresh_app(&store, refresh_device, app, &device)
-                                                .await
-                                            {
-                                                log::error!(
-                                                    "Failed to refresh app at {:?} on device {}: {}",
-                                                    app.path,
-                                                    udid,
-                                                    e
-                                                );
-                                                let body = t!(
-                                                    "notify_refresh_failed",
-                                                    app = app.name.as_deref().unwrap_or("???"),
-                                                    device = refresh_device.name.clone(),
-                                                    error = e.to_string()
-                                                )
-                                                .to_string();
-                                                notify_rust::Notification::new()
-                                                    .summary("Ympactor")
-                                                    .body(&body)
-                                                    .show()
-                                                    .ok();
-                                            }
-                                        }
-                                    }
-                        });
-                    });
+                Self::refresh_targets(vec![(udid, app_path.into())])
+            }
+            Message::RefreshAllNow => {
+                self.account_store = Some(Self::init_account_store_sync());
+                let connected = self.devices.iter().map(|d| d.udid.clone()).collect();
+                let targets = self
+                    .account_store
+                    .as_ref()
+                    .map(|store| crate::refresh::refreshable_apps(store, &connected))
+                    .unwrap_or_default();
+                if targets.is_empty() {
+                    return Task::done(Message::ShowBanner(components::Banner::info(
+                        t!("refresh_all_none").to_string(),
+                    )));
                 }
-                Task::done(Message::UpdateTrayMenu)
+                let banner = components::Banner::info(
+                    t!("refresh_all_started", count = targets.len()).to_string(),
+                );
+                Task::batch([
+                    Task::done(Message::ShowBanner(banner)),
+                    Self::refresh_targets(targets),
+                ])
+            }
+            Message::RefreshFinished { total, failed } => {
+                let mut tasks = vec![Task::done(Message::UpdateTrayMenu)];
+                // A single refresh shows its result in its own row.
+                if total > 1 {
+                    let banner = if failed == 0 {
+                        components::Banner::success(
+                            t!("refresh_all_done", count = total).to_string(),
+                        )
+                    } else {
+                        components::Banner::error(
+                            t!("refresh_all_failed", failed = failed, count = total).to_string(),
+                        )
+                    };
+                    tasks.push(Task::done(Message::ShowBanner(banner)));
+                }
+                Task::batch(tasks)
             }
             Message::ForgetApp { udid, app_path } => {
                 self.pending_confirm = Some(PendingConfirm::ForgetApp { udid, app_path });

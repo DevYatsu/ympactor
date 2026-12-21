@@ -5,7 +5,10 @@ use serde::{Deserialize, Serialize};
 
 use plume_core::{Error, write_private};
 
-use crate::{GsaAccount, RefreshApp, RefreshDevice};
+use crate::{GsaAccount, RefreshApp, RefreshDevice, RefreshRecord};
+
+/// Older refresh attempts are dropped beyond this many.
+const REFRESH_HISTORY_LIMIT: usize = 50;
 
 #[derive(Debug, Serialize, Deserialize, Default, Clone)]
 pub struct AccountStore {
@@ -13,6 +16,8 @@ pub struct AccountStore {
     accounts: HashMap<String, GsaAccount>, // Email -> GsaAccount
     #[serde(default)]
     refreshes: HashMap<String, RefreshDevice>, // UDID -> RefreshDevice (apps?)
+    #[serde(default)]
+    refresh_history: Vec<RefreshRecord>, // Newest first
     #[serde(default)]
     locale: Option<String>, // None = system locale
     #[serde(skip)]
@@ -220,6 +225,17 @@ impl AccountStore {
         &self.refreshes
     }
 
+    /// Past refresh attempts, newest first.
+    pub fn refresh_history(&self) -> &[RefreshRecord] {
+        &self.refresh_history
+    }
+
+    /// Adds an attempt without saving: it goes with the refresh app update that follows.
+    pub fn push_refresh_record(&mut self, record: RefreshRecord) {
+        self.refresh_history.insert(0, record);
+        self.refresh_history.truncate(REFRESH_HISTORY_LIMIT);
+    }
+
     pub fn get_refresh_device(&self, udid: &str) -> Option<&RefreshDevice> {
         self.refreshes.get(udid)
     }
@@ -362,6 +378,21 @@ mod tests {
         // The recovered store must still save to the original path.
         store.accounts_add_sync(account("a@test")).unwrap();
         assert!(AccountStore::load_sync(&Some(path)).is_ok());
+    }
+
+    #[test]
+    fn refresh_history_keeps_the_newest_records_first() {
+        let mut store = AccountStore::default();
+        for i in 0..REFRESH_HISTORY_LIMIT + 5 {
+            store.push_refresh_record(RefreshRecord {
+                app: i.to_string(),
+                device: String::new(),
+                at: chrono::DateTime::UNIX_EPOCH,
+                error: None,
+            });
+        }
+        assert_eq!(store.refresh_history().len(), REFRESH_HISTORY_LIMIT);
+        assert_eq!(store.refresh_history()[0].app, "54");
     }
 
     #[test]

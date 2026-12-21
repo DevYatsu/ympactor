@@ -8,7 +8,8 @@ use chrono::{DateTime, Utc};
 use plume_core::{
     AnisetteConfiguration, CertificateIdentity, MobileProvision, developer::DeveloperSession,
 };
-use plume_store::{AccountStore, RefreshDevice, refresh_backoff};
+use plume_store::{AccountStore, RefreshDevice, RefreshRecord, refresh_backoff};
+use rust_i18n::t;
 use plume_utils::{Bundle, Device, Signer, SignerEmbedding, SignerMode, SignerOptions};
 
 use crate::defaults::get_data_path;
@@ -203,7 +204,8 @@ impl RefreshDaemon {
 
                 if let Err(e) = self.refresh_app(&store, refresh_device, app, &device).await {
                     log::error!("Error refreshing app: {}", e);
-                    self.record_refresh_failure(refresh_device, app, &e).await;
+                    self.record_refresh_failure(refresh_device, app, &e, false)
+                        .await;
                 }
             }
         }
@@ -254,6 +256,7 @@ impl RefreshDaemon {
         refresh_device: &RefreshDevice,
         app: &plume_store::RefreshApp,
         error: &str,
+        is_manual: bool,
     ) {
         let Ok(mut store) = AccountStore::load(&Some(self.store_path.clone())).await else {
             log::error!("Failed to reload account store after a refresh failure");
@@ -261,6 +264,12 @@ impl RefreshDaemon {
         };
         let now = Utc::now();
         let mut failure_count = 0;
+        store.push_refresh_record(RefreshRecord {
+            app: app.display_name().to_string(),
+            device: refresh_device.name.clone(),
+            at: now,
+            error: Some(error.to_string()),
+        });
         let updated = store
             .update_refresh_app_sync(&refresh_device.udid, &app.path, |a| {
                 a.last_error = Some(error.to_string());
@@ -273,15 +282,15 @@ impl RefreshDaemon {
             log::warn!("Refresh app at {:?} not found in store", app.path);
             return;
         }
-        if failure_count == 1 {
-            // Only the first failure of a streak notifies; retries stay quiet.
+        // Only the first failure of a streak notifies, unless the user is waiting for it.
+        if failure_count == 1 || is_manual {
             notify_rust::Notification::new()
                 .summary("Ympactor")
-                .body(&format!(
-                    "Failed to refresh {} for {}: {}",
-                    app.name.as_deref().unwrap_or("???"),
-                    refresh_device.name,
-                    error
+                .body(&t!(
+                    "notify_refresh_failed",
+                    app = app.display_name(),
+                    device = refresh_device.name.clone(),
+                    error = error
                 ))
                 .show()
                 .ok();
@@ -525,6 +534,12 @@ impl RefreshDaemon {
             .map_err(|e| format!("Failed to load account store: {}", e))?;
 
         let now = Utc::now();
+        store.push_refresh_record(RefreshRecord {
+            app: app.display_name().to_string(),
+            device: refresh_device.name.clone(),
+            at: now,
+            error: None,
+        });
         let updated = store
             .update_refresh_app_sync(&refresh_device.udid, &app.path, |a| {
                 a.scheduled_refresh = scheduled_refresh;
@@ -545,6 +560,73 @@ impl RefreshDaemon {
 
         Ok(())
     }
+}
+
+/// An app to refresh, by device UDID and stored path.
+pub type RefreshTarget = (String, PathBuf);
+
+/// Every app that is not paused, on the devices in `connected`.
+pub fn refreshable_apps(store: &AccountStore, connected: &HashSet<String>) -> Vec<RefreshTarget> {
+    store
+        .refreshes()
+        .iter()
+        .filter(|(udid, _)| connected.contains(*udid))
+        .flat_map(|(udid, device)| {
+            let enabled = device.apps.iter().filter(|app| app.enabled);
+            enabled.map(move |app| (udid.clone(), app.path.clone()))
+        })
+        .collect()
+}
+
+/// Refreshes the apps one after the other, whatever their schedule, and returns how many
+/// failed. Each failure is recorded and notified.
+pub async fn refresh_now(devices: ConnectedDevices, targets: Vec<RefreshTarget>) -> usize {
+    const DEVICE_TIMEOUT: Duration = Duration::from_secs(60);
+
+    let daemon = RefreshDaemon::new();
+    let mut failed = 0;
+    for (udid, path) in targets {
+        // The background daemon may be refreshing this device.
+        while daemon.is_busy(&udid) {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        // Reload each time: the previous refresh changed the store.
+        let Ok(store) = AccountStore::load(&Some(daemon.store_path.clone())).await else {
+            failed += 1;
+            continue;
+        };
+        let Some((refresh_device, app)) = store.get_refresh_device(&udid).and_then(|device| {
+            let app = device.apps.iter().find(|app| app.path == path)?;
+            Some((device, app))
+        }) else {
+            continue;
+        };
+
+        let start = Instant::now();
+        let device = loop {
+            let device = devices.lock().ok().and_then(|d| d.get(&udid).cloned());
+            if device.is_some() || start.elapsed() > DEVICE_TIMEOUT {
+                break device;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        };
+        let result = match device {
+            Some(device) => {
+                daemon
+                    .refresh_app(&store, refresh_device, app, &device)
+                    .await
+            }
+            None => Err(t!("install_error_no_device").to_string()),
+        };
+        if let Err(e) = result {
+            log::error!("Failed to refresh app at {path:?} on device {udid}: {e}");
+            failed += 1;
+            daemon
+                .record_refresh_failure(refresh_device, app, &e, true)
+                .await;
+        }
+    }
+    failed
 }
 
 /// The options an app must be re-signed with to match how it was first installed.
