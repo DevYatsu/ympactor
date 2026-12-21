@@ -429,3 +429,5 @@ refresh_all_failed = "Не вдалося оновити %{failed} з %{count} �
 apps_history = "Історія оновлень"
 apps_history_ago = "%{time} тому"
 apps_history_ok = "Оновлено"
+options_remove_extensions = "Видалити розширення застосунку"
+options_helper_remove_extensions = "Прибирає віджети, меню поширення та клавіатури. Кожне зайняло б окремий App ID."

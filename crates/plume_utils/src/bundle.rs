@@ -80,8 +80,44 @@ impl Bundle {
         Ok(())
     }
 
-    // TODO: we need to support changing lproj infoplist strings so localized names change as well
+    /// Removes the app's own extensions. Those of an embedded watch app stay: it needs them.
+    pub fn remove_extensions(&self) -> Result<(), Error> {
+        for dir in ["PlugIns", "Extensions"] {
+            let Ok(entries) = fs::read_dir(self.bundle_dir.join(dir)) else {
+                continue;
+            };
+            for entry in entries {
+                let path = entry?.path();
+                if path.extension().is_some_and(|ext| ext == "appex") {
+                    fs::remove_dir_all(path)?;
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Drops the translated app names, which iOS prefers over the ones in Info.plist.
+    fn remove_localized_names(&self) -> Result<(), Error> {
+        for entry in fs::read_dir(&self.bundle_dir)? {
+            let path = entry?.path();
+            let strings = if path.extension().is_some_and(|ext| ext == "lproj") {
+                path.join("InfoPlist.strings")
+            } else if path.file_name().is_some_and(|n| n == "InfoPlist.loctable") {
+                path
+            } else {
+                continue;
+            };
+            if strings.is_file() {
+                remove_names_from_strings(&strings)?;
+            }
+        }
+
+        Ok(())
+    }
+
     pub fn set_name(&self, new_name: &str) -> Result<(), Error> {
+        self.remove_localized_names()?;
         self.set_info_plist_key("CFBundleDisplayName", new_name)?;
         self.set_info_plist_key("CFBundleName", new_name)
     }
@@ -187,6 +223,53 @@ impl PlistInfoTrait for Bundle {
     fn get_build_version(&self) -> Option<String> {
         get_plist_string!(self, "CFBundleVersion")
     }
+}
+
+const NAME_KEYS: [&str; 2] = ["CFBundleDisplayName", "CFBundleName"];
+
+fn remove_names_from_strings(path: &std::path::Path) -> Result<(), Error> {
+    let data = fs::read(path)?;
+
+    // Xcode compiles these files to plists; a .loctable holds one dictionary per language.
+    if let Ok(mut plist) = plist::from_bytes::<Value>(&data)
+        && let Some(dict) = plist.as_dictionary_mut()
+    {
+        for key in NAME_KEYS {
+            dict.remove(key);
+            for (_, language) in dict.iter_mut() {
+                if let Some(language) = language.as_dictionary_mut() {
+                    language.remove(key);
+                }
+            }
+        }
+        plist.to_file_binary(path)?;
+        return Ok(());
+    }
+
+    let text = match data.as_slice() {
+        [0xff, 0xfe, rest @ ..] => decode_utf16(rest, u16::from_le_bytes),
+        [0xfe, 0xff, rest @ ..] => decode_utf16(rest, u16::from_be_bytes),
+        _ => String::from_utf8_lossy(&data).into_owned(),
+    };
+    fs::write(path, remove_name_entries(&text))?;
+
+    Ok(())
+}
+
+fn decode_utf16(bytes: &[u8], read: fn([u8; 2]) -> u16) -> String {
+    let units: Vec<u16> = bytes.as_chunks::<2>().0.iter().copied().map(read).collect();
+    String::from_utf16_lossy(&units)
+}
+
+/// Removes the `CFBundleName = "...";` lines of an uncompiled strings file.
+fn remove_name_entries(text: &str) -> String {
+    text.lines()
+        .filter(|line| {
+            let key = line.split('=').next().unwrap_or_default();
+            !NAME_KEYS.contains(&key.trim().trim_matches('"'))
+        })
+        .flat_map(|line| [line, "\n"])
+        .collect()
 }
 
 fn collect_embeded_bundles_from_dir(dir: &PathBuf) -> Result<Vec<Bundle>, Error> {
@@ -299,6 +382,80 @@ impl BundleType {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renaming_an_app_drops_its_localized_names() {
+        let app = std::env::temp_dir().join(format!("plume_names_{}.app", uuid::Uuid::new_v4()));
+        let dict = |entries: &[(&str, Value)]| {
+            Value::Dictionary(
+                entries
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.clone()))
+                    .collect(),
+            )
+        };
+        for lang in ["fr", "de", "ja"] {
+            fs::create_dir_all(app.join(format!("{lang}.lproj"))).unwrap();
+        }
+        dict(&[("CFBundleName", "Old".into())])
+            .to_file_xml(app.join("Info.plist"))
+            .unwrap();
+        let names = dict(&[("CFBundleDisplayName", "Vieux".into()), ("Other", "x".into())]);
+        names
+            .to_file_binary(app.join("fr.lproj/InfoPlist.strings"))
+            .unwrap();
+        dict(&[("es", names.clone())])
+            .to_file_binary(app.join("InfoPlist.loctable"))
+            .unwrap();
+        let text = "/* c */\nCFBundleName = \"Alt\";\n\"CFBundleDisplayName\" = \"Alt\";\n\"Other\" = \"x\";\n";
+        fs::write(app.join("de.lproj/InfoPlist.strings"), text).unwrap();
+        let utf16: Vec<u8> = [0xfeff]
+            .into_iter()
+            .chain(text.encode_utf16())
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        fs::write(app.join("ja.lproj/InfoPlist.strings"), utf16).unwrap();
+
+        let bundle = Bundle::new(&app).unwrap();
+        bundle.set_name("New").unwrap();
+
+        assert_eq!(bundle.get_name().as_deref(), Some("New"));
+        let expected = dict(&[("Other", "x".into())]);
+        assert_eq!(
+            Value::from_file(app.join("fr.lproj/InfoPlist.strings")).unwrap(),
+            expected
+        );
+        assert_eq!(
+            Value::from_file(app.join("InfoPlist.loctable")).unwrap(),
+            dict(&[("es", expected)])
+        );
+        for lang in ["de", "ja"] {
+            let path = app.join(format!("{lang}.lproj/InfoPlist.strings"));
+            assert_eq!(
+                fs::read_to_string(path).unwrap(),
+                "/* c */\n\"Other\" = \"x\";\n"
+            );
+        }
+
+        fs::remove_dir_all(app).unwrap();
+    }
+
+    #[test]
+    fn removing_extensions_keeps_those_of_the_watch_app() {
+        let app = std::env::temp_dir().join(format!("plume_appex_{}.app", uuid::Uuid::new_v4()));
+        let widget = app.join("PlugIns/Widget.appex");
+        let watch = app.join("Watch/Watch.app/PlugIns/Watch.appex");
+        for dir in [&widget, &watch] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(app.join("Info.plist"), "").unwrap();
+
+        Bundle::new(&app).unwrap().remove_extensions().unwrap();
+        assert!(!widget.exists());
+        assert!(watch.exists());
+
+        fs::remove_dir_all(app).unwrap();
+    }
 
     #[test]
     fn collects_extensions_inside_an_embedded_app_deepest_first() {

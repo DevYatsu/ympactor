@@ -429,3 +429,5 @@ refresh_all_failed = "%{count} 個 App 中有 %{failed} 個重新整理失敗。
 apps_history = "重新整理記錄"
 apps_history_ago = "%{time}前"
 apps_history_ok = "已重新整理"
+options_remove_extensions = "移除 App 延伸功能"
+options_helper_remove_extensions = "移除小工具、分享延伸功能與鍵盤。每個延伸功能都會各自占用一個 App ID。"

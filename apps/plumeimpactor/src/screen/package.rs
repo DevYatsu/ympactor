@@ -21,6 +21,7 @@ pub enum Message {
     ToggleSingleProfile(bool),
     ToggleLiquidGlass(bool),
     ToggleRemoveUrlSchemes(bool),
+    ToggleRemoveExtensions(bool),
     ToggleRefresh(bool),
     ToggleElleKit(bool),
     ToggleAdvanced,
@@ -181,6 +182,10 @@ impl PackageScreen {
             }
             Message::ToggleRemoveUrlSchemes(value) => {
                 self.options.features.remove_url_schemes = value;
+                Task::none()
+            }
+            Message::ToggleRemoveExtensions(value) => {
+                self.options.features.remove_extensions = value;
                 Task::none()
             }
             Message::ToggleRefresh(value) => {
@@ -601,6 +606,12 @@ impl PackageScreen {
                         t!("options_remove_url_schemes"),
                         t!("options_helper_remove_url_schemes"),
                         Message::ToggleRemoveUrlSchemes,
+                    ),
+                    feature_toggle(
+                        self.options.features.remove_extensions,
+                        t!("options_remove_extensions"),
+                        t!("options_helper_remove_extensions"),
+                        Message::ToggleRemoveExtensions,
                     ),
                     feature_toggle(
                         self.options.refresh,

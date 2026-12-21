@@ -75,6 +75,8 @@ pub struct SignerFeatures {
     pub support_liquid_glass: bool,
     pub support_ellekit: bool,
     pub remove_url_schemes: bool,
+    /// Removes the app's extensions (widgets, share sheets, keyboards).
+    pub remove_extensions: bool,
 }
 
 /// Embedding options.

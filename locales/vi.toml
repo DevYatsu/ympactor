@@ -429,3 +429,5 @@ refresh_all_failed = "Không thể làm mới %{failed} trên %{count} ứng d�
 apps_history = "Lịch sử làm mới"
 apps_history_ago = "%{time} trước"
 apps_history_ok = "Đã làm mới"
+options_remove_extensions = "Xóa tiện ích mở rộng của ứng dụng"
+options_helper_remove_extensions = "Bỏ tiện ích, bảng chia sẻ và bàn phím. Mỗi thứ sẽ dùng một App ID riêng."

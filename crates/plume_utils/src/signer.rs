@@ -35,6 +35,10 @@ impl Signer {
             return Ok(());
         }
 
+        if self.options.features.remove_extensions {
+            bundle.remove_extensions()?;
+        }
+
         let bundles = bundle
             .collect_bundles_sorted()?
             .into_iter()

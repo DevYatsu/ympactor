@@ -429,3 +429,5 @@ refresh_all_failed = "%{failed} von %{count} Apps konnten nicht aktualisiert wer
 apps_history = "Aktualisierungsverlauf"
 apps_history_ago = "vor %{time}"
 apps_history_ok = "Aktualisiert"
+options_remove_extensions = "App-Erweiterungen entfernen"
+options_helper_remove_extensions = "Entfernt Widgets, Teilen-Erweiterungen und Tastaturen. Jede würde eine eigene App-ID belegen."

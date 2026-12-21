@@ -429,3 +429,5 @@ refresh_all_failed = "%{failed} apps sur %{count} n'ont pas pu être renouvelée
 apps_history = "Historique des renouvellements"
 apps_history_ago = "il y a %{time}"
 apps_history_ok = "Renouvelée"
+options_remove_extensions = "Supprimer les extensions de l'app"
+options_helper_remove_extensions = "Retire les widgets, extensions de partage et claviers. Chacun utiliserait son propre App ID."

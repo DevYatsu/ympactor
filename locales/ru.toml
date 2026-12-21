@@ -429,3 +429,5 @@ refresh_all_failed = "Не удалось обновить %{failed} из %{coun
 apps_history = "История обновлений"
 apps_history_ago = "%{time} назад"
 apps_history_ok = "Обновлено"
+options_remove_extensions = "Удалить расширения приложения"
+options_helper_remove_extensions = "Убирает виджеты, меню «Поделиться» и клавиатуры. Каждое заняло бы отдельный App ID."

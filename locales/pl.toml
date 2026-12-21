@@ -429,3 +429,5 @@ refresh_all_failed = "Nie udało się odświeżyć %{failed} z %{count} aplikacj
 apps_history = "Historia odświeżania"
 apps_history_ago = "%{time} temu"
 apps_history_ok = "Odświeżono"
+options_remove_extensions = "Usuń rozszerzenia aplikacji"
+options_helper_remove_extensions = "Usuwa widżety, arkusze udostępniania i klawiatury. Każde z nich zużywa osobny App ID."

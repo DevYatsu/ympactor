@@ -429,3 +429,5 @@ refresh_all_failed = "%{count}個中%{failed}個のアプリを更新できま�
 apps_history = "更新履歴"
 apps_history_ago = "%{time}前"
 apps_history_ok = "更新済み"
+options_remove_extensions = "アプリ拡張機能を削除"
+options_helper_remove_extensions = "ウィジェット、共有シート、キーボードを取り除きます。それぞれがApp IDを1つ消費します。"

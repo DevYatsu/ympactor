@@ -429,3 +429,5 @@ refresh_all_failed = "تعذّر تحديث %{failed} من %{count} من الت�
 apps_history = "سجل التحديث"
 apps_history_ago = "قبل %{time}"
 apps_history_ok = "تم التحديث"
+options_remove_extensions = "إزالة امتدادات التطبيق"
+options_helper_remove_extensions = "يزيل الأدوات وأوراق المشاركة ولوحات المفاتيح، وكل منها يستهلك معرّف تطبيق خاصًا به."
