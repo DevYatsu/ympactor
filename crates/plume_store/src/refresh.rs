@@ -12,6 +12,13 @@ pub struct RefreshDevice {
     pub is_mac: bool,          // m1 sideloading
 }
 
+impl RefreshDevice {
+    /// Email of the account that signs `app`.
+    pub fn account_for<'a>(&'a self, app: &'a RefreshApp) -> &'a str {
+        app.account.as_deref().unwrap_or(&self.account)
+    }
+}
+
 fn default_true() -> bool {
     true
 }
@@ -46,6 +53,14 @@ pub struct RefreshApp {
     // existed keep refreshing their apps.
     #[serde(default = "default_true")]
     pub enabled: bool,
+    /// Email of the account that signed this app; None falls back to the device's.
+    #[serde(default)]
+    pub account: Option<String>,
+    #[serde(default)]
+    pub single_profile: bool,
+    /// Certificate the stored copy was signed with; a different one needs a reinstall.
+    #[serde(default)]
+    pub certificate_serial: Option<String>,
 }
 
 // to support autorefreshing of apps we need to store a modified copy of the app first
@@ -76,6 +91,9 @@ mod tests {
         assert!(app.last_refreshed.is_none());
         assert!(app.last_error.is_none());
         assert!(app.next_attempt.is_none());
+        assert!(app.account.is_none());
+        assert!(!app.single_profile);
+        assert!(app.certificate_serial.is_none());
     }
 
     #[test]

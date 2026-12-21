@@ -25,11 +25,9 @@ jobs:
         run: |
           ./update_meta.sh
 
-      - name: Commit and merge in changes
+      - name: Upload metainfo
+        if: github.event_name == 'release' && hashFiles('upload/*.metainfo.xml') != ''
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
           gh release upload "${{ github.event.release.tag_name }}" upload/dev.khcrysalis.PlumeImpactor.metainfo.xml
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

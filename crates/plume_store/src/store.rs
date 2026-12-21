@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use plume_core::Error;
+use plume_core::{Error, write_private};
 
 use crate::{GsaAccount, RefreshApp, RefreshDevice};
 
@@ -50,13 +50,26 @@ impl AccountStore {
         }
     }
 
+    /// Like `load_sync`, but a file that cannot be parsed is moved aside so the app can
+    /// start with an empty store without destroying what was there.
+    pub fn load_or_recover_sync(path: &Path) -> Result<Self, Error> {
+        let path_option = Some(path.to_path_buf());
+        match Self::load_sync(&path_option) {
+            Err(Error::SerdeJson(_)) => {
+                std::fs::rename(path, path.with_extension("json.corrupt"))?;
+                Self::load_sync(&path_option)
+            }
+            result => result,
+        }
+    }
+
     pub async fn save(&self) -> Result<(), Error> {
         if let Some(path) = &self.path {
             if let Some(parent) = path.parent() {
                 tokio::fs::create_dir_all(parent).await?;
             }
 
-            tokio::fs::write(path, serde_json::to_string_pretty(self)?).await?;
+            write_private(path, serde_json::to_string_pretty(self)?.as_bytes())?;
         }
         Ok(())
     }
@@ -67,7 +80,7 @@ impl AccountStore {
                 std::fs::create_dir_all(parent)?;
             }
 
-            std::fs::write(path, serde_json::to_string_pretty(self)?)?;
+            write_private(path, serde_json::to_string_pretty(self)?.as_bytes())?;
         }
         Ok(())
     }
@@ -103,8 +116,7 @@ impl AccountStore {
         if self.selected_account.as_ref() == Some(&email.to_string()) {
             self.selected_account = None;
         }
-        // Refreshes need the account that signed them; without it they fail forever.
-        self.refreshes.retain(|_, device| device.account != email);
+        self.remove_account_refreshes(email);
         self.save().await
     }
 
@@ -113,9 +125,18 @@ impl AccountStore {
         if self.selected_account.as_ref() == Some(&email.to_string()) {
             self.selected_account = None;
         }
-        // Refreshes need the account that signed them; without it they fail forever.
-        self.refreshes.retain(|_, device| device.account != email);
+        self.remove_account_refreshes(email);
         self.save_sync()
+    }
+
+    /// Refreshes need the account that signed them; without it they fail forever.
+    fn remove_account_refreshes(&mut self, email: &str) {
+        for device in self.refreshes.values_mut() {
+            let mut apps = std::mem::take(&mut device.apps);
+            apps.retain(|app| device.account_for(app) != email);
+            device.apps = apps;
+        }
+        self.refreshes.retain(|_, device| !device.apps.is_empty());
     }
 
     pub async fn account_select(&mut self, email: &str) -> Result<(), Error> {
@@ -272,5 +293,98 @@ impl AccountStore {
         };
         f(app);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("plume_store_{name}_{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).ok();
+        }
+    }
+
+    fn account(email: &str) -> GsaAccount {
+        GsaAccount::new(
+            email.to_string(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+        )
+    }
+
+    fn app(path: &str, account: Option<&str>) -> RefreshApp {
+        let mut app: RefreshApp = serde_json::from_str(&format!(
+            r#"{{"path": "{path}", "scheduled_refresh": "2030-01-01T00:00:00Z"}}"#
+        ))
+        .unwrap();
+        app.account = account.map(str::to_string);
+        app
+    }
+
+    #[test]
+    fn save_and_load_round_trip() {
+        let dir = TestDir::new("round_trip");
+        let path = Some(dir.0.join("accounts.json"));
+        let mut store = AccountStore::load_sync(&path).unwrap();
+        store.accounts_add_sync(account("a@test")).unwrap();
+
+        let loaded = AccountStore::load_sync(&path).unwrap();
+        assert_eq!(loaded.selected_account().unwrap().email(), "a@test");
+    }
+
+    #[test]
+    fn corrupt_store_is_moved_aside() {
+        let dir = TestDir::new("corrupt");
+        let path = dir.0.join("accounts.json");
+        std::fs::write(&path, "{\"accounts\":").unwrap();
+
+        let mut store = AccountStore::load_or_recover_sync(&path).unwrap();
+        assert!(store.accounts().is_empty());
+        assert_eq!(
+            std::fs::read_to_string(dir.0.join("accounts.json.corrupt")).unwrap(),
+            "{\"accounts\":"
+        );
+
+        // The recovered store must still save to the original path.
+        store.accounts_add_sync(account("a@test")).unwrap();
+        assert!(AccountStore::load_sync(&Some(path)).is_ok());
+    }
+
+    #[test]
+    fn removing_an_account_keeps_apps_signed_by_others() {
+        let mut store = AccountStore::default();
+        store.accounts_add_sync(account("a@test")).unwrap();
+        store.accounts_add_sync(account("b@test")).unwrap();
+        store
+            .add_or_update_refresh_device_sync(RefreshDevice {
+                udid: "udid".to_string(),
+                name: String::new(),
+                account: "a@test".to_string(),
+                apps: vec![app("/legacy", None), app("/b", Some("b@test"))],
+                is_mac: false,
+            })
+            .unwrap();
+
+        store.accounts_remove_sync("a@test").unwrap();
+        let apps = &store.get_refresh_device("udid").unwrap().apps;
+        assert_eq!(apps.len(), 1);
+        assert_eq!(apps[0].path, Path::new("/b"));
+
+        store.accounts_remove_sync("b@test").unwrap();
+        assert!(store.refreshes().is_empty());
     }
 }

@@ -231,7 +231,41 @@ impl Impactor {
 
     fn init_account_store_sync() -> AccountStore {
         let path = defaults::get_data_path().join("accounts.json");
-        AccountStore::load_sync(&Some(path)).unwrap_or_default()
+        AccountStore::load_or_recover_sync(&path).unwrap_or_else(|e| {
+            log::error!("Failed to load the account store: {e}");
+            AccountStore::default()
+        })
+    }
+
+    /// The devices of the picker, with a unique label for each.
+    fn labeled_devices(&self) -> Vec<(String, &Device)> {
+        let devices: Vec<&Device> = self.devices.iter().filter(|d| !d.is_mac).collect();
+        plume_utils::device_labels(&devices)
+            .into_iter()
+            .zip(devices)
+            .collect()
+    }
+
+    /// Tells the refresh daemon how to reach a device, which can be connected over USB and
+    /// Wi-Fi at the same time. USB is preferred.
+    fn sync_daemon_device(&self, udid: &str) {
+        let Some(mut daemon_devices) = REFRESH_DAEMON_DEVICES.get().and_then(|d| d.lock().ok())
+        else {
+            return;
+        };
+        let device = self
+            .devices
+            .iter()
+            .filter(|d| d.udid == udid)
+            .min_by_key(|d| {
+                !d.usbmuxd_device.as_ref().is_some_and(|u| {
+                    matches!(u.connection_type, idevice::usbmuxd::Connection::Usb)
+                })
+            });
+        match device {
+            Some(device) => daemon_devices.insert(udid.to_string(), device.clone()),
+            None => daemon_devices.remove(udid),
+        };
     }
 
     fn needs_onboarding(&self) -> bool {
@@ -242,6 +276,7 @@ impl Impactor {
     }
 
     fn ensure_selected_account(&mut self) {
+        self.account_store = Some(Self::init_account_store_sync());
         if let Some(store) = &mut self.account_store
             && !store.accounts().is_empty() && store.selected_account().is_none() {
                 let mut emails: Vec<_> = store.accounts().keys().cloned().collect();
@@ -254,14 +289,13 @@ impl Impactor {
 
     fn save_signed_in_account(&mut self, account: plume_store::GsaAccount) -> String {
         let email = account.email().clone();
-        let mut store = self
-            .account_store
-            .take()
-            .unwrap_or_else(Self::init_account_store_sync);
+        // Always change a freshly loaded store: the refresh daemon and running installs write
+        // it too, and saving an older in-memory copy would discard their updates.
+        let mut store = Self::init_account_store_sync();
         if let Err(e) = store.accounts_add_sync(account) {
             log::error!("Failed to save account: {:?}", e);
         }
-        self.account_store = Some(Self::init_account_store_sync());
+        self.account_store = Some(store);
         email
     }
 
@@ -330,10 +364,10 @@ impl Impactor {
         match message {
             Message::ComboBoxSelected(value) => {
                 self.selected_device = self
-                    .devices
-                    .iter()
-                    .find(|d| d.to_string() == value)
-                    .cloned();
+                    .labeled_devices()
+                    .into_iter()
+                    .find(|(label, _)| *label == value)
+                    .map(|(_, device)| device.clone());
 
                 if let ImpactorScreen::Utilities(_) = self.current_screen {
                     let rppairing_enabled = match &self.current_screen {
@@ -362,10 +396,7 @@ impl Impactor {
                     }
                 }
 
-                if let Some(daemon_devices) = REFRESH_DAEMON_DEVICES.get()
-                    && let Ok(mut devices) = daemon_devices.lock() {
-                        devices.insert(device.udid.clone(), device.clone());
-                    }
+                self.sync_daemon_device(&device.udid);
 
                 if let ImpactorScreen::Utilities(_) = self.current_screen {
                     let rppairing_enabled = match &self.current_screen {
@@ -395,10 +426,9 @@ impl Impactor {
                     self.selected_device = self.devices.iter().find(|d| !d.is_mac).cloned();
                 }
 
-                if let (Some(udid), Some(daemon_devices)) = (udid, REFRESH_DAEMON_DEVICES.get())
-                    && let Ok(mut devices) = daemon_devices.lock() {
-                        devices.remove(&udid);
-                    }
+                if let Some(udid) = udid {
+                    self.sync_daemon_device(&udid);
+                }
 
                 if let ImpactorScreen::Utilities(_) = self.current_screen {
                     let rppairing_enabled = match &self.current_screen {
@@ -667,6 +697,7 @@ impl Impactor {
                         };
                         let auto_advance = matches!(&result, Ok(teams) if teams.len() == 1);
                         if auto_advance {
+                            self.account_store = Some(Self::init_account_store_sync());
                             if let Ok(teams) = &result
                                 && teams.len() == 1
                                     && let Some(store) = &mut self.account_store
@@ -688,6 +719,7 @@ impl Impactor {
                         }
                     }
                     onboarding::Message::ContinueTeam(team_id) => {
+                        self.account_store = Some(Self::init_account_store_sync());
                         if let Some(store) = &mut self.account_store
                             && let Some(account) = store.selected_account().cloned() {
                                 let email = account.email().clone();
@@ -853,6 +885,10 @@ impl Impactor {
 
                     task
                 } else {
+                    // The user left while the package was loading.
+                    if let general::Message::NavigateToInstaller(package) = msg {
+                        package.remove_package_stage();
+                    }
                     Task::none()
                 }
             }
@@ -932,13 +968,17 @@ impl Impactor {
                         }
                         settings::Message::SelectAccount(index) => {
                             let mut selected_email = None;
-                            if let Some(store) = &mut self.account_store {
+                            // The index refers to the list on screen, so read it first.
+                            let email = self.account_store.as_ref().and_then(|store| {
                                 let mut emails: Vec<_> = store.accounts().keys().cloned().collect();
                                 emails.sort();
-                                if let Some(email) = emails.get(index) {
-                                    let _ = store.account_select_sync(email);
-                                    selected_email = Some(email.clone());
-                                }
+                                emails.get(index).cloned()
+                            });
+                            self.account_store = Some(Self::init_account_store_sync());
+                            if let (Some(store), Some(email)) = (&mut self.account_store, email)
+                                && store.account_select_sync(&email).is_ok()
+                            {
+                                selected_email = Some(email);
                             }
                             if let Some(email) = selected_email {
                                 return Task::done(Message::SettingsScreen(
@@ -990,6 +1030,9 @@ impl Impactor {
                         settings::Message::ToggleAutoStart(enabled) => {
                             if let Err(err) = crate::startup::set_auto_start_enabled(enabled) {
                                 log::error!("Failed to update auto-start: {err}");
+                                return Task::done(Message::ShowBanner(components::Banner::error(
+                                    t!("apps_auto_start_error", error = err).to_string(),
+                                )));
                             }
                             Task::none()
                         }
@@ -1000,6 +1043,7 @@ impl Impactor {
                             Self::start_teams_fetch_for_settings(&self.account_store, email)
                         }
                         settings::Message::SelectTeam(ref email, ref team_id) => {
+                            self.account_store = Some(Self::init_account_store_sync());
                             if let Some(store) = &mut self.account_store {
                                 if let Err(e) =
                                     store.update_account_team_sync(email, team_id.clone())
@@ -1015,9 +1059,10 @@ impl Impactor {
                             self.selected_locale = choice.clone();
                             let effective = choice
                                 .clone()
-                                .or_else(|| current_locale::current_locale().ok())
+                                .or_else(defaults::system_locale)
                                 .unwrap_or_else(|| "en".to_string());
                             rust_i18n::set_locale(&effective);
+                            self.account_store = Some(Self::init_account_store_sync());
                             if let Some(store) = &mut self.account_store
                                 && let Err(err) = store.set_locale_sync(choice) {
                                     log::error!("Failed to persist locale: {err}");
@@ -1158,7 +1203,7 @@ impl Impactor {
             Message::RefreshAppNow { udid, app_path } => {
                 if let Some(daemon_devices) = REFRESH_DAEMON_DEVICES.get() {
                     let daemon_devices = daemon_devices.clone();
-                    let store_opt = self.account_store.clone();
+                    let store_opt = Some(Self::init_account_store_sync());
 
                     std::thread::spawn(move || {
                         let rt = tokio::runtime::Builder::new_current_thread()
@@ -1256,30 +1301,17 @@ impl Impactor {
                 if let Some(pending) = self.pending_confirm.take() {
                     match pending {
                         PendingConfirm::RemoveAccount(email) => {
-                            if let Some(store) = &mut self.account_store {
-                                // Collect the account's refresh app directories before
-                                // accounts_remove_sync drops its refresh entries.
-                                let refresh_store = defaults::get_data_path().join("refresh_store");
-                                let app_dirs: Vec<_> = store
-                                    .refreshes()
-                                    .values()
-                                    .filter(|device| device.account == email)
-                                    .flat_map(|device| {
-                                        device.apps.iter().map(|app| app.path.clone())
-                                    })
-                                    .filter(|path| path.starts_with(&refresh_store))
-                                    .collect();
-                                let _ = store.accounts_remove_sync(&email);
-                                for dir in app_dirs {
-                                    // Ignore errors: the store entries are already gone.
-                                    let _ = std::fs::remove_dir_all(dir);
-                                }
+                            let mut store = Self::init_account_store_sync();
+                            if let Err(e) = crate::refresh::remove_account(&mut store, &email) {
+                                log::error!("Failed to remove account: {e}");
                             }
+                            self.account_store = Some(store);
                             self.ensure_selected_account();
                             if self.needs_onboarding() {
                                 self.current_screen =
                                     ImpactorScreen::Onboarding(onboarding::OnboardingScreen::new());
                             }
+                            return Task::done(Message::UpdateTrayMenu);
                         }
                         PendingConfirm::ResetAnisette => {
                             let path = crate::defaults::get_data_path().join("state.plist");
@@ -1289,6 +1321,7 @@ impl Impactor {
                             )));
                         }
                         PendingConfirm::ForgetApp { udid, app_path } => {
+                            self.account_store = Some(Self::init_account_store_sync());
                             if let Some(store) = &mut self.account_store
                                 && let Some(mut refresh_device) =
                                     store.get_refresh_device(&udid).cloned()
@@ -1445,7 +1478,17 @@ impl Impactor {
             None
         });
 
+        #[cfg(target_os = "macos")]
+        let activation_subscription = if self.main_window.is_none() {
+            subscriptions::macos_activation_subscription()
+        } else {
+            Subscription::none()
+        };
+        #[cfg(not(target_os = "macos"))]
+        let activation_subscription = Subscription::none();
+
         Subscription::batch(vec![
+            activation_subscription,
             device_subscription,
             tray_subscription,
             hover_subscription,
@@ -1628,13 +1671,15 @@ impl Impactor {
         ]
         .spacing(appearance::SPACE_XS);
 
-        let device_names: Vec<String> = self
-            .devices
-            .iter()
-            .filter(|d| !d.is_mac)
-            .map(|d| d.to_string())
-            .collect();
-        let selected_device_name = self.selected_device.as_ref().map(|d| d.to_string());
+        let labeled_devices = self.labeled_devices();
+        let selected_device_name = self.selected_device.as_ref().and_then(|selected| {
+            labeled_devices
+                .iter()
+                .find(|(_, device)| device.device_id == selected.device_id)
+                .map(|(label, _)| label.clone())
+        });
+        let device_names: Vec<String> =
+            labeled_devices.into_iter().map(|(label, _)| label).collect();
         let placeholder_str = selected_device_name
             .clone()
             .unwrap_or_else(|| t!("topbar_no_device").to_string());
@@ -1845,7 +1890,7 @@ impl Impactor {
     }
 
     fn cleanup_package_stage(installer: &package::PackageScreen) {
-        if std::env::var("PLUME_DELETE_AFTER_FINISHED").is_ok() {
+        if !plume_utils::delete_after_finished() {
             return;
         }
         if let Some(package) = installer.selected_package.clone() {
@@ -1865,7 +1910,6 @@ impl Impactor {
                 .account_store
                 .as_ref()
                 .and_then(|s| s.selected_account().cloned());
-            let mut store = self.account_store.clone();
 
             use plume_utils::{PlistInfoTrait, SignerInstallMode, SignerMode};
             let ctx = progress::ProgressContext {
@@ -1901,7 +1945,6 @@ impl Impactor {
                         device.as_ref(),
                         &options,
                         account.as_ref(),
-                        store.as_mut(),
                         &tx,
                     )
                     .await

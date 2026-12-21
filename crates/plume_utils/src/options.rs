@@ -258,7 +258,7 @@ impl SignerApp {
             ("stikstore", SignerApp::StikStore),
             ("reynard", SignerApp::Reynard),
             ("ksign", SignerApp::Ksign),
-            ("dev auto capture", SignerApp::AutoCapture),
+            ("devautocapture", SignerApp::AutoCapture),
         ];
 
         for &(needle, app) in KNOWN_APP_NAMES {
@@ -292,6 +292,25 @@ impl SignerApp {
             ByeTunes => Some("/Documents/pairing file/pairingFile.plist"),
             AutoCapture => Some("/Documents/rpPairingFile.plist"),
             _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn known_app_names_match_after_normalization() {
+        for (name, app) in [
+            ("Dev Auto Capture", SignerApp::AutoCapture),
+            ("Live Container", SignerApp::LiveContainer),
+            ("Something Else", SignerApp::Default),
+        ] {
+            assert_eq!(
+                SignerApp::from_bundle_identifier_or_name(None::<&str>, Some(name)),
+                app
+            );
         }
     }
 }

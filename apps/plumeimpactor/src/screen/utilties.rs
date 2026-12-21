@@ -79,14 +79,14 @@ impl UtilitiesScreen {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::RefreshApps(_) => {
+                if self.device.as_ref().is_some_and(|d| d.is_mac) {
+                    return Task::none();
+                }
                 self.loading = true;
-                self.status_message = None;
+                // Pairing triggers a reload; its success message must survive it.
+                self.status_message.take_if(|status| status.is_error);
                 self.app_statuses.clear();
                 if let Some(device) = &self.device {
-                    if device.is_mac {
-                        return Task::none();
-                    }
-
                     let device = device.clone();
                     let (tx, rx) = std::sync::mpsc::sync_channel(1);
 
@@ -123,7 +123,7 @@ impl UtilitiesScreen {
                 match result {
                     Ok(apps) => {
                         self.installed_apps = apps;
-                        self.status_message = None;
+                        self.status_message.take_if(|status| status.is_error);
                     }
                     Err(e) => {
                         self.status_message = Some(StatusMessage::error(e));
@@ -190,7 +190,7 @@ impl UtilitiesScreen {
                 }
             }
             Message::Trust => {
-                self.trust_loading = true;
+                self.trust_loading = self.device.is_some();
                 self.status_message = None;
                 if let Some(device) = &self.device {
                     let device = device.clone();
@@ -228,6 +228,8 @@ impl UtilitiesScreen {
                     Ok(_) => {
                         self.status_message =
                             Some(StatusMessage::success(t!("utilities_paired_success")));
+                        // Listing apps fails on an untrusted device, so try again now.
+                        return Task::done(Message::RefreshApps(self.rppairing_enabled));
                     }
                     Err(e) => {
                         self.status_message = Some(StatusMessage::error(e));

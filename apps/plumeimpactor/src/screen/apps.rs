@@ -540,6 +540,9 @@ mod tests {
             failure_count,
             next_attempt: None,
             enabled,
+            account: None,
+            single_profile: false,
+            certificate_serial: None,
         }
     }
 

@@ -39,7 +39,7 @@ pub struct Team {
     memberships: Vec<Membership>,
     current_team_member: TeamMember,
     date_created: Option<Date>,
-    xcode_free_only: bool,
+    pub xcode_free_only: bool,
     team_provisioning_settings: Option<TeamProvisionSettings>,
 }
 

@@ -4,7 +4,6 @@ use std::path::Path;
 use apple_codesign::{MachFile, MachOBinary, UniversalBinaryBuilder};
 use goblin::mach::{
     MachO as GoblinMachO,
-    cputype::CPU_TYPE_ARM64,
     load_command::{
         CommandVariant, LC_LAZY_LOAD_DYLIB, LC_LOAD_DYLIB, LC_LOAD_UPWARD_DYLIB,
         LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB,
@@ -166,7 +165,7 @@ impl<'a> MachOExt for MachOBinary<'a> {
             })
         };
 
-        let is_64 = matches!(macho.header.cputype, CPU_TYPE_ARM64);
+        let is_64 = macho.is_64;
         let dylib_exists = dylib_exists_in_macho(macho, 0);
         let current_sizeofcmds = read_u32_le(self.data, 20);
         let current_ncmds = read_u32_le(self.data, 16);
@@ -195,21 +194,20 @@ impl<'a> MachOExt for MachOBinary<'a> {
         let sizeofcmds_offset = header_offset + 20;
         let ncmds_offset = header_offset + 16;
 
-        // Find the minimum non-zero file offset from segments
-        let min_fileoff = macho
-            .load_commands
-            .iter()
-            .filter_map(|load_cmd| match &load_cmd.command {
-                CommandVariant::Segment64(seg) if seg.filesize > 0 && seg.fileoff > 0 => {
-                    Some(seg.fileoff)
+        // Find where file data starts. __TEXT begins at offset 0 and contains the load
+        // commands themselves, so its first section is the limit, not the next segment.
+        let mut min_fileoff = u64::MAX;
+        for segment in &macho.segments {
+            if segment.filesize > 0 && segment.fileoff > 0 {
+                min_fileoff = min_fileoff.min(segment.fileoff);
+            }
+            for (section, _) in segment.sections().map_err(|_| Error::Parse)? {
+                // Zero-fill sections have no file data and an offset of 0.
+                if section.size > 0 && section.offset > 0 {
+                    min_fileoff = min_fileoff.min(u64::from(section.offset));
                 }
-                CommandVariant::Segment32(seg) if seg.filesize > 0 && seg.fileoff > 0 => {
-                    Some(seg.fileoff as u64)
-                }
-                _ => None,
-            })
-            .min()
-            .unwrap_or(u64::MAX);
+            }
+        }
 
         // Calculate available space
         let load_commands_end = load_commands_offset + current_sizeofcmds as usize;
@@ -301,11 +299,16 @@ impl<'a> MachOExt for MachOBinary<'a> {
 
         let current_sizeofcmds = read_u32_le(self.data, 20);
         let current_ncmds = read_u32_le(self.data, 16);
+        let header_size = if macho.is_64 { 32 } else { 28 };
+        let load_commands_end = header_size + current_sizeofcmds as usize;
         let mut total_removed_size = 0;
         for (arch_offset, cmd_offset, cmdsize) in &replacements {
             let absolute_cmd_offset = arch_offset + cmd_offset - total_removed_size;
-            // Shift subsequent data to overwrite the removed command
-            data.copy_within(absolute_cmd_offset + cmdsize.., absolute_cmd_offset);
+            // Shift only the following load commands; segment data must stay at its offset.
+            data.copy_within(
+                absolute_cmd_offset + cmdsize..load_commands_end - total_removed_size,
+                absolute_cmd_offset,
+            );
             total_removed_size += cmdsize;
         }
         // Update header fields
@@ -313,7 +316,7 @@ impl<'a> MachOExt for MachOBinary<'a> {
         let new_ncmds = current_ncmds - replacements.len() as u32;
         data[20..24].copy_from_slice(&new_sizeofcmds.to_le_bytes());
         data[16..20].copy_from_slice(&new_ncmds.to_le_bytes());
-        data.truncate(20 + new_sizeofcmds as usize);
+        data[load_commands_end - total_removed_size..load_commands_end].fill(0);
 
         Ok(data)
     }
@@ -474,4 +477,86 @@ fn manually_parse_dylib(file_data: &[u8], load_cmd_offset: usize) -> Option<Stri
     ]);
 
     extract_dylib_path(file_data, load_cmd_offset, name_offset_field)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TEXT_BYTES: [u8; 16] = [0xAB; 16];
+
+    /// Minimal arm64 dylib: a __TEXT segment whose only section starts at `text_offset`,
+    /// followed by a __DATA segment at 0x1000.
+    fn macho_with_text_at(text_offset: u32) -> Vec<u8> {
+        let mut data = Vec::new();
+        let words = |data: &mut Vec<u8>, values: &[u32]| {
+            for value in values {
+                data.extend_from_slice(&value.to_le_bytes());
+            }
+        };
+        let name = |data: &mut Vec<u8>, name: &str| {
+            let mut bytes = [0u8; 16];
+            bytes[..name.len()].copy_from_slice(name.as_bytes());
+            data.extend_from_slice(&bytes);
+        };
+        let longs = |data: &mut Vec<u8>, values: &[u64]| {
+            for value in values {
+                data.extend_from_slice(&value.to_le_bytes());
+            }
+        };
+
+        // magic, cputype, cpusubtype, MH_DYLIB, ncmds, sizeofcmds, flags, reserved
+        words(&mut data, &[0xfeed_facf, 0x0100_000c, 0, 6, 2, 152 + 72, 0, 0]);
+        words(&mut data, &[0x19, 152]);
+        name(&mut data, "__TEXT");
+        longs(&mut data, &[0, 0x1000, 0, 0x1000]);
+        words(&mut data, &[5, 5, 1, 0]);
+        name(&mut data, "__text");
+        name(&mut data, "__TEXT");
+        longs(&mut data, &[u64::from(text_offset), 16]);
+        words(&mut data, &[text_offset, 2, 0, 0, 0, 0, 0, 0]);
+        words(&mut data, &[0x19, 72]);
+        name(&mut data, "__DATA");
+        longs(&mut data, &[0x1000, 0x1000, 0x1000, 0x1000]);
+        words(&mut data, &[3, 3, 0, 0]);
+
+        data.resize(0x2000, 0);
+        let start = text_offset as usize;
+        data[start..start + 16].copy_from_slice(&TEXT_BYTES);
+        data
+    }
+
+    fn with_binary<T>(data: &[u8], f: impl FnOnce(&MachOBinary<'_>) -> T) -> T {
+        let file = MachFile::parse(data).unwrap();
+        f(file.nth_macho(0).unwrap())
+    }
+
+    #[test]
+    fn add_dylib_refuses_to_overwrite_code() {
+        // 256 bytes of header and commands, code right after: no room for another command.
+        let data = macho_with_text_at(264);
+        assert!(with_binary(&data, |m| m.add_dylib_load_path("@rpath/a.dylib")).is_err());
+    }
+
+    #[test]
+    fn add_then_remove_dylib_restores_the_binary() {
+        let data = macho_with_text_at(0x800);
+        let added = with_binary(&data, |m| m.add_dylib_load_path("@rpath/a.dylib")).unwrap();
+        let added = with_binary(&added, |m| m.add_dylib_load_path("@rpath/b.dylib")).unwrap();
+        assert_eq!(
+            with_binary(&added, |m| m.dylib_load_paths()).unwrap(),
+            ["@rpath/a.dylib", "@rpath/b.dylib"]
+        );
+        assert_eq!(added[0x800..0x810], TEXT_BYTES);
+
+        let removed = with_binary(&added, |m| m.remove_dylib_load_path("@rpath/a.dylib")).unwrap();
+        assert_eq!(removed.len(), data.len());
+        assert_eq!(
+            with_binary(&removed, |m| m.dylib_load_paths()).unwrap(),
+            ["@rpath/b.dylib"]
+        );
+        let removed =
+            with_binary(&removed, |m| m.remove_dylib_load_path("@rpath/b.dylib")).unwrap();
+        assert_eq!(removed, data);
+    }
 }

@@ -1,14 +1,15 @@
-use std::str::FromStr;
-
 use crate::Error;
 use base64::{Engine, engine::general_purpose};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 
-use crate::auth::{Account, AuthenticationExtras, LoginState, PhoneNumber, VerifyBody, VerifyCode};
+use crate::auth::account::field;
+use crate::auth::{
+    Account, AuthenticationExtras, LoginState, PhoneNumber, VerifyBody, VerifyCode, header_value,
+};
 
 impl Account {
     pub async fn send_2fa_to_devices(&self) -> Result<LoginState, Error> {
-        let headers = self.build_2fa_headers(false).await;
+        let headers = self.build_2fa_headers(false).await?;
 
         let res = self
             .client
@@ -31,7 +32,7 @@ impl Account {
     }
 
     pub async fn send_sms_2fa_to_devices(&self, phone_id: u32) -> Result<LoginState, Error> {
-        let headers = self.build_2fa_headers(true).await;
+        let headers = self.build_2fa_headers(true).await?;
 
         let body = VerifyBody {
             phone_number: PhoneNumber { id: phone_id },
@@ -61,23 +62,23 @@ impl Account {
     }
 
     pub async fn get_auth_extras(&self) -> Result<AuthenticationExtras, Error> {
-        let headers = self.build_2fa_headers(true);
+        let headers = self.build_2fa_headers(true).await?;
 
         let req = self
             .client
             .get("https://gsa.apple.com/auth")
-            .headers(headers.await)
+            .headers(headers)
             .header("Accept", "application/json")
             .send()
             .await?;
         let status = req.status().as_u16();
         log::info!("2FA: GET /auth (trusted phones) -> HTTP {status}");
         let mut new_state = req.json::<AuthenticationExtras>().await?;
-        if status == 201 {
+        if status == 201
+            && let Some(id) = new_state.trusted_phone_numbers.first().map(|p| p.id)
+        {
             new_state.new_state = Some(LoginState::NeedsSMS2FAVerification(VerifyBody {
-                phone_number: PhoneNumber {
-                    id: new_state.trusted_phone_numbers.first().unwrap().id,
-                },
+                phone_number: PhoneNumber { id },
                 mode: "sms".to_string(),
                 security_code: None,
             }));
@@ -87,14 +88,16 @@ impl Account {
     }
 
     pub async fn verify_2fa(&self, code: String) -> Result<LoginState, Error> {
-        let headers = self.build_2fa_headers(false);
+        // The code is typed by the user, so it may hold characters a header can't carry.
+        let code = HeaderValue::from_str(&code).map_err(|_| Error::Bad2faCode)?;
+        let headers = self.build_2fa_headers(false).await?;
         let res = self
             .client
             .get("https://gsa.apple.com/grandslam/GsService2/validate")
-            .headers(headers.await)
+            .headers(headers)
             .header(
-                HeaderName::from_str("security-code").unwrap(),
-                HeaderValue::from_str(&code).unwrap(),
+                HeaderName::from_static("security-code"),
+                code,
             )
             .send()
             .await?;
@@ -120,7 +123,7 @@ impl Account {
         code: String,
         mut body: VerifyBody,
     ) -> Result<LoginState, Error> {
-        let headers = self.build_2fa_headers(true).await;
+        let headers = self.build_2fa_headers(true).await?;
         body.security_code = Some(VerifyCode { code });
         let res = self
             .client
@@ -151,19 +154,19 @@ impl Account {
         Ok(LoginState::NeedsLogin)
     }
 
-    async fn build_2fa_headers(&self, sms: bool) -> HeaderMap {
-        let spd = self.spd.as_ref().unwrap();
-        let dsid = spd.get("adsid").unwrap().as_string().unwrap();
-        let token = spd.get("GsIdmsToken").unwrap().as_string().unwrap();
+    async fn build_2fa_headers(&self, sms: bool) -> Result<HeaderMap, Error> {
+        let spd = self.spd.as_ref().ok_or(Error::Parse)?;
+        let dsid = field(spd, "adsid", |v| v.as_string())?;
+        let token = field(spd, "GsIdmsToken", |v| v.as_string())?;
 
         let identity_token = general_purpose::STANDARD.encode(format!("{}:{}", dsid, token));
 
         let mut headers = HeaderMap::new();
-        let valid_anisette = self.get_anisette().await;
+        let valid_anisette = self.get_anisette().await?;
         for (k, v) in valid_anisette.generate_headers(false, true, true) {
             headers.insert(
-                HeaderName::from_bytes(k.as_bytes()).unwrap(),
-                HeaderValue::from_str(&v).unwrap(),
+                HeaderName::from_bytes(k.as_bytes()).map_err(|_| Error::Parse)?,
+                header_value(&v)?,
             );
         }
         if !sms {
@@ -175,18 +178,18 @@ impl Account {
         }
         headers.insert(
             "User-Agent",
-            HeaderValue::from_str(&valid_anisette.user_agent).unwrap(),
+            header_value(&valid_anisette.user_agent)?,
         );
         headers.insert("Accept-Language", HeaderValue::from_static("en-us"));
         headers.append(
             "X-Apple-Identity-Token",
-            HeaderValue::from_str(&identity_token).unwrap(),
+            header_value(&identity_token)?,
         );
 
         if let Ok(locale) = valid_anisette.get_header("x-apple-locale") {
-            headers.insert("Loc", HeaderValue::from_str(&locale).unwrap());
+            headers.insert("Loc", header_value(&locale)?);
         }
 
-        headers
+        Ok(headers)
     }
 }

@@ -1,6 +1,7 @@
 use iced::{Subscription, window};
 use idevice::usbmuxd::{UsbmuxdConnection, UsbmuxdListenEvent};
 use rust_i18n::t;
+use std::collections::HashSet;
 use std::sync::Arc;
 use tray_icon::{TrayIconEvent, menu::MenuEvent};
 
@@ -65,32 +66,19 @@ pub(crate) fn device_listener() -> Subscription<Message> {
                             }
                         }
 
-                        let Ok(mut muxer) = UsbmuxdConnection::default().await else {
-                            return;
-                        };
-
-                        if let Ok(devices) = muxer.get_devices().await {
-                            for dev in devices {
-                                let device = Device::new(dev).await;
-                                let _ = tx.unbounded_send(Message::DeviceConnected(device));
+                        // usbmuxd may be missing at launch or restart later, so keep trying.
+                        let mut known = HashSet::new();
+                        loop {
+                            if let Err(e) = watch_devices(&tx, &mut known).await {
+                                log::debug!("Lost the usbmuxd connection: {e}");
                             }
-                        }
-
-                        let Ok(mut stream) = muxer.listen().await else {
-                            return;
-                        };
-
-                        while let Some(event) = stream.next().await {
-                            let msg = match event {
-                                Ok(UsbmuxdListenEvent::Connected(dev)) => {
-                                    Message::DeviceConnected(Device::new(dev).await)
-                                }
-                                Ok(UsbmuxdListenEvent::Disconnected(id)) => {
-                                    Message::DeviceDisconnected(id)
-                                }
-                                Err(_) => continue,
-                            };
-                            let _ = tx.unbounded_send(msg);
+                            for id in known.drain() {
+                                let _ = tx.unbounded_send(Message::DeviceDisconnected(id));
+                            }
+                            if tx.is_closed() {
+                                return;
+                            }
+                            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
                         }
                     });
                 });
@@ -103,6 +91,38 @@ pub(crate) fn device_listener() -> Subscription<Message> {
     })
 }
 
+/// Reports device changes until the usbmuxd connection fails. `known` holds the IDs
+/// reported as connected.
+async fn watch_devices(
+    tx: &iced::futures::channel::mpsc::UnboundedSender<Message>,
+    known: &mut HashSet<u32>,
+) -> Result<(), idevice::IdeviceError> {
+    use iced::futures::StreamExt;
+
+    let mut muxer = UsbmuxdConnection::default().await?;
+    for dev in muxer.get_devices().await? {
+        known.insert(dev.device_id);
+        let _ = tx.unbounded_send(Message::DeviceConnected(Device::new(dev).await));
+    }
+
+    let mut stream = muxer.listen().await?;
+    while let Some(event) = stream.next().await {
+        match event? {
+            // Listening starts by replaying the devices that are already connected.
+            UsbmuxdListenEvent::Connected(dev) => {
+                if known.insert(dev.device_id) {
+                    let _ = tx.unbounded_send(Message::DeviceConnected(Device::new(dev).await));
+                }
+            }
+            UsbmuxdListenEvent::Disconnected(id) => {
+                known.remove(&id);
+                let _ = tx.unbounded_send(Message::DeviceDisconnected(id));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn tray_subscription() -> Subscription<Message> {
     Subscription::run(|| {
         iced::stream::channel(
@@ -111,33 +131,63 @@ pub(crate) fn tray_subscription() -> Subscription<Message> {
                 use iced::futures::{SinkExt, StreamExt};
                 let (tx, mut rx) = iced::futures::channel::mpsc::unbounded::<Message>();
 
+                let menu_tx = tx.clone();
                 std::thread::spawn(move || {
-                    let menu_channel = MenuEvent::receiver();
-                    let tray_channel = TrayIconEvent::receiver();
-                    loop {
-                        if let Ok(event) = menu_channel.try_recv() {
-                            let _ = tx.unbounded_send(Message::TrayMenuClicked(event.id));
-                        }
-
-                        if let Ok(event) = tray_channel.try_recv()
-                            && let TrayIconEvent::DoubleClick {
-                                    button: tray_icon::MouseButton::Left,
-                                    ..
-                                } = event {
-                                let _ = tx.unbounded_send(Message::TrayIconClicked);
-                            }
-
-                        #[cfg(target_os = "linux")]
+                    while let Ok(event) = MenuEvent::receiver().recv() {
+                        if menu_tx
+                            .unbounded_send(Message::TrayMenuClicked(event.id))
+                            .is_err()
                         {
-                            let _ = tx.unbounded_send(Message::GtkTick);
+                            break;
                         }
+                    }
+                });
 
-                        #[cfg(target_os = "macos")]
+                // GTK has no event loop of its own here, so it needs a regular tick.
+                #[cfg(target_os = "linux")]
+                {
+                    let gtk_tx = tx.clone();
+                    std::thread::spawn(move || {
+                        while gtk_tx.unbounded_send(Message::GtkTick).is_ok() {
+                            std::thread::sleep(std::time::Duration::from_millis(32));
+                        }
+                    });
+                }
+
+                std::thread::spawn(move || {
+                    while let Ok(event) = TrayIconEvent::receiver().recv() {
+                        if let TrayIconEvent::DoubleClick {
+                            button: tray_icon::MouseButton::Left,
+                            ..
+                        } = event
+                            && tx.unbounded_send(Message::TrayIconClicked).is_err()
                         {
-                            let _ = tx.unbounded_send(Message::MacOsActivationTick);
+                            break;
                         }
+                    }
+                });
 
-                        std::thread::sleep(std::time::Duration::from_millis(32));
+                while let Some(message) = rx.next().await {
+                    let _ = output.send(message).await;
+                }
+            },
+        )
+    })
+}
+
+/// Polls for the app being reactivated (Dock, Finder, Spotlight) while it has no window.
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_activation_subscription() -> Subscription<Message> {
+    Subscription::run(|| {
+        iced::stream::channel(
+            1,
+            |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
+                use iced::futures::{SinkExt, StreamExt};
+                let (tx, mut rx) = iced::futures::channel::mpsc::unbounded::<Message>();
+
+                std::thread::spawn(move || {
+                    while tx.unbounded_send(Message::MacOsActivationTick).is_ok() {
+                        std::thread::sleep(std::time::Duration::from_millis(250));
                     }
                 });
 
@@ -270,20 +320,14 @@ pub(crate) fn installation_progress_listener(
 
                         let rx_thread = rx.clone();
                         std::thread::spawn(move || {
-                            loop {
-                                let message = {
-                                    if let Ok(guard) = rx_thread.lock() {
-                                        guard.try_recv().ok()
-                                    } else {
-                                        None
-                                    }
-                                };
-
-                                if let Some(event) = message {
-                                    let _ = tx.unbounded_send(event);
+                            let Ok(events) = rx_thread.lock() else {
+                                return;
+                            };
+                            // Ends when the install finishes and drops its sender.
+                            while let Ok(event) = events.recv() {
+                                if tx.unbounded_send(event).is_err() {
+                                    break;
                                 }
-
-                                std::thread::sleep(std::time::Duration::from_millis(100));
                             }
                         });
 
@@ -303,13 +347,13 @@ pub(crate) async fn run_installation(
     device: Option<&Device>,
     options: &plume_utils::SignerOptions,
     account: Option<&plume_store::GsaAccount>,
-    mut store: Option<&mut plume_store::AccountStore>,
     tx: &std::sync::mpsc::Sender<InstallEvent>,
 ) -> Result<InstallOutcome, String> {
     use plume_core::{AnisetteConfiguration, CertificateIdentity, developer::DeveloperSession};
     use plume_utils::{Signer, SignerInstallMode, SignerMode};
 
     let package_file: Bundle;
+    let mut certificate_serial = None;
     let mut options = options.clone();
     let send_step = |step: InstallStep, percent: i32| {
         let _ = tx.send(InstallEvent::Step(step, percent));
@@ -377,6 +421,7 @@ pub(crate) async fn run_installation(
 
             send_step(InstallStep::Extract, 50);
 
+            certificate_serial = identity.serial_number.clone();
             let mut signer = Signer::new(Some(identity), options.clone());
 
             let bundle = package.get_package_bundle().map_err(|e| e.to_string())?;
@@ -434,9 +479,9 @@ pub(crate) async fn run_installation(
     match options.install_mode {
         SignerInstallMode::Install => {
             if let Some(dev) = &device {
-                if !dev.is_mac {
-                    send_step(InstallStep::Send, 70);
+                send_step(InstallStep::Send, 70);
 
+                if !dev.is_mac {
                     let tx_clone = tx.clone();
                     dev.install_app(package_file.bundle_dir(), move |progress: i32| {
                         let tx = tx_clone.clone();
@@ -457,12 +502,15 @@ pub(crate) async fn run_installation(
                             options.custom_identifier.as_ref(),
                             options.app.pairing_file_path(),
                         ) {
-                            let _ = dev
+                            if let Err(e) = dev
                                 .install_pairing_record(
                                     custom_identifier,
                                     pairing_file_bundle_path,
                                 )
-                                .await;
+                                .await
+                            {
+                                log::warn!("Failed to install the pairing file: {e}");
+                            }
                         }
                 } else {
                     send_step(InstallStep::Install, 90);
@@ -508,12 +556,13 @@ pub(crate) async fn run_installation(
         }
     }
 
-    if options.refresh && options.mode == SignerMode::Pem {
-        send_step(InstallStep::SaveForRefresh, 75);
-        let path = get_data_path().join("refresh_store");
-        tokio::fs::create_dir_all(&path)
-            .await
-            .map_err(|e| e.to_string())?;
+    // Exports and cancelled exports have no installed app to keep alive.
+    if options.refresh
+        && options.mode == SignerMode::Pem
+        && matches!(outcome, InstallOutcome::Installed)
+        && let (Some(dev), Some(account)) = (device, account)
+    {
+        send_step(InstallStep::SaveForRefresh, 95);
 
         let original_name = package_file
             .bundle_dir()
@@ -527,88 +576,106 @@ pub(crate) async fn run_installation(
         } else {
             format!("{}-{}", original_name, uuid)
         };
-        let dest_path = path.join(dest_name);
+        let copy_path = get_data_path().join("refresh_store").join(dest_name);
 
-        plume_utils::copy_dir_recursively(package_file.bundle_dir(), &dest_path)
-            .await
-            .map_err(|e| e.to_string())?;
-
-        if let (Some(dev), Some(account), Some(store)) = (&device, &account, store.as_mut()) {
-            let embedded_prov_path = dest_path.join("embedded.mobileprovision");
-
-            let provision_path = if embedded_prov_path.exists() {
-                Some(embedded_prov_path)
-            } else {
-                None
-            };
-
-            if let Some(prov_path) = provision_path {
-                use plume_core::MobileProvision;
-
-                if let Ok(provision) = MobileProvision::load_with_path(&prov_path) {
-                    let expiration_date = *provision.expiration_date();
-                    let expires_at = expiration_date
-                        .to_xml_format()
-                        .parse::<chrono::DateTime<chrono::Utc>>()
-                        .unwrap_or_else(|_| chrono::Utc::now() + chrono::Duration::days(4));
-                    let scheduled_refresh = expires_at - chrono::Duration::days(3);
-
-                    let refresh_app = plume_store::RefreshApp {
-                        name: package_file.get_name(),
-                        bundle_id: package_file.get_bundle_identifier(),
-                        path: dest_path.clone(),
-                        scheduled_refresh,
-                        expires_at: Some(expires_at),
-                        last_refreshed: None,
-                        last_error: None,
-                        failure_count: 0,
-                        next_attempt: None,
-                        enabled: true,
-                    };
-
-                    let mut refresh_device = store
-                        .get_refresh_device(&dev.udid)
-                        .cloned()
-                        .unwrap_or_else(|| plume_store::RefreshDevice {
-                            udid: dev.udid.clone(),
-                            name: dev.name.clone(),
-                            account: account.email().clone(),
-                            apps: Vec::new(),
-                            is_mac: dev.is_mac,
-                        });
-
-                    if let Some(pos) = refresh_device
-                        .apps
-                        .iter()
-                        .position(|a| a.bundle_id == refresh_app.bundle_id)
-                    {
-                        let old_path = refresh_device.apps[pos].path.clone();
-                        refresh_device.apps[pos] = refresh_app;
-                        // The replaced copy is stale; delete it unless it is the
-                        // same directory, and only inside our refresh store.
-                        let refresh_store = get_data_path().join("refresh_store");
-                        if old_path != refresh_device.apps[pos].path
-                            && old_path.starts_with(&refresh_store)
-                            && let Err(e) = tokio::fs::remove_dir_all(&old_path).await {
-                                log::warn!(
-                                    "Failed to delete old refresh copy at {:?}: {}",
-                                    old_path,
-                                    e
-                                );
-                            }
-                    } else {
-                        refresh_device.apps.push(refresh_app);
-                    }
-
-                    store
-                        .add_or_update_refresh_device_sync(refresh_device)
-                        .map_err(|e| e.to_string())?;
-                }
-            }
+        let saved = save_for_refresh(
+            &package_file,
+            &copy_path,
+            dev,
+            account,
+            options.embedding.single_profile,
+            certificate_serial,
+        )
+        .await;
+        if saved.is_err() {
+            tokio::fs::remove_dir_all(&copy_path).await.ok();
         }
+        saved?;
     }
 
     Ok(outcome)
+}
+
+/// Copies the signed app to `copy_path` and enrols it in auto-refresh.
+async fn save_for_refresh(
+    package_file: &Bundle,
+    copy_path: &std::path::Path,
+    dev: &Device,
+    account: &plume_store::GsaAccount,
+    single_profile: bool,
+    certificate_serial: Option<String>,
+) -> Result<(), String> {
+    use plume_core::MobileProvision;
+
+    plume_utils::copy_dir_recursively(package_file.bundle_dir(), copy_path)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let provision = MobileProvision::load_with_path(&copy_path.join("embedded.mobileprovision"))
+        .map_err(|e| e.to_string())?;
+    let expires_at = provision
+        .expiration_date()
+        .to_xml_format()
+        .parse::<chrono::DateTime<chrono::Utc>>()
+        .unwrap_or_else(|_| chrono::Utc::now() + chrono::Duration::days(4));
+
+    let refresh_app = plume_store::RefreshApp {
+        name: package_file.get_name(),
+        bundle_id: package_file.get_bundle_identifier(),
+        path: copy_path.to_path_buf(),
+        scheduled_refresh: expires_at - chrono::Duration::days(3),
+        expires_at: Some(expires_at),
+        last_refreshed: None,
+        last_error: None,
+        failure_count: 0,
+        next_attempt: None,
+        enabled: true,
+        account: Some(account.email().clone()),
+        single_profile,
+        certificate_serial,
+    };
+
+    // Load from disk now: the refresh daemon may have written during the install.
+    let store_path = Some(get_data_path().join("accounts.json"));
+    let mut store = plume_store::AccountStore::load(&store_path)
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut refresh_device = store
+        .get_refresh_device(&dev.udid)
+        .cloned()
+        .unwrap_or_else(|| plume_store::RefreshDevice {
+            udid: dev.udid.clone(),
+            name: dev.name.clone(),
+            account: account.email().clone(),
+            apps: Vec::new(),
+            is_mac: dev.is_mac,
+        });
+
+    let existing = refresh_device
+        .apps
+        .iter_mut()
+        .find(|a| a.bundle_id == refresh_app.bundle_id);
+    let replaced = match existing {
+        Some(app) => Some(std::mem::replace(app, refresh_app).path),
+        None => {
+            refresh_device.apps.push(refresh_app);
+            None
+        }
+    };
+
+    store
+        .add_or_update_refresh_device_sync(refresh_device)
+        .map_err(|e| e.to_string())?;
+
+    // The replaced copy is stale; delete it, but only inside our refresh store.
+    if let Some(old_path) = replaced
+        && old_path.starts_with(get_data_path().join("refresh_store"))
+        && let Err(e) = tokio::fs::remove_dir_all(&old_path).await
+    {
+        log::warn!("Failed to delete old refresh copy at {old_path:?}: {e}");
+    }
+
+    Ok(())
 }
 
 #[allow(dead_code)]
@@ -659,26 +726,14 @@ pub(crate) async fn export_certificate(
         return Err(t!("install_error_missing_p12").to_string());
     };
 
-    let archive_path =
-        crate::defaults::get_data_path().join(format!("{}_certificate.p12", team_id));
-    tokio::fs::write(&archive_path, p12_data)
-        .await
-        .map_err(|e| e.to_string())?;
-
     let file = rfd::AsyncFileDialog::new()
         .set_title(t!("install_save_certificate_as"))
-        .set_file_name(
-            archive_path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("certificate.p12"),
-        )
+        .set_file_name(format!("{}_certificate.p12", team_id))
         .save_file()
         .await;
 
     if let Some(save_path) = file {
-        tokio::fs::copy(&archive_path, &save_path.path())
-            .await
+        plume_core::write_private(save_path.path(), &p12_data)
             .map_err(|e| e.to_string())?;
         return Ok(Some(save_path.path().to_path_buf()));
     }

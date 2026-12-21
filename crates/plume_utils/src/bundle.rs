@@ -69,6 +69,17 @@ impl Bundle {
         Ok(())
     }
 
+    pub fn remove_info_plist_key(&self, key: &str) -> Result<(), Error> {
+        let mut plist = Value::from_file(&self.info_plist_path)?;
+        if let Some(dict) = plist.as_dictionary_mut()
+            && dict.remove(key).is_some()
+        {
+            plist.to_file_xml(&self.info_plist_path)?;
+        }
+
+        Ok(())
+    }
+
     // TODO: we need to support changing lproj infoplist strings so localized names change as well
     pub fn set_name(&self, new_name: &str) -> Result<(), Error> {
         self.set_info_plist_key("CFBundleDisplayName", new_name)?;
@@ -217,10 +228,9 @@ fn collect_embeded_bundles_from_dir(dir: &PathBuf) -> Result<Vec<Bundle>, Error>
                 && let Ok(bundle) = Bundle::new(&path) {
                     bundles.push(bundle.clone());
 
-                    if bundle.bundle_type != BundleType::App
-                        && let Ok(embedded) = bundle.collect_nested_bundles() {
-                            bundles.extend(embedded);
-                        }
+                    if let Ok(embedded) = bundle.collect_nested_bundles() {
+                        bundles.extend(embedded);
+                    }
                     continue;
                 }
         }
@@ -283,5 +293,31 @@ impl BundleType {
     /// Returns true if this bundle type should be code signed
     pub fn should_be_signed(&self) -> bool {
         !matches!(self, BundleType::Unknown)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collects_extensions_inside_an_embedded_app_deepest_first() {
+        let root = std::env::temp_dir().join(format!("plume_bundle_{}", uuid::Uuid::new_v4()));
+        let app = root.join("Main.app");
+        let watch = app.join("Watch/Watch.app");
+        let extension = watch.join("PlugIns/Watch.appex");
+        fs::create_dir_all(&extension).unwrap();
+        for dir in [&app, &watch, &extension] {
+            Value::Dictionary(Default::default())
+                .to_file_xml(dir.join("Info.plist"))
+                .unwrap();
+        }
+
+        let bundles = Bundle::new(&app).unwrap().collect_bundles_sorted().unwrap();
+        let dirs: Vec<_> = bundles.iter().map(Bundle::bundle_dir).collect();
+        // Signing must go from the inside out.
+        assert_eq!(dirs, [&extension, &watch, &app]);
+
+        fs::remove_dir_all(root).unwrap();
     }
 }

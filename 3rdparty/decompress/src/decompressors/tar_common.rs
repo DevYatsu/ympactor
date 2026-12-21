@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::{
     fs::{self},
     io::{self, BufReader, Read},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 use crate::decompressors::utils::normalize_mode;
@@ -40,6 +40,18 @@ pub fn tar_extract(
         // it's done for when archives contain an enclosing folder
         let filepath = filepath.components().skip(opts.strip).collect::<PathBuf>();
 
+        // never write outside of the target folder
+        if filepath
+            .components()
+            .any(|c| matches!(c, Component::ParentDir | Component::Prefix(..)))
+        {
+            continue;
+        }
+        let filepath = filepath
+            .components()
+            .filter(|c| matches!(c, Component::Normal(..)))
+            .collect::<PathBuf>();
+
         // because we potentially stripped a component, we may have an empty path, in which case
         // the joined target will be identical to the target folder
         // we take this approach to avoid hardcoding a check against empty ""
@@ -54,7 +66,8 @@ pub fn tar_extract(
 
         let outpath: Cow<'_, Path> = (opts.map)(outpath.as_path());
 
-        if entry.header().entry_type() != tar::EntryType::Directory {
+        // links and devices have no contents, extracting them would create empty files
+        if entry.header().entry_type().is_file() {
             if let Some(p) = outpath.parent() {
                 if !p.exists() {
                     fs::create_dir_all(p)?;
@@ -80,4 +93,44 @@ pub fn tar_extract(
         }
     }
     Ok(files)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ExtractOptsBuilder;
+
+    fn append(builder: &mut tar::Builder<Vec<u8>>, name: &str, kind: tar::EntryType) {
+        let data: &[u8] = if kind.is_file() { b"data" } else { b"" };
+        let mut header = tar::Header::new_gnu();
+        // set_path refuses "..", so write the raw name like a hostile archive would
+        header.as_old_mut().name[..name.len()].copy_from_slice(name.as_bytes());
+        header.set_entry_type(kind);
+        header.set_mode(0o644);
+        header.set_size(data.len() as u64);
+        header.set_cksum();
+        builder.append(&header, data).unwrap();
+    }
+
+    #[test]
+    fn extracts_only_regular_files_inside_the_target() {
+        let root = std::env::temp_dir().join(format!("decompress_tar_{}", std::process::id()));
+        let to = root.join("out");
+
+        let mut builder = tar::Builder::new(Vec::new());
+        append(&mut builder, "./usr/lib/a.dylib", tar::EntryType::Regular);
+        append(&mut builder, "../escaped", tar::EntryType::Regular);
+        append(&mut builder, "./usr/lib/link.dylib", tar::EntryType::Symlink);
+        let data = builder.into_inner().unwrap();
+
+        let reader: Box<dyn Read> = Box::new(io::Cursor::new(data));
+        let opts = ExtractOptsBuilder::default().build().unwrap();
+        let files = tar_extract(&mut Archive::new(reader), &to, &opts).unwrap();
+
+        assert_eq!(files.len(), 1);
+        assert_eq!(fs::read(to.join("usr/lib/a.dylib")).unwrap(), b"data");
+        assert!(!to.join("usr/lib/link.dylib").exists());
+        assert!(!root.join("escaped").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
 }
