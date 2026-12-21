@@ -47,7 +47,9 @@ fn main() -> iced::Result {
     let _single_instance = match SingleInstance::new(&crate::relaunch::single_instance_key()) {
         Ok(instance) => {
             if !instance.is_single() {
-                if let Err(err) = crate::relaunch::notify_running_instance() {
+                if let Err(err) =
+                    crate::relaunch::notify_running_instance(&startup::files_from_args())
+                {
                     log::warn!("Failed to signal existing instance: {err}");
                 }
                 log::info!("Another instance is already running; exiting.");

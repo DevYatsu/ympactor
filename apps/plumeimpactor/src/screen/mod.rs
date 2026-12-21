@@ -112,7 +112,8 @@ pub enum Message {
     UpdateTrayMenu,
 
     // Window management
-    RelaunchRequested,
+    /// Another launch of the app, with the files it was asked to open.
+    RelaunchRequested(Vec<std::path::PathBuf>),
     ShowWindow,
     HideWindow,
     Quit,
@@ -146,6 +147,7 @@ pub enum Message {
     EscapePressed,
     /// Cmd/Ctrl+O: open an IPA through the main screen's file dialog flow.
     OpenFileShortcut,
+    OpenFiles(Vec<std::path::PathBuf>),
     /// Double-click on the macOS title strip, like a native titlebar.
     ToggleMaximize(window::Id),
 
@@ -284,6 +286,7 @@ impl Impactor {
                 open_task,
                 iced::system::theme().map(Message::SystemThemeChanged),
                 Self::check_for_updates(false),
+                Task::done(Message::OpenFiles(crate::startup::files_from_args())),
             ]),
         )
     }
@@ -681,17 +684,18 @@ impl Impactor {
             #[cfg(target_os = "macos")]
             Message::MacOsActivationTick => {
                 if self.main_window.is_none() && crate::macos_app::activation_reopen_requested() {
-                    Task::done(Message::RelaunchRequested)
+                    Task::done(Message::RelaunchRequested(Vec::new()))
                 } else {
                     Task::none()
                 }
             }
-            Message::RelaunchRequested => {
-                if self.main_window.is_none() {
+            Message::RelaunchRequested(files) => {
+                let show = if self.main_window.is_none() || !files.is_empty() {
                     Task::done(Message::ShowWindow)
                 } else {
                     Task::none()
-                }
+                };
+                Task::batch([show, Task::done(Message::OpenFiles(files))])
             }
             Message::CertificateResetRequested(request) => {
                 self.certificate_reset_queue.push_back(request);
@@ -968,6 +972,26 @@ impl Impactor {
                 Task::none()
             }
             Message::ToggleMaximize(id) => window::toggle_maximize(id),
+            Message::OpenFiles(files) => {
+                if files.is_empty() || matches!(self.current_screen, ImpactorScreen::Onboarding(_))
+                {
+                    return Task::none();
+                }
+                if self.install_running() {
+                    return Task::done(Message::ShowBanner(components::Banner::info(
+                        t!("install_busy").to_string(),
+                    )));
+                }
+                self.discard_finished_queue();
+                // A new main screen would lose the files that are already loading.
+                if !matches!(self.current_screen, ImpactorScreen::Main(_)) {
+                    self.navigate_to_screen(ImpactorScreenType::Main);
+                }
+                if self.queue.is_some() {
+                    return Task::done(Message::QueueScreen(queue::Message::FilesPicked(files)));
+                }
+                Task::done(Message::MainScreen(general::Message::FilesDropped(files)))
+            }
             Message::OpenFileShortcut => {
                 if matches!(self.current_screen, ImpactorScreen::Onboarding(_)) {
                     return Task::none();
@@ -976,7 +1000,8 @@ impl Impactor {
                     self.navigate_to_screen(ImpactorScreenType::Main);
                     return Task::none();
                 }
-                if self.queue.as_ref().is_some_and(|queue| !queue.has_started()) {
+                self.discard_finished_queue();
+                if self.queue.is_some() {
                     self.navigate_to_screen(ImpactorScreenType::Main);
                     return Task::done(Message::QueueScreen(queue::Message::AddFiles));
                 }
@@ -2418,6 +2443,16 @@ impl Impactor {
                     Self::cleanup_package_stage(&item);
                 }
             }
+        }
+    }
+
+    /// Makes room for a new install; a finished queue would otherwise stay on screen.
+    fn discard_finished_queue(&mut self) {
+        let finished = self
+            .queue
+            .take_if(|queue| queue.has_started() && !queue.is_running());
+        for item in finished.into_iter().flat_map(|q| q.into_items()) {
+            Self::cleanup_package_stage(&item);
         }
     }
 
