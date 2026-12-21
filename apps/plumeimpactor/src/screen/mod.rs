@@ -1015,7 +1015,7 @@ impl Impactor {
                             self.selected_locale = choice.clone();
                             let effective = choice
                                 .clone()
-                                .or_else(|| current_locale::current_locale().ok())
+                                .or_else(defaults::system_locale)
                                 .unwrap_or_else(|| "en".to_string());
                             rust_i18n::set_locale(&effective);
                             if let Some(store) = &mut self.account_store

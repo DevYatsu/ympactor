@@ -70,3 +70,42 @@ pub fn get_data_path() -> PathBuf {
 
     dir
 }
+
+/// The system locale, as one of the names used in `locales/` when it needs mapping.
+pub(crate) fn system_locale() -> Option<String> {
+    current_locale::current_locale()
+        .ok()
+        .map(|locale| map_locale(&locale))
+}
+
+fn map_locale(locale: &str) -> String {
+    let normalized = locale.to_ascii_lowercase().replace('_', "-");
+    let mut parts = normalized.split('-');
+    match parts.next() {
+        Some("uk") => "ua".to_string(),
+        Some("zh") => {
+            let traditional = parts.any(|part| matches!(part, "hant" | "tw" | "hk" | "mo"));
+            if traditional { "zh_tw" } else { "zh_cn" }.to_string()
+        }
+        _ => locale.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::map_locale;
+
+    #[test]
+    fn system_locales_map_to_our_file_names() {
+        for (system, expected) in [
+            ("uk-UA", "ua"),
+            ("zh-Hans-CN", "zh_cn"),
+            ("zh_CN", "zh_cn"),
+            ("zh-Hant-HK", "zh_tw"),
+            ("zh-TW", "zh_tw"),
+            ("fr-FR", "fr-FR"),
+        ] {
+            assert_eq!(map_locale(system), expected);
+        }
+    }
+}

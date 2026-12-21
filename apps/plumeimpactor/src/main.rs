@@ -33,7 +33,7 @@ fn main() -> iced::Result {
         .install_default()
         .ok();
 
-    if let Ok(locale) = current_locale::current_locale() {
+    if let Some(locale) = defaults::system_locale() {
         log::info!("Setting locale to {locale}...");
         rust_i18n::set_locale(&locale);
     }
