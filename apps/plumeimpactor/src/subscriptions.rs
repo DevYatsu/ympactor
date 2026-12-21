@@ -1,6 +1,7 @@
 use iced::{Subscription, window};
 use idevice::usbmuxd::{UsbmuxdConnection, UsbmuxdListenEvent};
 use rust_i18n::t;
+use std::collections::HashSet;
 use std::sync::Arc;
 use tray_icon::{TrayIconEvent, menu::MenuEvent};
 
@@ -65,32 +66,19 @@ pub(crate) fn device_listener() -> Subscription<Message> {
                             }
                         }
 
-                        let Ok(mut muxer) = UsbmuxdConnection::default().await else {
-                            return;
-                        };
-
-                        if let Ok(devices) = muxer.get_devices().await {
-                            for dev in devices {
-                                let device = Device::new(dev).await;
-                                let _ = tx.unbounded_send(Message::DeviceConnected(device));
+                        // usbmuxd may be missing at launch or restart later, so keep trying.
+                        let mut known = HashSet::new();
+                        loop {
+                            if let Err(e) = watch_devices(&tx, &mut known).await {
+                                log::debug!("Lost the usbmuxd connection: {e}");
                             }
-                        }
-
-                        let Ok(mut stream) = muxer.listen().await else {
-                            return;
-                        };
-
-                        while let Some(event) = stream.next().await {
-                            let msg = match event {
-                                Ok(UsbmuxdListenEvent::Connected(dev)) => {
-                                    Message::DeviceConnected(Device::new(dev).await)
-                                }
-                                Ok(UsbmuxdListenEvent::Disconnected(id)) => {
-                                    Message::DeviceDisconnected(id)
-                                }
-                                Err(_) => continue,
-                            };
-                            let _ = tx.unbounded_send(msg);
+                            for id in known.drain() {
+                                let _ = tx.unbounded_send(Message::DeviceDisconnected(id));
+                            }
+                            if tx.is_closed() {
+                                return;
+                            }
+                            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
                         }
                     });
                 });
@@ -103,6 +91,38 @@ pub(crate) fn device_listener() -> Subscription<Message> {
     })
 }
 
+/// Reports device changes until the usbmuxd connection fails. `known` holds the IDs
+/// reported as connected.
+async fn watch_devices(
+    tx: &iced::futures::channel::mpsc::UnboundedSender<Message>,
+    known: &mut HashSet<u32>,
+) -> Result<(), idevice::IdeviceError> {
+    use iced::futures::StreamExt;
+
+    let mut muxer = UsbmuxdConnection::default().await?;
+    for dev in muxer.get_devices().await? {
+        known.insert(dev.device_id);
+        let _ = tx.unbounded_send(Message::DeviceConnected(Device::new(dev).await));
+    }
+
+    let mut stream = muxer.listen().await?;
+    while let Some(event) = stream.next().await {
+        match event? {
+            // Listening starts by replaying the devices that are already connected.
+            UsbmuxdListenEvent::Connected(dev) => {
+                if known.insert(dev.device_id) {
+                    let _ = tx.unbounded_send(Message::DeviceConnected(Device::new(dev).await));
+                }
+            }
+            UsbmuxdListenEvent::Disconnected(id) => {
+                known.remove(&id);
+                let _ = tx.unbounded_send(Message::DeviceDisconnected(id));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn tray_subscription() -> Subscription<Message> {
     Subscription::run(|| {
         iced::stream::channel(
@@ -111,33 +131,63 @@ pub(crate) fn tray_subscription() -> Subscription<Message> {
                 use iced::futures::{SinkExt, StreamExt};
                 let (tx, mut rx) = iced::futures::channel::mpsc::unbounded::<Message>();
 
+                let menu_tx = tx.clone();
                 std::thread::spawn(move || {
-                    let menu_channel = MenuEvent::receiver();
-                    let tray_channel = TrayIconEvent::receiver();
-                    loop {
-                        if let Ok(event) = menu_channel.try_recv() {
-                            let _ = tx.unbounded_send(Message::TrayMenuClicked(event.id));
-                        }
-
-                        if let Ok(event) = tray_channel.try_recv()
-                            && let TrayIconEvent::DoubleClick {
-                                    button: tray_icon::MouseButton::Left,
-                                    ..
-                                } = event {
-                                let _ = tx.unbounded_send(Message::TrayIconClicked);
-                            }
-
-                        #[cfg(target_os = "linux")]
+                    while let Ok(event) = MenuEvent::receiver().recv() {
+                        if menu_tx
+                            .unbounded_send(Message::TrayMenuClicked(event.id))
+                            .is_err()
                         {
-                            let _ = tx.unbounded_send(Message::GtkTick);
+                            break;
                         }
+                    }
+                });
 
-                        #[cfg(target_os = "macos")]
+                // GTK has no event loop of its own here, so it needs a regular tick.
+                #[cfg(target_os = "linux")]
+                {
+                    let gtk_tx = tx.clone();
+                    std::thread::spawn(move || {
+                        while gtk_tx.unbounded_send(Message::GtkTick).is_ok() {
+                            std::thread::sleep(std::time::Duration::from_millis(32));
+                        }
+                    });
+                }
+
+                std::thread::spawn(move || {
+                    while let Ok(event) = TrayIconEvent::receiver().recv() {
+                        if let TrayIconEvent::DoubleClick {
+                            button: tray_icon::MouseButton::Left,
+                            ..
+                        } = event
+                            && tx.unbounded_send(Message::TrayIconClicked).is_err()
                         {
-                            let _ = tx.unbounded_send(Message::MacOsActivationTick);
+                            break;
                         }
+                    }
+                });
 
-                        std::thread::sleep(std::time::Duration::from_millis(32));
+                while let Some(message) = rx.next().await {
+                    let _ = output.send(message).await;
+                }
+            },
+        )
+    })
+}
+
+/// Polls for the app being reactivated (Dock, Finder, Spotlight) while it has no window.
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_activation_subscription() -> Subscription<Message> {
+    Subscription::run(|| {
+        iced::stream::channel(
+            1,
+            |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
+                use iced::futures::{SinkExt, StreamExt};
+                let (tx, mut rx) = iced::futures::channel::mpsc::unbounded::<Message>();
+
+                std::thread::spawn(move || {
+                    while tx.unbounded_send(Message::MacOsActivationTick).is_ok() {
+                        std::thread::sleep(std::time::Duration::from_millis(250));
                     }
                 });
 
@@ -270,20 +320,14 @@ pub(crate) fn installation_progress_listener(
 
                         let rx_thread = rx.clone();
                         std::thread::spawn(move || {
-                            loop {
-                                let message = {
-                                    if let Ok(guard) = rx_thread.lock() {
-                                        guard.try_recv().ok()
-                                    } else {
-                                        None
-                                    }
-                                };
-
-                                if let Some(event) = message {
-                                    let _ = tx.unbounded_send(event);
+                            let Ok(events) = rx_thread.lock() else {
+                                return;
+                            };
+                            // Ends when the install finishes and drops its sender.
+                            while let Ok(event) = events.recv() {
+                                if tx.unbounded_send(event).is_err() {
+                                    break;
                                 }
-
-                                std::thread::sleep(std::time::Duration::from_millis(100));
                             }
                         });
 

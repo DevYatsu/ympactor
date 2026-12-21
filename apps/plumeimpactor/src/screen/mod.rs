@@ -1452,7 +1452,17 @@ impl Impactor {
             None
         });
 
+        #[cfg(target_os = "macos")]
+        let activation_subscription = if self.main_window.is_none() {
+            subscriptions::macos_activation_subscription()
+        } else {
+            Subscription::none()
+        };
+        #[cfg(not(target_os = "macos"))]
+        let activation_subscription = Subscription::none();
+
         Subscription::batch(vec![
+            activation_subscription,
             device_subscription,
             tray_subscription,
             hover_subscription,
