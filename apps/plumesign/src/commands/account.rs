@@ -148,6 +148,9 @@ async fn login(args: LoginArgs) -> Result<()> {
         use plume_core::auth::{TwoFactorAction, TwoFactorMethod};
 
         let can_use_sms = !req.trusted_phone_numbers.is_empty();
+        if req.previous_code_rejected {
+            log::warn!("That code was not accepted. Enter the most recent code.");
+        }
         match req.method {
             TwoFactorMethod::Sms => log::info!("Enter the code sent via SMS: "),
             TwoFactorMethod::Device if can_use_sms => {

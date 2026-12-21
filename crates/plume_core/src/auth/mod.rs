@@ -162,6 +162,8 @@ pub enum TwoFactorMethod {
 pub struct TwoFactorRequest {
     pub method: TwoFactorMethod,
     pub trusted_phone_numbers: Vec<TrustedPhoneNumber>,
+    /// The previous code was rejected; the caller should say so and ask again.
+    pub previous_code_rejected: bool,
 }
 
 /// How the caller chose to respond to a 2FA prompt
