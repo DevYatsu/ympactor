@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use plume_core::Error;
+use plume_core::{Error, write_private};
 
 use crate::{GsaAccount, RefreshApp, RefreshDevice};
 
@@ -50,13 +50,26 @@ impl AccountStore {
         }
     }
 
+    /// Like `load_sync`, but a file that cannot be parsed is moved aside so the app can
+    /// start with an empty store without destroying what was there.
+    pub fn load_or_recover_sync(path: &Path) -> Result<Self, Error> {
+        let path_option = Some(path.to_path_buf());
+        match Self::load_sync(&path_option) {
+            Err(Error::SerdeJson(_)) => {
+                std::fs::rename(path, path.with_extension("json.corrupt"))?;
+                Self::load_sync(&path_option)
+            }
+            result => result,
+        }
+    }
+
     pub async fn save(&self) -> Result<(), Error> {
         if let Some(path) = &self.path {
             if let Some(parent) = path.parent() {
                 tokio::fs::create_dir_all(parent).await?;
             }
 
-            tokio::fs::write(path, serde_json::to_string_pretty(self)?).await?;
+            write_private(path, serde_json::to_string_pretty(self)?.as_bytes())?;
         }
         Ok(())
     }
@@ -67,7 +80,7 @@ impl AccountStore {
                 std::fs::create_dir_all(parent)?;
             }
 
-            std::fs::write(path, serde_json::to_string_pretty(self)?)?;
+            write_private(path, serde_json::to_string_pretty(self)?.as_bytes())?;
         }
         Ok(())
     }
