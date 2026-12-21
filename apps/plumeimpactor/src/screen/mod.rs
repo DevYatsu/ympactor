@@ -1372,6 +1372,11 @@ impl Impactor {
                             Task::none()
                         }
                         package::Message::InstallOnSeveral => {
+                            if self.install_running() {
+                                return Task::done(Message::ShowBanner(components::Banner::info(
+                                    t!("install_busy").to_string(),
+                                )));
+                            }
                             let screen = std::mem::replace(
                                 &mut self.current_screen,
                                 ImpactorScreen::Queue,
@@ -2407,7 +2412,11 @@ impl Impactor {
             Some(queue) if !queue.has_started() => queue.add_items(items, errors),
             _ => {
                 let device = self.selected_device.as_ref();
-                self.queue = Some(queue::QueueScreen::new(items, errors, device));
+                let queue = queue::QueueScreen::new(items, errors, device);
+                let finished = self.queue.replace(queue);
+                for item in finished.into_iter().flat_map(|q| q.into_items()) {
+                    Self::cleanup_package_stage(&item);
+                }
             }
         }
     }
