@@ -93,6 +93,8 @@ pub enum Message {
     HideWindow,
     Quit,
 
+    SystemThemeChanged(iced::theme::Mode),
+
     // Login sheet
     Login(login::Message),
 
@@ -158,6 +160,7 @@ pub struct Impactor {
     selected_locale: Option<String>,
     pending_confirm: Option<PendingConfirm>,
     exporting_p12: bool,
+    theme: appearance::PlumeTheme,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -224,8 +227,12 @@ impl Impactor {
                 selected_locale,
                 pending_confirm: None,
                 exporting_p12: false,
+                theme: appearance::PlumeTheme::default(),
             },
-            open_task,
+            Task::batch([
+                open_task,
+                iced::system::theme().map(Message::SystemThemeChanged),
+            ]),
         )
     }
 
@@ -360,8 +367,16 @@ impl Impactor {
         }
     }
 
+    pub fn theme(&self) -> Theme {
+        self.theme.to_iced_theme()
+    }
+
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::SystemThemeChanged(mode) => {
+                self.theme = appearance::PlumeTheme::from_mode(mode);
+                Task::none()
+            }
             Message::ComboBoxSelected(value) => {
                 self.selected_device = self
                     .labeled_devices()
@@ -1499,6 +1514,7 @@ impl Impactor {
             close_subscription,
             tab_subscription,
             shortcut_subscription,
+            iced::system::theme_changes().map(Message::SystemThemeChanged),
         ])
     }
 

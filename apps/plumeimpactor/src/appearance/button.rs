@@ -1,7 +1,7 @@
 use iced::widget::button;
 use iced::{Background, Border, Color, Shadow, Theme};
 
-use super::{THEME_CORNER_RADIUS, darken, lighten};
+use super::{THEME_CORNER_RADIUS, darken, lighten, raised};
 
 /// Primary button style
 pub fn p_button(theme: &Theme, status: button::Status) -> button::Style {
@@ -117,7 +117,7 @@ pub fn s_button(theme: &Theme, status: button::Status) -> button::Style {
 
     match status {
         button::Status::Active => button::Style {
-            background: Some(Background::Color(lighten(palette.background, 0.03))),
+            background: Some(Background::Color(raised(theme, 0.03))),
             text_color: palette.text,
             border: Border {
                 color: Color::TRANSPARENT,
@@ -128,7 +128,7 @@ pub fn s_button(theme: &Theme, status: button::Status) -> button::Style {
             snap: false,
         },
         button::Status::Hovered => button::Style {
-            background: Some(Background::Color(lighten(palette.background, 0.15))),
+            background: Some(Background::Color(raised(theme, 0.15))),
             text_color: lighten(palette.text, 0.1),
             border: Border {
                 color: Color::TRANSPARENT,
@@ -139,7 +139,7 @@ pub fn s_button(theme: &Theme, status: button::Status) -> button::Style {
             snap: false,
         },
         button::Status::Pressed => button::Style {
-            background: Some(Background::Color(lighten(palette.background, 0.03))),
+            background: Some(Background::Color(raised(theme, 0.03))),
             text_color: darken(palette.text, 0.1),
             border: Border {
                 color: Color::TRANSPARENT,
@@ -150,7 +150,7 @@ pub fn s_button(theme: &Theme, status: button::Status) -> button::Style {
             snap: false,
         },
         button::Status::Disabled => button::Style {
-            background: Some(Background::Color(lighten(palette.background, 0.05))),
+            background: Some(Background::Color(raised(theme, 0.05))),
             text_color: palette.text.scale_alpha(0.5),
             border: Border {
                 color: Color::TRANSPARENT,

@@ -118,7 +118,7 @@ fn run_daemon() -> iced::Result {
     )
     .subscription(screen::Impactor::subscription)
     .title(APP_NAME_VERSIONED)
-    .theme(appearance::PlumeTheme::default().to_iced_theme())
+    .theme(|state: &screen::Impactor, _window| state.theme())
     .settings(defaults::default_settings())
     .run()
 }

@@ -546,7 +546,7 @@ pub fn banner_view<'a, M: Clone + 'a>(banner: &'a Banner, on_dismiss: M) -> Elem
 pub fn copyable_error<'a, M: 'a>(message: String, size: f32) -> Element<'a, M> {
     super::selectable_text::selectable_text(message)
         .size(size)
-        .color(appearance::DANGER)
+        .danger()
         .into()
 }
 
