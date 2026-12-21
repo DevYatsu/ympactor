@@ -122,46 +122,20 @@ jobs:
           name: ${{ env.BINARY_NAME }}-windows-installer-${{ matrix.arch }}
           path: dist/Ympactor-windows-${{ matrix.arch }}-setup.exe
 
-  build-macos-slices:
-    strategy:
-      matrix:
-        include:
-          - target: aarch64-apple-darwin
-            arch: arm
-            suffix: arm64
-            runner: macos-latest
-
-    runs-on: ${{ matrix.runner }}
+  build-macos:
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: aarch64-apple-darwin
 
-      - name: Build binaries (${{ matrix.arch }})
+      - name: Build binaries (ARM)
         run: |
-          cargo build --bins --workspace --release --target "${{ matrix.target }}"
+          cargo build --bins --workspace --release --target aarch64-apple-darwin
           mkdir -p dist
-          cp "target/${{ matrix.target }}/release/plumeimpactor" "dist/plumeimpactor-macos-${{ matrix.suffix }}"
-          cp "target/${{ matrix.target }}/release/plumesign" "dist/plumesign-macos-${{ matrix.suffix }}"
-
-      - name: Upload ${{ matrix.arch }} Slice
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: ${{ env.BINARY_NAME }}-macos-slice-${{ matrix.arch }}
-          path: dist/*
-
-  build-macos-universal:
-    runs-on: macos-latest
-    needs: [build-macos-slices]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Get ARM Slice
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # 8.0.1
-        with:
-          name: ${{ env.BINARY_NAME }}-macos-slice-arm
-          path: dist/slices
+          cp "target/aarch64-apple-darwin/release/plumeimpactor" "dist/plumeimpactor-macos-arm64"
+          cp "target/aarch64-apple-darwin/release/plumesign" "dist/plumesign-macos-arm64"
 
       - name: Setup Certificates
         uses: apple-actions/import-codesign-certs@5142e029c445c10ffc7149d172e540235a065466 # v7.0.0
@@ -173,16 +147,10 @@ jobs:
         run: |
           brew install create-dmg
 
-      - name: Prepare ARM Binary
-        run: |
-          mkdir -p dist
-          cp dist/slices/${{ env.BINARY_NAME }}-macos-arm64 dist/${{ env.BINARY_NAME }}-macos-arm64
-          cp dist/slices/${{ env.BINARY_NAME_CLI }}-macos-arm64 dist/${{ env.BINARY_NAME_CLI }}-macos-arm64
-
       - name: Create App Bundle
         run: |
           cp -R package/macos/Ympactor.app dist/Ympactor.app
-          cp dist/${{ env.BINARY_NAME }}-macos-arm64 dist/Ympactor.app/Contents/MacOS/Impactor
+          cp dist/plumeimpactor-macos-arm64 dist/Ympactor.app/Contents/MacOS/Impactor
           chmod +x dist/Ympactor.app/Contents/MacOS/Impactor
           strip dist/Ympactor.app/Contents/MacOS/Impactor
           VERSION=$(awk '/\[workspace.package\]/,/^$/' Cargo.toml | sed -nE 's/version *= *"([^"]*)".*/\1/p')
@@ -208,25 +176,25 @@ jobs:
             --icon ${{ env.BUNDLE_NAME }}.app 180 220 \
             --hide-extension "${{ env.BUNDLE_NAME }}.app" \
             --app-drop-link 480 220 \
-            dist/${{ env.BUNDLE_NAME }}-macos-universal.dmg dist/dmg
+            dist/${{ env.BUNDLE_NAME }}-macos-arm64.dmg dist/dmg
 
       - name: Notarize DMG
         run: |
-          xcrun notarytool submit dist/${{ env.BUNDLE_NAME }}-macos-universal.dmg --apple-id "${{ secrets.APPLE_ID_EMAIL }}" --password "${{ secrets.APPLE_ID_PASSWORD }}" --team-id "${{ secrets.APPLE_ID_TEAM }}" --wait
-          xcrun stapler staple dist/${{ env.BUNDLE_NAME }}-macos-universal.dmg
+          xcrun notarytool submit dist/${{ env.BUNDLE_NAME }}-macos-arm64.dmg --apple-id "${{ secrets.APPLE_ID_EMAIL }}" --password "${{ secrets.APPLE_ID_PASSWORD }}" --team-id "${{ secrets.APPLE_ID_TEAM }}" --wait
+          xcrun stapler staple dist/${{ env.BUNDLE_NAME }}-macos-arm64.dmg
 
-      - name: Upload Universal DMG
+      - name: Upload macOS Artifacts
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: ${{ env.BINARY_NAME }}-macos-universal
+          name: ${{ env.BINARY_NAME }}-macos-arm64
           path: |
-            dist/${{ env.BUNDLE_NAME }}-macos-universal.dmg
-            dist/${{ env.BINARY_NAME_CLI }}-macos-arm64
+            dist/${{ env.BUNDLE_NAME }}-macos-arm64.dmg
+            dist/plumesign-macos-arm64
 
   release:
     runs-on: ubuntu-24.04
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [build-linux, build-windows-installer, build-macos-universal]
+    needs: [build-linux, build-windows-installer, build-macos]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -278,10 +246,10 @@ jobs:
           name: ${{ env.BINARY_NAME }}-windows-installer-x86
           path: prepare/
 
-      - name: Download MacOS Universal Artifact
+      - name: Download macOS Artifact
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # 8.0.1
         with:
-          name: ${{ env.BINARY_NAME }}-macos-universal
+          name: ${{ env.BINARY_NAME }}-macos-arm64
           path: prepare/
 
       - name: Prepare Uploads
