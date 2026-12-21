@@ -38,6 +38,36 @@ pub(crate) enum InstallOutcome {
     ExportCancelled,
 }
 
+/// Runs device or network work on its own thread and runtime: its futures are not `Send`
+/// and must not block the window.
+pub(crate) fn run_in_background<T, M, F>(
+    work: impl FnOnce() -> F + Send + 'static,
+    done: impl FnOnce(Result<T, String>) -> M + Send + 'static,
+) -> iced::Task<M>
+where
+    T: Send + 'static,
+    M: Send + 'static,
+    F: Future<Output = Result<T, String>>,
+{
+    let (tx, rx) = futures::channel::oneshot::channel();
+    std::thread::spawn(move || {
+        let result = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())
+            .and_then(|rt| rt.block_on(work()));
+        let _ = tx.send(result);
+    });
+    iced::Task::perform(
+        async move {
+            rx.await
+                .unwrap_or_else(|_| Err(t!("utilities_error_receive_result").to_string()))
+        },
+        done,
+    )
+}
+
 pub(crate) fn device_listener() -> Subscription<Message> {
     Subscription::run(|| {
         iced::stream::channel(

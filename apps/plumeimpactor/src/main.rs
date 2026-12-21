@@ -15,6 +15,7 @@ mod macos_app;
 mod refresh;
 mod relaunch;
 mod screen;
+mod signing_assets;
 mod startup;
 mod subscriptions;
 mod tray;

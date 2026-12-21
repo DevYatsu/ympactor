@@ -5,9 +5,11 @@ use iced::{Element, Task};
 use plume_store::AccountStore;
 use rust_i18n::t;
 
+use super::signing_assets::{self, AssetsState};
 use crate::appearance;
 use crate::screen::components;
 use crate::screen::sensitive_text::{Mask, sensitive_text};
+use crate::signing_assets::{Removal, SigningAssets};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Team {
@@ -35,6 +37,9 @@ pub enum Message {
     SelectLocale(Option<String>),
     ResetAnisetteData,
     OpenLink(&'static str),
+    LoadAssets,
+    AssetsLoaded(Result<SigningAssets, String>),
+    RemoveAsset(Removal),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +78,7 @@ pub struct SettingsScreen {
     teams: HashMap<String, Vec<Team>>,
     teams_errors: HashMap<String, String>,
     loading_teams: Option<String>,
+    pub assets: AssetsState,
 }
 
 impl SettingsScreen {
@@ -81,6 +87,7 @@ impl SettingsScreen {
             teams: HashMap::new(),
             teams_errors: HashMap::new(),
             loading_teams: None,
+            assets: AssetsState::default(),
         }
     }
 
@@ -105,7 +112,14 @@ impl SettingsScreen {
                 Task::none()
             }
             Message::ToggleAutoStart(_) => Task::none(),
-            Message::SelectTeam(_, _) => Task::none(),
+            Message::SelectTeam(_, _) => {
+                self.assets = AssetsState::default();
+                Task::none()
+            }
+            Message::AssetsLoaded(result) => {
+                self.assets.finish(result);
+                Task::none()
+            }
             Message::SelectLocale(_) => Task::none(),
             Message::ResetAnisetteData => Task::none(),
             Message::OpenLink(url) => {
@@ -144,6 +158,18 @@ impl SettingsScreen {
 
         body = body.push(self.view_account_section(&accounts, selected_index));
         body = body.push(self.view_certificate_section(exporting_p12));
+        body = body.push(signing_assets::view(
+            &self.assets,
+            store.selected_account().is_some(),
+            |serial| {
+                store
+                    .refreshes()
+                    .values()
+                    .flat_map(|device| &device.apps)
+                    .filter(|app| app.certificate_serial.as_deref() == Some(serial))
+                    .count()
+            },
+        ));
         body = body.push(self.view_app_section(selected_locale));
         body = body.push(self.view_troubleshooting_section());
         body = body.push(self.view_about_section());

@@ -10,6 +10,7 @@ mod progress;
 mod selectable_text;
 mod sensitive_text;
 pub(crate) mod settings;
+mod signing_assets;
 mod utilties;
 
 use std::collections::VecDeque;
@@ -140,6 +141,11 @@ pub enum PendingConfirm {
     RemoveAccount(String), // email
     ResetAnisette,
     ForgetApp { udid: String, app_path: String },
+    RemoveAsset {
+        email: String,
+        team_id: String,
+        removal: crate::signing_assets::Removal,
+    },
 }
 
 pub struct Impactor {
@@ -993,6 +999,7 @@ impl Impactor {
                             if let (Some(store), Some(email)) = (&mut self.account_store, email)
                                 && store.account_select_sync(&email).is_ok()
                             {
+                                screen.assets = Default::default();
                                 selected_email = Some(email);
                             }
                             if let Some(email) = selected_email {
@@ -1082,6 +1089,32 @@ impl Impactor {
                                 && let Err(err) = store.set_locale_sync(choice) {
                                     log::error!("Failed to persist locale: {err}");
                                 }
+                            Task::none()
+                        }
+                        settings::Message::LoadAssets => {
+                            let Some(account) = self
+                                .account_store
+                                .as_ref()
+                                .and_then(|s| s.selected_account().cloned())
+                            else {
+                                return Task::none();
+                            };
+                            screen.assets.loading = true;
+                            subscriptions::run_in_background(
+                                move || crate::signing_assets::load(account),
+                                |result| {
+                                    Message::SettingsScreen(settings::Message::AssetsLoaded(result))
+                                },
+                            )
+                        }
+                        settings::Message::RemoveAsset(removal) => {
+                            if let Some(assets) = &screen.assets.assets {
+                                self.pending_confirm = Some(PendingConfirm::RemoveAsset {
+                                    email: assets.email.clone(),
+                                    team_id: assets.team_id.clone(),
+                                    removal,
+                                });
+                            }
                             Task::none()
                         }
                         settings::Message::ResetAnisetteData => {
@@ -1327,6 +1360,28 @@ impl Impactor {
                                     ImpactorScreen::Onboarding(onboarding::OnboardingScreen::new());
                             }
                             return Task::done(Message::UpdateTrayMenu);
+                        }
+                        PendingConfirm::RemoveAsset {
+                            email,
+                            team_id,
+                            removal,
+                        } => {
+                            let Some(account) = self
+                                .account_store
+                                .as_ref()
+                                .and_then(|s| s.get_account(&email).cloned())
+                            else {
+                                return Task::none();
+                            };
+                            if let ImpactorScreen::Settings(screen) = &mut self.current_screen {
+                                screen.assets.loading = true;
+                            }
+                            return subscriptions::run_in_background(
+                                move || crate::signing_assets::remove(account, team_id, removal),
+                                |result| {
+                                    Message::SettingsScreen(settings::Message::AssetsLoaded(result))
+                                },
+                            );
                         }
                         PendingConfirm::ResetAnisette => {
                             let path = crate::defaults::get_data_path().join("state.plist");
@@ -1789,6 +1844,29 @@ impl Impactor {
                     t!("confirm_remove_account_title").to_string(),
                     body,
                     t!("confirm_remove").to_string(),
+                    Message::CancelPending,
+                    Message::ConfirmPending,
+                    true,
+                )
+            }
+            PendingConfirm::RemoveAsset { removal, .. } => {
+                use crate::signing_assets::Removal;
+                let (title, body, action) = match removal {
+                    Removal::AppId { identifier, .. } => (
+                        t!("confirm_delete_app_id_title"),
+                        t!("confirm_delete_app_id_body", id = identifier.clone()),
+                        t!("assets_delete"),
+                    ),
+                    Removal::Certificate { name, .. } => (
+                        t!("confirm_revoke_title"),
+                        t!("confirm_revoke_body", name = name.clone()),
+                        t!("assets_revoke"),
+                    ),
+                };
+                components::confirm_dialog(
+                    title.to_string(),
+                    body.to_string(),
+                    action.to_string(),
                     Message::CancelPending,
                     Message::ConfirmPending,
                     true,
