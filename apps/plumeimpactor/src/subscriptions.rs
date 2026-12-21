@@ -703,26 +703,14 @@ pub(crate) async fn export_certificate(
         return Err(t!("install_error_missing_p12").to_string());
     };
 
-    let archive_path =
-        crate::defaults::get_data_path().join(format!("{}_certificate.p12", team_id));
-    tokio::fs::write(&archive_path, p12_data)
-        .await
-        .map_err(|e| e.to_string())?;
-
     let file = rfd::AsyncFileDialog::new()
         .set_title(t!("install_save_certificate_as"))
-        .set_file_name(
-            archive_path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("certificate.p12"),
-        )
+        .set_file_name(format!("{}_certificate.p12", team_id))
         .save_file()
         .await;
 
     if let Some(save_path) = file {
-        tokio::fs::copy(&archive_path, &save_path.path())
-            .await
+        plume_core::write_private(save_path.path(), &p12_data)
             .map_err(|e| e.to_string())?;
         return Ok(Some(save_path.path().to_path_buf()));
     }
