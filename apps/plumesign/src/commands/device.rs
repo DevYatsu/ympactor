@@ -68,28 +68,17 @@ pub async fn execute(args: DeviceArgs) -> Result<()> {
     };
 
     if let Some(app_path) = args.install {
-        let mut app_path = app_path;
-
-        if !app_path.is_dir() {
-            app_path = Package::new(app_path)?
-                .get_package_bundle()?
-                .bundle_dir()
-                .clone();
+        if app_path.is_dir() {
+            install_app(&device, &app_path).await?;
+        } else {
+            let package = Package::new(app_path)?;
+            let result = match package.get_package_bundle() {
+                std::result::Result::Ok(bundle) => install_app(&device, bundle.bundle_dir()).await,
+                Err(e) => Err(e.into()),
+            };
+            package.remove_package_stage();
+            result?;
         }
-
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        if args.mac {
-            log::info!("Installing app at {:?} to connected Mac", app_path);
-            plume_utils::install_app_mac(&app_path).await?;
-            return Ok(());
-        }
-
-        log::info!("Installing app at {:?} to device {}", app_path, device.name);
-        device
-            .install_app(&app_path, |progress| async move {
-                log::info!("{}", progress);
-            })
-            .await?;
     }
 
     if args.pairing {
@@ -109,6 +98,22 @@ pub async fn execute(args: DeviceArgs) -> Result<()> {
                 .await?;
         }
     }
+
+    Ok(())
+}
+
+pub async fn install_app(device: &Device, app_path: &PathBuf) -> Result<()> {
+    log::info!("Installing app at {:?} to {}", app_path, device.name);
+    if device.is_mac {
+        plume_utils::install_app_mac(app_path).await?;
+    } else {
+        device
+            .install_app(app_path, |progress| async move {
+                log::info!("Installation progress: {}%", progress);
+            })
+            .await?;
+    }
+    log::info!("Installation complete!");
 
     Ok(())
 }

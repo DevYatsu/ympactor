@@ -9,7 +9,7 @@ use plume_utils::{Bundle, Package, Signer, SignerMode, SignerOptions};
 use crate::{
     commands::{
         account::{get_authenticated_account, teams},
-        device::select_device,
+        device::{install_app, select_device},
     },
     get_data_path,
 };
@@ -38,7 +38,7 @@ pub struct SignArgs {
     /// Custom bundle version to set
     #[arg(long = "custom-version", value_name = "VERSION")]
     pub version: Option<String>,
-    /// Perform ad-hoc signing (no certificate required)
+    /// Tweaks to inject before signing (.deb, .dylib, .framework, .bundle, .appex)
     #[arg(long, short, num_args = 1..)]
     pub tweaks: Option<Vec<PathBuf>>,
     /// Register device and install after signing
@@ -163,42 +163,13 @@ pub async fn execute(args: SignArgs) -> Result<()> {
             .register_bundle(&bundle, &session, &team_id, false)
             .await?;
         signer.sign_bundle(&bundle).await?;
-
-        if let Some(dev) = device {
-            log::info!("Installing to device: {}", dev.name);
-            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-            if args.mac {
-                plume_utils::install_app_mac(&bundle.bundle_dir()).await?;
-            } else {
-                dev.install_app(bundle.bundle_dir(), |progress| async move {
-                    log::info!("Installation progress: {}%", progress);
-                })
-                .await?;
-            }
-
-            #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-            {
-                dev.install_app(bundle.bundle_dir(), |progress| async move {
-                    log::info!("Installation progress: {}%", progress);
-                })
-                .await?;
-            }
-
-            log::info!("Installation complete!");
-        }
     } else {
         signer.modify_bundle(&bundle, &None).await?;
         signer.sign_bundle(&bundle).await?;
+    }
 
-        if let Some(dev) = device {
-            log::info!("Installing to device: {}", dev.name);
-            dev.install_app(bundle.bundle_dir(), |progress| async move {
-                log::info!("Installation progress: {}%", progress);
-            })
-            .await?;
-
-            log::info!("Installation complete!");
-        }
+    if let Some(dev) = device {
+        install_app(&dev, bundle.bundle_dir()).await?;
     }
 
     if let Some(pkg) = package {
