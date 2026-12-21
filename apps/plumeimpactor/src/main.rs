@@ -74,6 +74,10 @@ fn main() -> iced::Result {
         notify_rust::set_application("dev.khcrysalis.PlumeImpactor").ok();
     }
 
+    plume_core::secrets::enable();
+    // Before anything else reads or writes the store.
+    protect_accounts();
+
     let (_daemon_handle, connected_devices) = spawn_refresh_daemon();
     screen::set_refresh_daemon_devices(connected_devices);
 
@@ -84,6 +88,16 @@ fn main() -> iced::Result {
     check_gpu();
 
     run_daemon()
+}
+
+/// Moves sessions saved by older versions into the keychain.
+fn protect_accounts() {
+    let path = defaults::get_data_path().join("accounts.json");
+    let result = plume_store::AccountStore::load_sync(&Some(path))
+        .and_then(|mut store| store.protect_accounts_sync());
+    if let Err(e) = result {
+        log::warn!("Failed to move sessions into the keychain: {e}");
+    }
 }
 
 #[cfg(target_os = "linux")]

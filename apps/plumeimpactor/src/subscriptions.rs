@@ -403,7 +403,7 @@ pub(crate) async fn run_installation(
 
             let session = DeveloperSession::new(
                 account.adsid().clone(),
-                account.xcode_gs_token().clone(),
+                account.xcode_gs_token().map_err(|e| e.to_string())?,
                 AnisetteConfiguration::default()
                     .set_configuration_path(crate::defaults::get_data_path()),
             )
@@ -725,7 +725,7 @@ pub(crate) async fn export_certificate(
 
     let session = DeveloperSession::new(
         account.adsid().clone(),
-        account.xcode_gs_token().clone(),
+        account.xcode_gs_token().map_err(|e| e.to_string())?,
         AnisetteConfiguration::default().set_configuration_path(crate::defaults::get_data_path()),
     )
     .await
@@ -787,7 +787,7 @@ pub(crate) async fn fetch_teams(
 
     let session = DeveloperSession::new(
         account.adsid().clone(),
-        account.xcode_gs_token().clone(),
+        account.xcode_gs_token().map_err(|e| e.to_string())?,
         AnisetteConfiguration::default().set_configuration_path(crate::defaults::get_data_path()),
     )
     .await

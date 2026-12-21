@@ -88,7 +88,7 @@ fn certificate_info(cert: Cert) -> CertificateInfo {
 async fn open_session(account: &GsaAccount) -> Result<DeveloperSession, String> {
     DeveloperSession::new(
         account.adsid().clone(),
-        account.xcode_gs_token().clone(),
+        account.xcode_gs_token().map_err(|e| e.to_string())?,
         AnisetteConfiguration::default().set_configuration_path(get_data_path()),
     )
     .await

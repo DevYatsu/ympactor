@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use plume_core::secrets::{self, Vault};
 use plume_core::{Error, write_private};
 use plume_utils::SignerOptions;
 
@@ -108,35 +109,82 @@ impl AccountStore {
     }
 
     pub async fn accounts_add(&mut self, account: GsaAccount) -> Result<(), Error> {
-        let email = account.email().clone();
-        self.accounts.insert(email.clone(), account);
-        self.selected_account = Some(email);
-        self.save().await
+        let old_token = self.insert_account(account, secrets::vault());
+        self.save().await?;
+        forget_token(old_token, secrets::vault());
+        Ok(())
     }
 
     pub fn accounts_add_sync(&mut self, account: GsaAccount) -> Result<(), Error> {
+        let old_token = self.insert_account(account, secrets::vault());
+        self.save_sync()?;
+        forget_token(old_token, secrets::vault());
+        Ok(())
+    }
+
+    /// Selects a new account, and returns the ID of the token it replaces.
+    fn insert_account(
+        &mut self,
+        mut account: GsaAccount,
+        vault: Option<&dyn Vault>,
+    ) -> Option<String> {
+        if let Some(vault) = vault
+            && let Err(e) = account.protect(vault)
+        {
+            log::warn!("Keeping the session in the account store: {e}");
+        }
         let email = account.email().clone();
-        self.accounts.insert(email.clone(), account);
-        self.selected_account = Some(email);
-        self.save_sync()
+        self.selected_account = Some(email.clone());
+        self.accounts.insert(email, account).and_then(token_id)
+    }
+
+    /// Moves tokens that are still in the file into the keychain.
+    pub fn protect_accounts_sync(&mut self) -> Result<(), Error> {
+        match secrets::vault() {
+            Some(vault) => self.protect_accounts_with(vault),
+            None => Ok(()),
+        }
+    }
+
+    fn protect_accounts_with(&mut self, vault: &dyn Vault) -> Result<(), Error> {
+        let mut result = Ok(());
+        let mut changed = false;
+        for account in self.accounts.values_mut() {
+            match account.protect(vault) {
+                Ok(moved) => changed |= moved,
+                // The next ones would fail too, each after a timeout.
+                Err(e) => {
+                    result = Err(e);
+                    break;
+                }
+            }
+        }
+        if changed {
+            self.save_sync()?;
+        }
+        result
     }
 
     pub async fn accounts_remove(&mut self, email: &str) -> Result<(), Error> {
-        self.accounts.remove(email);
+        let old_token = self.accounts.remove(email).and_then(token_id);
         if self.selected_account.as_ref() == Some(&email.to_string()) {
             self.selected_account = None;
         }
         self.remove_account_refreshes(email);
-        self.save().await
+        self.save().await?;
+        forget_token(old_token, secrets::vault());
+        Ok(())
     }
 
     pub fn accounts_remove_sync(&mut self, email: &str) -> Result<(), Error> {
-        self.accounts.remove(email);
+        let old_token = self.accounts.remove(email).and_then(token_id);
         if self.selected_account.as_ref() == Some(&email.to_string()) {
             self.selected_account = None;
         }
         self.remove_account_refreshes(email);
-        self.save_sync()
+        self.save_sync()?;
+        forget_token(old_token, secrets::vault());
+        Ok(())
     }
 
     /// Refreshes need the account that signed them; without it they fail forever.
@@ -375,8 +423,23 @@ impl AccountStore {
     }
 }
 
+fn token_id(account: GsaAccount) -> Option<String> {
+    account.token_id().map(str::to_string)
+}
+
+/// Runs after saving, so the file never refers to a token that is gone.
+fn forget_token(id: Option<String>, vault: Option<&dyn Vault>) {
+    if let (Some(id), Some(vault)) = (id, vault) {
+        secrets::forget(vault, &id);
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::Ordering;
+
+    use plume_core::secrets::MemoryVault;
+
     use super::*;
 
     struct TestDir(PathBuf);
@@ -423,6 +486,56 @@ mod tests {
 
         let loaded = AccountStore::load_sync(&path).unwrap();
         assert_eq!(loaded.selected_account().unwrap().email(), "a@test");
+    }
+
+    fn account_with_token(token: &str) -> GsaAccount {
+        GsaAccount::new(
+            "a@test".to_string(),
+            String::new(),
+            String::new(),
+            token.to_string(),
+            String::new(),
+        )
+    }
+
+    #[test]
+    fn tokens_move_from_the_file_into_the_vault() {
+        let dir = TestDir::new("vault");
+        let path = Some(dir.0.join("accounts.json"));
+        let vault = MemoryVault::default();
+        let read = || std::fs::read_to_string(dir.0.join("accounts.json")).unwrap();
+        let mut store = AccountStore::load_sync(&path).unwrap();
+        store.accounts_add_sync(account_with_token("s3cret")).unwrap();
+        assert!(read().contains("s3cret"));
+
+        store.protect_accounts_with(&vault).unwrap();
+        assert!(!read().contains("s3cret"));
+        let loaded = AccountStore::load_sync(&path).unwrap();
+        let account = loaded.selected_account().unwrap();
+        assert_eq!(account.token_from(Some(&vault)).unwrap(), "s3cret");
+
+        // Locked is not the same as signed out.
+        vault.locked.store(true, Ordering::Relaxed);
+        let error = account.token_from(Some(&vault)).unwrap_err();
+        assert!(matches!(error, Error::Keychain(_)));
+        vault.locked.store(false, Ordering::Relaxed);
+
+        let old = store.insert_account(account_with_token("newer"), Some(&vault));
+        forget_token(old, Some(&vault));
+        assert_eq!(vault.secrets.lock().unwrap().len(), 1);
+        let account = store.selected_account().unwrap();
+        assert_eq!(account.token_from(Some(&vault)).unwrap(), "newer");
+    }
+
+    #[test]
+    fn a_token_stays_in_the_file_when_the_vault_refuses_it() {
+        let vault = MemoryVault::default();
+        vault.locked.store(true, Ordering::Relaxed);
+        let mut store = AccountStore::default();
+        store.insert_account(account_with_token("s3cret"), Some(&vault));
+        assert!(store.protect_accounts_with(&vault).is_err());
+        let account = store.selected_account().unwrap();
+        assert_eq!(account.token_from(Some(&vault)).unwrap(), "s3cret");
     }
 
     #[test]
