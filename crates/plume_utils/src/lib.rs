@@ -11,7 +11,7 @@ mod tweak;
 use std::path::Path;
 
 pub use bundle::{Bundle, BundleType}; // Bundle helper
-pub use device::{Device, device_labels, get_device_for_id, install_app_mac}; // Device helper
+pub use device::{Device, InstalledApp, device_labels, get_device_for_id, install_app_mac}; // Device helper
 pub use options::{
     SignerApp, // Supported app types
     SignerAppReal,

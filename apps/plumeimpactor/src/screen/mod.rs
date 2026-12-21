@@ -154,6 +154,8 @@ pub enum Message {
     SourcesScreen(sources::Message),
     QueueScreen(queue::Message),
     UtilitiesScreen(utilties::Message),
+    /// The app's name, and whether it was removed.
+    AppUninstalled(String, Result<(), String>),
     SettingsScreen(settings::Message),
     InstallerScreen(package::Message),
     ProgressScreen(progress::Message),
@@ -170,6 +172,10 @@ pub enum PendingConfirm {
     RemoveAccount(String), // email
     ResetAnisette,
     ForgetApp { udid: String, app_path: String },
+    UninstallApp {
+        device: Device,
+        app: plume_utils::InstalledApp,
+    },
     RemoveAsset {
         email: String,
         team_id: String,
@@ -1168,6 +1174,31 @@ impl Impactor {
                     }
                 }
             }
+            Message::UtilitiesScreen(utilties::Message::Uninstall(device, app)) => {
+                self.pending_confirm = Some(PendingConfirm::UninstallApp { device, app });
+                Task::none()
+            }
+            Message::AppUninstalled(name, result) => {
+                let banner = match result {
+                    Ok(()) => components::Banner::success(
+                        t!("device_apps_uninstalled", name = name).to_string(),
+                    ),
+                    Err(e) => components::Banner::error(
+                        t!("device_apps_uninstall_failed", name = name, error = e).to_string(),
+                    ),
+                };
+                let reload = match &mut self.current_screen {
+                    ImpactorScreen::Utilities(screen) => {
+                        screen.load_all_apps().map(Message::UtilitiesScreen)
+                    }
+                    _ => Task::none(),
+                };
+                Task::batch([
+                    reload,
+                    Task::done(Message::UpdateTrayMenu),
+                    Task::done(Message::ShowBanner(banner)),
+                ])
+            }
             Message::UtilitiesScreen(msg) => {
                 if let ImpactorScreen::Utilities(ref mut screen) = self.current_screen {
                     screen.update(msg).map(Message::UtilitiesScreen)
@@ -1647,6 +1678,25 @@ impl Impactor {
                                 |result| {
                                     Message::SettingsScreen(settings::Message::AssetsLoaded(result))
                                 },
+                            );
+                        }
+                        PendingConfirm::UninstallApp { device, app } => {
+                            if self.install_running() {
+                                return Task::done(Message::ShowBanner(components::Banner::info(
+                                    t!("install_busy").to_string(),
+                                )));
+                            }
+                            return subscriptions::run_in_background(
+                                move || async move {
+                                    device
+                                        .uninstall_app(&app.bundle_id)
+                                        .await
+                                        .map_err(|e| e.to_string())?;
+                                    // Otherwise the next refresh would install it again.
+                                    crate::refresh::forget_app(&device.udid, &app.bundle_id)
+                                        .map_err(|e| e.to_string())
+                                },
+                                move |result| Message::AppUninstalled(app.name, result),
                             );
                         }
                         PendingConfirm::ResetAnisette => {
@@ -2162,6 +2212,19 @@ impl Impactor {
                     true,
                 )
             }
+            PendingConfirm::UninstallApp { device, app } => components::confirm_dialog(
+                t!("confirm_uninstall_title").to_string(),
+                t!(
+                    "confirm_uninstall_body",
+                    name = app.name.clone(),
+                    device = device.name.clone()
+                )
+                .to_string(),
+                t!("device_apps_uninstall").to_string(),
+                Message::CancelPending,
+                Message::ConfirmPending,
+                true,
+            ),
             PendingConfirm::ResetAnisette => components::confirm_dialog(
                 t!("confirm_reset_anisette_title").to_string(),
                 t!("confirm_reset_anisette_body").to_string(),

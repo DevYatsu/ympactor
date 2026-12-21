@@ -1040,7 +1040,9 @@ impl PackageScreen {
 
 /// Formats a byte count as KB or MB for the app summary card.
 pub(crate) fn format_size(bytes: u64) -> String {
-    if bytes >= 1_048_576 {
+    if bytes >= 1_073_741_824 {
+        format!("{:.1} GB", bytes as f64 / 1_073_741_824.0)
+    } else if bytes >= 1_048_576 {
         format!("{:.1} MB", bytes as f64 / 1_048_576.0)
     } else if bytes >= 1024 {
         format!("{:.0} KB", bytes as f64 / 1024.0)

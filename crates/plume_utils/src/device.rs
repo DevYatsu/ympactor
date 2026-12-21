@@ -46,6 +46,35 @@ pub struct Device {
     pub is_mac: bool,
 }
 
+/// An app the user installed on a device.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InstalledApp {
+    pub bundle_id: String,
+    pub name: String,
+    pub version: Option<String>,
+    /// The app and its data, in bytes.
+    pub size: Option<u64>,
+}
+
+impl InstalledApp {
+    fn from_info(info: &Value) -> Option<Self> {
+        let dict = info.as_dictionary()?;
+        let string = |key| dict.get(key).and_then(Value::as_string).map(str::to_string);
+        let bytes = |key| dict.get(key).and_then(Value::as_unsigned_integer);
+        let bundle_id = string("CFBundleIdentifier")?;
+        let size = match (bytes("StaticDiskUsage"), bytes("DynamicDiskUsage")) {
+            (None, None) => None,
+            (app, data) => Some(app.unwrap_or(0) + data.unwrap_or(0)),
+        };
+        Some(Self {
+            name: get_app_name_from_info(info).unwrap_or_else(|| bundle_id.clone()),
+            version: string("CFBundleShortVersionString"),
+            size,
+            bundle_id,
+        })
+    }
+}
+
 impl Device {
     pub async fn new(usbmuxd_device: UsbmuxdDevice) -> Self {
         let name = Self::get_name_from_usbmuxd_device(&usbmuxd_device)
@@ -102,6 +131,53 @@ impl Device {
         }
 
         Ok(found_apps)
+    }
+
+    /// Every app the user installed, largest first.
+    pub async fn list_apps(&self) -> Result<Vec<InstalledApp>, Error> {
+        // The device only computes sizes when they are asked for by name.
+        let attributes = [
+            "CFBundleIdentifier",
+            "CFBundleDisplayName",
+            "CFBundleName",
+            "CFBundleExecutable",
+            "CFBundleShortVersionString",
+            "StaticDiskUsage",
+            "DynamicDiskUsage",
+        ];
+        let options = plist::Dictionary::from_iter([
+            ("ApplicationType", Value::from("User")),
+            (
+                "ReturnAttributes",
+                Value::Array(attributes.map(Value::from).to_vec()),
+            ),
+        ]);
+        let provider = self.provider(INSTALLATION_LABEL)?;
+        let mut ic = InstallationProxyClient::connect(&provider).await?;
+        let mut apps: Vec<_> = ic
+            .browse(Some(options.into()))
+            .await?
+            .iter()
+            .filter_map(InstalledApp::from_info)
+            .collect();
+        apps.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.name.cmp(&b.name)));
+        Ok(apps)
+    }
+
+    /// Removes an app and its data.
+    pub async fn uninstall_app(&self, bundle_id: &str) -> Result<(), Error> {
+        let provider = self.provider(INSTALLATION_LABEL)?;
+        let mut ic = InstallationProxyClient::connect(&provider).await?;
+        ic.uninstall(bundle_id, None).await?;
+        Ok(())
+    }
+
+    fn provider(&self, label: &str) -> Result<UsbmuxdProvider, Error> {
+        let device = self
+            .usbmuxd_device
+            .as_ref()
+            .ok_or_else(|| Error::Other("Device is not connected via USB".to_string()))?;
+        Ok(device.to_provider(UsbmuxdAddr::from_env_var().unwrap_or_default(), label))
     }
 
     pub async fn is_app_installed(&self, bundle_id: &str) -> Result<bool, Error> {
@@ -477,6 +553,26 @@ pub async fn install_app_mac(_app_path: &PathBuf) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installed_app_sizes_add_the_app_and_its_data() {
+        let parse = |entries: &[(&str, Value)]| {
+            let info = plist::Dictionary::from_iter(entries.iter().cloned());
+            InstalledApp::from_info(&info.into())
+        };
+        let app = parse(&[
+            ("CFBundleIdentifier", "com.example.app".into()),
+            ("CFBundleName", "Example".into()),
+            ("StaticDiskUsage", 1000.into()),
+            ("DynamicDiskUsage", 24.into()),
+        ])
+        .unwrap();
+        assert_eq!((app.name.as_str(), app.size), ("Example", Some(1024)));
+
+        let app = parse(&[("CFBundleIdentifier", "a.b".into())]).unwrap();
+        assert_eq!((app.name.as_str(), app.size), ("a.b", None));
+        assert_eq!(parse(&[]), None);
+    }
 
     #[test]
     fn only_devices_with_the_same_name_get_a_udid_suffix() {
