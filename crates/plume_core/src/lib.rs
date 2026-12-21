@@ -8,7 +8,7 @@ pub use apple_codesign::{AppleCodesignError, SettingsScope, SigningSettings, Uni
 
 pub use omnisette::AnisetteConfiguration;
 
-pub use utils::{CertificateIdentity, MachO, MachOExt, MobileProvision};
+pub use utils::{CertificateIdentity, MachO, MachOExt, MobileProvision, write_private};
 
 use thiserror::Error as ThisError;
 #[derive(Debug, ThisError)]

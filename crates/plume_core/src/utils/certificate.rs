@@ -18,6 +18,7 @@ use x509_certificate::{CapturedX509Certificate, X509Certificate};
 use crate::{
     Error,
     developer::{DeveloperSession, qh::certs::Cert},
+    utils::write_private,
 };
 
 pub(crate) const MACHINE_NAME: &str = "AltStore";
@@ -123,7 +124,7 @@ impl CertificateIdentity {
                 .unwrap();
                 let key_pem = priv_key.to_pkcs8_pem(Default::default())?.to_string();
 
-                fs::write(&key_path, &key_pem)?;
+                write_private(&key_path, key_pem.as_bytes())?;
                 identity.new = true;
                 [cert_pem.into_bytes(), key_pem.into_bytes()]
             }
@@ -147,7 +148,7 @@ impl CertificateIdentity {
             .unwrap();
             let key_pem = priv_key.to_pkcs8_pem(Default::default())?.to_string();
 
-            fs::write(&key_path, &key_pem)?;
+            write_private(&key_path, key_pem.as_bytes())?;
             identity.new = true;
             [cert_pem.into_bytes(), key_pem.into_bytes()]
         };
