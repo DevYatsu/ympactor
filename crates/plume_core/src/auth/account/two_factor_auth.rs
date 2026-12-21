@@ -18,6 +18,7 @@ impl Account {
             .await?;
 
         let status_code = res.status();
+        log::info!("2FA: push to trusted devices -> HTTP {status_code}");
 
         if !status_code.is_success() {
             return Err(Error::AuthSrpWithMessage(
@@ -47,6 +48,7 @@ impl Account {
             .await?;
 
         let status_code = res.status();
+        log::info!("2FA: request SMS to phone id {phone_id} -> HTTP {status_code}");
 
         if !status_code.is_success() {
             return Err(Error::AuthSrpWithMessage(
@@ -69,6 +71,7 @@ impl Account {
             .send()
             .await?;
         let status = req.status().as_u16();
+        log::info!("2FA: GET /auth (trusted phones) -> HTTP {status}");
         let mut new_state = req.json::<AuthenticationExtras>().await?;
         if status == 201 {
             new_state.new_state = Some(LoginState::NeedsSMS2FAVerification(VerifyBody {
@@ -97,6 +100,12 @@ impl Account {
             .await?;
 
         let res: plist::Dictionary = plist::from_bytes(res.text().await?.as_bytes())?;
+        let status = res.get("Status").and_then(|s| s.as_dictionary()).unwrap_or(&res);
+        log::info!(
+            "2FA: verify device code -> ec {:?}, em {:?}",
+            status.get("ec").and_then(|v| v.as_signed_integer()),
+            status.get("em").and_then(|v| v.as_string())
+        );
 
         super::check_error(&res)?;
 
@@ -119,6 +128,13 @@ impl Account {
             .await?;
 
         let status_code = res.status();
+        if !status_code.is_success() {
+            // Apple's error body explains why (wrong code, expired, locked); no secrets in it.
+            let body = res.text().await.unwrap_or_default();
+            log::info!("2FA: verify SMS code -> HTTP {status_code}: {}", body.chars().take(400).collect::<String>());
+            return Err(Error::Bad2faCode);
+        }
+        log::info!("2FA: verify SMS code -> HTTP {status_code}");
 
         // TODO: 423 http code may occur, in this case we to ask for sending
         // last code sent (unlikely it would even work), or try again later

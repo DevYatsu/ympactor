@@ -76,6 +76,7 @@ impl Account {
         let mut code_rejected = false;
 
         loop {
+            log::info!("2FA: login state {response:?}");
             match response {
                 LoginState::NeedsDevice2FA => {
                     response = _self.send_2fa_to_devices().await?;
@@ -297,6 +298,7 @@ impl Account {
 
         let status = res.get("Status").unwrap().as_dictionary().unwrap();
         if let Some(Value::String(auth_type)) = status.get("au") {
+            log::info!("2FA: GSA auth type {auth_type:?}");
             return match auth_type.as_str() {
                 "trustedDeviceSecondaryAuth" => Ok(LoginState::NeedsDevice2FA),
                 "secondaryAuth" => Ok(LoginState::NeedsSMS2FA),

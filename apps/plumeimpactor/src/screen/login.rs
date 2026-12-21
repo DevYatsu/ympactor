@@ -620,10 +620,16 @@ impl LoginForm {
                                 account,
                             )) {
                                 Ok(gsa) => Message::LoginSuccess(gsa),
-                                Err(e) => Message::LoginFailed(e.to_string()),
+                                Err(e) => {
+                                    log::warn!("Sign-in failed after Apple login (account setup): {e}");
+                                    Message::LoginFailed(e.to_string())
+                                }
                             }
                         }
-                        Err(e) => Message::LoginFailed(e.to_string()),
+                        Err(e) => {
+                            log::warn!("Sign-in failed during Apple login: {e}");
+                            Message::LoginFailed(e.to_string())
+                        }
                     };
                     let _ = bridge_tx.send(final_msg);
                 });
