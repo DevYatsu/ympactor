@@ -124,6 +124,10 @@ jobs:
 
   build-macos:
     runs-on: macos-latest
+    env:
+      # Without these secrets the app is ad-hoc signed and not notarized.
+      HAS_CERTIFICATE: ${{ secrets.DEV_ID_P12_BASE64 != '' }}
+      HAS_NOTARY_LOGIN: ${{ secrets.DEV_ID_P12_BASE64 != '' && secrets.APPLE_ID_PASSWORD != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@stable
@@ -138,6 +142,7 @@ jobs:
           cp "target/aarch64-apple-darwin/release/plumesign" "dist/plumesign-macos-arm64"
 
       - name: Setup Certificates
+        if: env.HAS_CERTIFICATE == 'true'
         uses: apple-actions/import-codesign-certs@5142e029c445c10ffc7149d172e540235a065466 # v7.0.0
         with:
           p12-file-base64: ${{ secrets.DEV_ID_P12_BASE64 }}
@@ -158,11 +163,13 @@ jobs:
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION" ./dist/Ympactor.app/Contents/Info.plist
 
       - name: Codesign
+        env:
+          IDENTITY: ${{ env.HAS_CERTIFICATE == 'true' && secrets.DEV_ID_IDENTITY_NAME || '-' }}
         run: |
           mkdir -p dist/dmg
           mv dist/${{ env.BUNDLE_NAME }}.app dist/dmg/
           codesign --deep --force --options runtime \
-            --sign "${{ secrets.DEV_ID_IDENTITY_NAME }}" dist/dmg/${{ env.BUNDLE_NAME }}.app
+            --sign "$IDENTITY" dist/dmg/${{ env.BUNDLE_NAME }}.app
 
       - name: Create DMG
         run: |
@@ -179,6 +186,7 @@ jobs:
             dist/${{ env.BUNDLE_NAME }}-macos-arm64.dmg dist/dmg
 
       - name: Notarize DMG
+        if: env.HAS_NOTARY_LOGIN == 'true'
         run: |
           xcrun notarytool submit dist/${{ env.BUNDLE_NAME }}-macos-arm64.dmg --apple-id "${{ secrets.APPLE_ID_EMAIL }}" --password "${{ secrets.APPLE_ID_PASSWORD }}" --team-id "${{ secrets.APPLE_ID_TEAM }}" --wait
           xcrun stapler staple dist/${{ env.BUNDLE_NAME }}-macos-arm64.dmg
@@ -195,6 +203,8 @@ jobs:
     runs-on: ubuntu-24.04
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [build-linux, build-windows-installer, build-macos]
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -278,4 +288,4 @@ jobs:
           fail_on_unmatched_files: true
           draft: true
         env:
-          GITHUB_TOKEN: ${{ env.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

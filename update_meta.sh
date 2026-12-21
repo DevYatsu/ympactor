@@ -37,8 +37,8 @@ META_URL="$(
 )"
 
 if [[ -z "$META_URL" ]]; then
-  echo "❌ Could not find an existing metainfo.xml in any release"
-  exit 1
+  echo "No release has a metainfo.xml to update yet, nothing to do"
+  exit 0
 fi
 
 echo "Downloading existing metainfo.xml…"
