@@ -11,13 +11,18 @@ use single_instance::SingleInstance;
 mod appearance;
 mod certificate_reset;
 mod defaults;
+mod developer_image;
+mod http;
 mod macos_app;
 mod refresh;
 mod relaunch;
 mod screen;
+mod signing_assets;
+mod sources;
 mod startup;
 mod subscriptions;
 mod tray;
+mod updates;
 
 // Internal identifier: single-instance lock name and auto-start entry name.
 // Stays "Impactor" so existing installs keep their lock and auto-start entries.
@@ -42,7 +47,9 @@ fn main() -> iced::Result {
     let _single_instance = match SingleInstance::new(&crate::relaunch::single_instance_key()) {
         Ok(instance) => {
             if !instance.is_single() {
-                if let Err(err) = crate::relaunch::notify_running_instance() {
+                if let Err(err) =
+                    crate::relaunch::notify_running_instance(&startup::files_from_args())
+                {
                     log::warn!("Failed to signal existing instance: {err}");
                 }
                 log::info!("Another instance is already running; exiting.");
@@ -69,6 +76,10 @@ fn main() -> iced::Result {
         notify_rust::set_application("dev.khcrysalis.PlumeImpactor").ok();
     }
 
+    plume_core::secrets::enable();
+    // Before anything else reads or writes the store.
+    protect_accounts();
+
     let (_daemon_handle, connected_devices) = spawn_refresh_daemon();
     screen::set_refresh_daemon_devices(connected_devices);
 
@@ -79,6 +90,16 @@ fn main() -> iced::Result {
     check_gpu();
 
     run_daemon()
+}
+
+/// Moves sessions saved by older versions into the keychain.
+fn protect_accounts() {
+    let path = defaults::get_data_path().join("accounts.json");
+    let result = plume_store::AccountStore::load_sync(&Some(path))
+        .and_then(|mut store| store.protect_accounts_sync());
+    if let Err(e) = result {
+        log::warn!("Failed to move sessions into the keychain: {e}");
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -118,7 +139,7 @@ fn run_daemon() -> iced::Result {
     )
     .subscription(screen::Impactor::subscription)
     .title(APP_NAME_VERSIONED)
-    .theme(appearance::PlumeTheme::default().to_iced_theme())
+    .theme(|state: &screen::Impactor, _window| state.theme())
     .settings(defaults::default_settings())
     .run()
 }

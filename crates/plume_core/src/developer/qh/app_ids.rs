@@ -1,4 +1,4 @@
-use plist::{Dictionary, Integer, Value};
+use plist::{Date, Dictionary, Integer, Value};
 use serde::Deserialize;
 
 use crate::Error;
@@ -113,8 +113,20 @@ impl DeveloperSession {
 #[serde(rename_all = "camelCase")]
 pub struct AppIDsResponse {
     pub app_ids: Vec<AppID>,
+    // Flattened because plist can't read `Option` fields next to a flattened struct.
+    #[serde(flatten)]
+    pub quota: AppIDQuota,
     #[serde(flatten)]
     pub meta: QHResponseMeta,
+}
+
+/// Only sent for free teams.
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct AppIDQuota {
+    /// App IDs that can still be registered.
+    pub available_quantity: Option<Integer>,
+    pub max_quantity: Option<Integer>,
 }
 
 #[allow(dead_code)]
@@ -131,7 +143,7 @@ pub struct AppIDResponse {
 #[serde(rename_all = "camelCase")]
 pub struct AppID {
     pub app_id_id: String,
-    name: String,
+    pub name: String,
     app_id_platform: String,
     prefix: String,
     pub identifier: String,
@@ -144,6 +156,8 @@ pub struct AppID {
     associated_application_groups_count: Option<Integer>,
     associated_cloud_containers_count: Option<Integer>,
     associated_identifiers_count: Option<Integer>,
+    /// Only sent for free teams, whose App IDs expire after a week.
+    pub expiration_date: Option<Date>,
 }
 
 #[allow(dead_code)]

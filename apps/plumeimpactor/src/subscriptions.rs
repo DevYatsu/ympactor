@@ -38,6 +38,36 @@ pub(crate) enum InstallOutcome {
     ExportCancelled,
 }
 
+/// Runs device or network work on its own thread and runtime: its futures are not `Send`
+/// and must not block the window.
+pub(crate) fn run_in_background<T, M, F>(
+    work: impl FnOnce() -> F + Send + 'static,
+    done: impl FnOnce(Result<T, String>) -> M + Send + 'static,
+) -> iced::Task<M>
+where
+    T: Send + 'static,
+    M: Send + 'static,
+    F: Future<Output = Result<T, String>>,
+{
+    let (tx, rx) = futures::channel::oneshot::channel();
+    std::thread::spawn(move || {
+        let result = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())
+            .and_then(|rt| rt.block_on(work()));
+        let _ = tx.send(result);
+    });
+    iced::Task::perform(
+        async move {
+            rx.await
+                .unwrap_or_else(|_| Err(t!("utilities_error_receive_result").to_string()))
+        },
+        done,
+    )
+}
+
 pub(crate) fn device_listener() -> Subscription<Message> {
     Subscription::run(|| {
         iced::stream::channel(
@@ -255,8 +285,8 @@ pub(crate) fn relaunch_subscription() -> Subscription<Message> {
 
                 if let Err(err) = crate::relaunch::start_listener({
                     let tx = tx.clone();
-                    move || {
-                        let _ = tx.unbounded_send(Message::RelaunchRequested);
+                    move |files| {
+                        let _ = tx.unbounded_send(Message::RelaunchRequested(files));
                     }
                 }) {
                     log::warn!("Failed to start relaunch listener: {err}");
@@ -354,6 +384,8 @@ pub(crate) async fn run_installation(
 
     let package_file: Bundle;
     let mut certificate_serial = None;
+    // Signing fills in the bundle ID; keep the options as the user chose them too.
+    let requested_options = options;
     let mut options = options.clone();
     let send_step = |step: InstallStep, percent: i32| {
         let _ = tx.send(InstallEvent::Step(step, percent));
@@ -371,7 +403,7 @@ pub(crate) async fn run_installation(
 
             let session = DeveloperSession::new(
                 account.adsid().clone(),
-                account.xcode_gs_token().clone(),
+                account.xcode_gs_token().map_err(|e| e.to_string())?,
                 AnisetteConfiguration::default()
                     .set_configuration_path(crate::defaults::get_data_path()),
             )
@@ -583,7 +615,7 @@ pub(crate) async fn run_installation(
             &copy_path,
             dev,
             account,
-            options.embedding.single_profile,
+            requested_options,
             certificate_serial,
         )
         .await;
@@ -591,6 +623,12 @@ pub(crate) async fn run_installation(
             tokio::fs::remove_dir_all(&copy_path).await.ok();
         }
         saved?;
+    } else if matches!(outcome, InstallOutcome::Installed)
+        && let (Some(dev), Some(bundle_id)) = (device, package_file.get_bundle_identifier())
+        // A refresh would put the version installed before this one back.
+        && let Err(e) = crate::refresh::forget_app(&dev.udid, &bundle_id)
+    {
+        log::warn!("Failed to forget the previous version: {e}");
     }
 
     Ok(outcome)
@@ -602,7 +640,7 @@ async fn save_for_refresh(
     copy_path: &std::path::Path,
     dev: &Device,
     account: &plume_store::GsaAccount,
-    single_profile: bool,
+    options: &plume_utils::SignerOptions,
     certificate_serial: Option<String>,
 ) -> Result<(), String> {
     use plume_core::MobileProvision;
@@ -631,8 +669,9 @@ async fn save_for_refresh(
         next_attempt: None,
         enabled: true,
         account: Some(account.email().clone()),
-        single_profile,
+        single_profile: options.embedding.single_profile,
         certificate_serial,
+        options: Some(options.clone()),
     };
 
     // Load from disk now: the refresh daemon may have written during the install.
@@ -686,7 +725,7 @@ pub(crate) async fn export_certificate(
 
     let session = DeveloperSession::new(
         account.adsid().clone(),
-        account.xcode_gs_token().clone(),
+        account.xcode_gs_token().map_err(|e| e.to_string())?,
         AnisetteConfiguration::default().set_configuration_path(crate::defaults::get_data_path()),
     )
     .await
@@ -748,7 +787,7 @@ pub(crate) async fn fetch_teams(
 
     let session = DeveloperSession::new(
         account.adsid().clone(),
-        account.xcode_gs_token().clone(),
+        account.xcode_gs_token().map_err(|e| e.to_string())?,
         AnisetteConfiguration::default().set_configuration_path(crate::defaults::get_data_path()),
     )
     .await

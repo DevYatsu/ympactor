@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
+use plume_utils::SignerOptions;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -61,6 +62,35 @@ pub struct RefreshApp {
     /// Certificate the stored copy was signed with; a different one needs a reinstall.
     #[serde(default)]
     pub certificate_serial: Option<String>,
+    /// What the app was installed with, to install a newer version the same way.
+    #[serde(default)]
+    pub options: Option<SignerOptions>,
+}
+
+impl RefreshApp {
+    /// When the next automatic attempt happens: a failed refresh waits for its backoff.
+    pub fn next_refresh(&self) -> DateTime<Utc> {
+        self.next_attempt
+            .map_or(self.scheduled_refresh, |t| t.max(self.scheduled_refresh))
+    }
+
+    pub fn display_name(&self) -> &str {
+        self.name
+            .as_deref()
+            .or(self.bundle_id.as_deref())
+            .unwrap_or("???")
+    }
+}
+
+/// One finished refresh attempt.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+pub struct RefreshRecord {
+    pub app: String,
+    pub device: String,
+    pub at: DateTime<Utc>,
+    /// None when the refresh succeeded.
+    #[serde(default)]
+    pub error: Option<String>,
 }
 
 // to support autorefreshing of apps we need to store a modified copy of the app first
@@ -94,6 +124,7 @@ mod tests {
         assert!(app.account.is_none());
         assert!(!app.single_profile);
         assert!(app.certificate_serial.is_none());
+        assert!(app.options.is_none());
     }
 
     #[test]

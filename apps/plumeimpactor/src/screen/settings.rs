@@ -5,9 +5,11 @@ use iced::{Element, Task};
 use plume_store::AccountStore;
 use rust_i18n::t;
 
+use super::signing_assets::{self, AssetsState};
 use crate::appearance;
 use crate::screen::components;
 use crate::screen::sensitive_text::{Mask, sensitive_text};
+use crate::signing_assets::{Removal, SigningAssets};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Team {
@@ -22,6 +24,15 @@ impl std::fmt::Display for Team {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum UpdateStatus {
+    #[default]
+    Unknown,
+    Checking,
+    UpToDate,
+    Available(crate::updates::Release),
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     ShowLogin,
@@ -34,7 +45,11 @@ pub enum Message {
     ToggleAutoStart(bool),
     SelectLocale(Option<String>),
     ResetAnisetteData,
-    OpenLink(&'static str),
+    OpenLink(std::borrow::Cow<'static, str>),
+    CheckForUpdates,
+    LoadAssets,
+    AssetsLoaded(Result<SigningAssets, String>),
+    RemoveAsset(Removal),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +88,7 @@ pub struct SettingsScreen {
     teams: HashMap<String, Vec<Team>>,
     teams_errors: HashMap<String, String>,
     loading_teams: Option<String>,
+    pub assets: AssetsState,
 }
 
 impl SettingsScreen {
@@ -81,6 +97,7 @@ impl SettingsScreen {
             teams: HashMap::new(),
             teams_errors: HashMap::new(),
             loading_teams: None,
+            assets: AssetsState::default(),
         }
     }
 
@@ -105,11 +122,18 @@ impl SettingsScreen {
                 Task::none()
             }
             Message::ToggleAutoStart(_) => Task::none(),
-            Message::SelectTeam(_, _) => Task::none(),
+            Message::SelectTeam(_, _) => {
+                self.assets = AssetsState::default();
+                Task::none()
+            }
+            Message::AssetsLoaded(result) => {
+                self.assets.finish(result);
+                Task::none()
+            }
             Message::SelectLocale(_) => Task::none(),
             Message::ResetAnisetteData => Task::none(),
             Message::OpenLink(url) => {
-                let _ = open::that(url);
+                let _ = open::that(url.as_ref());
                 Task::none()
             }
             _ => Task::none(),
@@ -121,6 +145,7 @@ impl SettingsScreen {
         account_store: &'a Option<AccountStore>,
         selected_locale: &'a Option<String>,
         exporting_p12: bool,
+        updates: &'a UpdateStatus,
     ) -> Element<'a, Message> {
         let Some(store) = account_store else {
             return components::page(
@@ -144,9 +169,21 @@ impl SettingsScreen {
 
         body = body.push(self.view_account_section(&accounts, selected_index));
         body = body.push(self.view_certificate_section(exporting_p12));
+        body = body.push(signing_assets::view(
+            &self.assets,
+            store.selected_account().is_some(),
+            |serial| {
+                store
+                    .refreshes()
+                    .values()
+                    .flat_map(|device| &device.apps)
+                    .filter(|app| app.certificate_serial.as_deref() == Some(serial))
+                    .count()
+            },
+        ));
         body = body.push(self.view_app_section(selected_locale));
         body = body.push(self.view_troubleshooting_section());
-        body = body.push(self.view_about_section());
+        body = body.push(self.view_about_section(updates));
 
         components::page(
             t!("nav_settings").to_string(),
@@ -372,18 +409,36 @@ impl SettingsScreen {
         )
     }
 
-    fn view_about_section(&self) -> Element<'_, Message> {
+    fn view_about_section<'a>(&'a self, updates: &'a UpdateStatus) -> Element<'a, Message> {
         let version = env!("CARGO_PKG_VERSION");
 
         let version_row = components::list_row(
             None,
             t!("settings_version").to_string(),
-            Some(version.to_string()),
-            None,
+            Some(match updates {
+                UpdateStatus::Available(release) => format!(
+                    "{version} · {}",
+                    t!("update_available", version = release.version.clone())
+                ),
+                UpdateStatus::UpToDate => format!("{version} · {}", t!("update_none")),
+                UpdateStatus::Unknown | UpdateStatus::Checking => version.to_string(),
+            }),
+            Some(match updates {
+                UpdateStatus::Available(release) => button(text(t!("update_download")))
+                    .on_press(Message::OpenLink(release.url.clone().into()))
+                    .style(appearance::p_button)
+                    .into(),
+                _ => button(text(t!("update_check")))
+                    .on_press_maybe(
+                        (*updates != UpdateStatus::Checking).then_some(Message::CheckForUpdates),
+                    )
+                    .style(appearance::s_button)
+                    .into(),
+            }),
         );
 
         let github_btn = button(text(t!("settings_github_link")))
-            .on_press(Message::OpenLink("https://github.com/DevYatsu/ympactor"))
+            .on_press(Message::OpenLink("https://github.com/DevYatsu/ympactor".into()))
             .style(appearance::s_button);
 
         let github_row = components::list_row(

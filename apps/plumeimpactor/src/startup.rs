@@ -15,6 +15,17 @@ pub(crate) fn start_in_tray_from_args() -> bool {
     std::env::args().any(|arg| arg == "--tray")
 }
 
+/// The files the system asked the app to open, such as a double-clicked IPA.
+pub(crate) fn files_from_args() -> Vec<PathBuf> {
+    std::env::args_os()
+        .skip(1)
+        .map(PathBuf::from)
+        .filter(|path| path.is_file())
+        // The instance that opens it may have another working directory.
+        .filter_map(|path| std::path::absolute(path).ok())
+        .collect()
+}
+
 pub(crate) fn auto_start_enabled() -> bool {
     build_auto_launcher()
         .and_then(|launcher| launcher.is_enabled().map_err(|e| e.to_string()))

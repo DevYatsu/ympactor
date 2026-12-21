@@ -99,6 +99,11 @@ pub enum Message {
     ToggleError(String),
     /// Ask the root to refresh this app now.
     RefreshNow { udid: String, app_path: String },
+    /// Ask the root to refresh every app on the connected devices.
+    RefreshAll,
+    ToggleHistory,
+    /// Ask the root to install a newer package over this app.
+    Update { udid: String, app_path: String },
     /// Ask the root to forget this app (triggers confirmation).
     Forget { udid: String, app_path: String },
     /// Ask the root to toggle the enabled state (needs store access).
@@ -120,6 +125,7 @@ pub struct AppsScreen {
     /// Decoded, rounded icon handles per app bundle path; `None` means the
     /// icon is missing or undecodable, so the row shows a placeholder.
     icon_handles: HashMap<PathBuf, Option<image::Handle>>,
+    show_history: bool,
 }
 
 impl AppsScreen {
@@ -154,6 +160,10 @@ impl AppsScreen {
                 if !self.expanded_errors.remove(&key) {
                     self.expanded_errors.insert(key);
                 }
+                Task::none()
+            }
+            Message::ToggleHistory => {
+                self.show_history = !self.show_history;
                 Task::none()
             }
             // All other messages are intercepted by the root handler in mod.rs.
@@ -217,14 +227,60 @@ impl AppsScreen {
                 }
                 body.push(self.device_section(device, connected_udids, now));
             }
+            if !store.refresh_history().is_empty() {
+                body.push(self.history_section(store.refresh_history(), now));
+            }
         }
 
         components::page(
             t!("apps_title").to_string(),
             subtitle,
-            Vec::new(),
+            vec![
+                button(text(t!("refresh_all")))
+                    .on_press(Message::RefreshAll)
+                    .style(appearance::s_button)
+                    .into(),
+            ],
             column(body).spacing(appearance::SPACE_L).into(),
         )
+    }
+
+    fn history_section(
+        &self,
+        history: &[plume_store::RefreshRecord],
+        now: DateTime<Utc>,
+    ) -> Element<'_, Message> {
+        let arrow = if self.show_history { "▾" } else { "▸" };
+        let header = button(text(format!("{arrow} {}", t!("apps_history"))))
+            .on_press(Message::ToggleHistory)
+            .style(appearance::s_button)
+            .width(Length::Fill);
+        let mut section = column![header].spacing(appearance::SPACE_S);
+
+        if self.show_history {
+            let rows = history.iter().map(|record| {
+                let time = t!("apps_history_ago", time = format_duration(now - record.at));
+                let mut subtitle = format!("{} · {time}", record.device);
+                if let Some(error) = &record.error {
+                    subtitle = format!("{subtitle} · {error}");
+                }
+                let (kind, label) = match &record.error {
+                    None => (components::StatusKind::Ok, t!("apps_history_ok")),
+                    Some(_) => (
+                        components::StatusKind::Danger,
+                        t!("apps_status_refresh_failed"),
+                    ),
+                };
+                components::list_row(
+                    None,
+                    record.app.clone(),
+                    Some(subtitle),
+                    Some(components::status_pill(kind, label.to_string())),
+                )
+            });
+            section = section.push(components::card(components::list(rows.collect())));
+        }
+        section.into()
     }
 
     fn empty_view(&self) -> Element<'_, Message> {
@@ -377,11 +433,7 @@ impl AppsScreen {
         if !app.enabled {
             info_parts.push(t!("apps_refreshing_paused").to_string());
         } else {
-            // A failed refresh waits for its backoff, otherwise for its schedule.
-            let next = app
-                .next_attempt
-                .map_or(app.scheduled_refresh, |t| t.max(app.scheduled_refresh));
-            let diff = next - now;
+            let diff = app.next_refresh() - now;
             if diff.num_seconds() > 0 {
                 info_parts
                     .push(t!("apps_next_refresh_in", time = format_duration(diff)).to_string());
@@ -452,7 +504,14 @@ impl AppsScreen {
             })
             .style(appearance::d_button);
 
-        let actions = row![refresh_btn, toggle_btn, remove_btn]
+        let update_btn = button(text(t!("apps_update")))
+            .on_press_maybe(connected.then(|| Message::Update {
+                udid: udid.to_string(),
+                app_path: app_path.clone(),
+            }))
+            .style(appearance::s_button);
+
+        let actions = row![refresh_btn, update_btn, toggle_btn, remove_btn]
             .spacing(appearance::SPACE_S)
             .align_y(Alignment::Center);
 
@@ -543,6 +602,7 @@ mod tests {
             account: None,
             single_profile: false,
             certificate_serial: None,
+            options: None,
         }
     }
 

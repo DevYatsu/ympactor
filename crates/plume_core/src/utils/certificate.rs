@@ -18,7 +18,8 @@ use x509_certificate::{CapturedX509Certificate, X509Certificate};
 use crate::{
     Error,
     developer::{DeveloperSession, qh::certs::Cert},
-    utils::write_private,
+    secrets,
+    utils::key_file,
 };
 
 pub(crate) const MACHINE_NAME: &str = "AltStore";
@@ -64,7 +65,7 @@ impl CertificateIdentity {
     ) -> Result<Self, Error> {
         let machine_name = machine_name.unwrap_or_else(|| MACHINE_NAME.to_string());
 
-        let key_path = Self::key_dir(config_path, team_id)?.join("key.pem");
+        let key_dir = Self::key_dir(config_path, team_id)?;
 
         let mut identity = Self {
             cert: None,
@@ -80,10 +81,10 @@ impl CertificateIdentity {
         // need to request certificates (after submitting a CSR, for example), they can do so
         let certs = session.qh_list_certs(team_id).await?.certificates;
 
-        // Only the key will be written to disk, certificate can just be gotten via the request
+        // Only the key will be stored, certificate can just be gotten via the request
         // request we've made, by trying to match our public key with the requests public key
-        let key_pair: [Vec<u8>; 2] = if key_path.exists() {
-            let key_string = fs::read_to_string(&key_path)?;
+        let key_pair: [Vec<u8>; 2] = if let Some(key_string) = key_file::load(&key_dir, secrets::vault())?
+        {
             let priv_key = RsaPrivateKey::from_pkcs8_pem(&key_string)?;
 
             if let Some(certificate) = identity
@@ -124,7 +125,7 @@ impl CertificateIdentity {
                 .unwrap();
                 let key_pem = priv_key.to_pkcs8_pem(Default::default())?.to_string();
 
-                write_private(&key_path, key_pem.as_bytes())?;
+                key_file::save(&key_dir, secrets::vault(), &key_pem)?;
                 identity.new = true;
                 [cert_pem.into_bytes(), key_pem.into_bytes()]
             }
@@ -148,7 +149,7 @@ impl CertificateIdentity {
             .unwrap();
             let key_pem = priv_key.to_pkcs8_pem(Default::default())?.to_string();
 
-            write_private(&key_path, key_pem.as_bytes())?;
+            key_file::save(&key_dir, secrets::vault(), &key_pem)?;
             identity.new = true;
             [cert_pem.into_bytes(), key_pem.into_bytes()]
         };

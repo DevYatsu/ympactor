@@ -1,6 +1,6 @@
 use iced::futures::SinkExt;
 use iced::widget::{button, checkbox, column, container, row, text, text_input};
-use iced::{Alignment, Color, Element, Fill, Task, Theme};
+use iced::{Alignment, Element, Fill, Task, Theme};
 use plume_core::auth::{TwoFactorAction, TwoFactorMethod, TwoFactorRequest};
 use plume_core::{AnisetteConfiguration, auth::Account};
 use plume_store::GsaAccount;
@@ -503,9 +503,9 @@ impl LoginForm {
         };
         let details_toggle = button(text(details_label).size(appearance::FONT_CAPTION))
             .on_press(Message::ToggleDetails)
-            .style(|_theme: &Theme, _status| iced::widget::button::Style {
+            .style(|theme: &Theme, _status| iced::widget::button::Style {
                 background: None,
-                text_color: Color::from_rgb(0.6, 0.6, 0.6),
+                text_color: appearance::muted_text(theme),
                 border: iced::Border::default(),
                 shadow: iced::Shadow::default(),
                 snap: false,
@@ -524,13 +524,7 @@ impl LoginForm {
 
         if self.show_details {
             let details_text = selectable_text::selectable_text(raw)
-                .size(appearance::FONT_CAPTION)
-                .color(Color {
-                    r: 0.7,
-                    g: 0.7,
-                    b: 0.7,
-                    a: 1.0,
-                });
+                .size(appearance::FONT_CAPTION);
             card_content = card_content.push(details_text);
         }
 

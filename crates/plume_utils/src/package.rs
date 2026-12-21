@@ -127,6 +127,10 @@ impl Package {
     pub fn get_package_bundle(&self) -> Result<Bundle, Error> {
         let file = fs::File::open(&self.package_file)?;
         let mut archive = ZipArchive::new(file)?;
+        // A retry or another device must not start from an already modified app.
+        if self.stage_payload_dir.exists() {
+            fs::remove_dir_all(&self.stage_payload_dir)?;
+        }
         archive.extract(&self.stage_dir)?;
 
         let app_dir = fs::read_dir(&self.stage_payload_dir)?
@@ -426,6 +430,9 @@ mod tests {
                 .unwrap()
                 .is_symlink()
         );
+
+        let bundle = package.get_package_bundle().unwrap();
+        assert!(fs::symlink_metadata(bundle.bundle_dir().join("Link")).is_err());
 
         package.remove_package_stage();
         fs::remove_file(ipa).unwrap();

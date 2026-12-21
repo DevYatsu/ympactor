@@ -12,6 +12,8 @@ repository.workspace = true
 # (cargo test -p plume_store), hidden today by feature unification in the GUI build.
 tokio = { workspace = true, features = ["fs"] }
 chrono.workspace = true
+log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+plume_utils = { path = "../plume_utils" }
 plume_core = { path = "../plume_core", features = ["tweaks"] }

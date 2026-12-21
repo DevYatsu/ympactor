@@ -13,7 +13,7 @@ use iced::{Background, Border, Color, Element, Event, Length, Rectangle, Rendere
 pub struct SelectableText {
     value: String,
     size: f32,
-    color: Option<Color>,
+    danger: bool,
 }
 
 /// Selectable replacement for `text(value)`.
@@ -21,7 +21,7 @@ pub fn selectable_text(value: impl Into<String>) -> SelectableText {
     SelectableText {
         value: value.into(),
         size: crate::appearance::THEME_FONT_SIZE,
-        color: None,
+        danger: false,
     }
 }
 
@@ -31,13 +31,13 @@ impl SelectableText {
         self
     }
 
-    pub fn color(mut self, color: Color) -> Self {
-        self.color = Some(color);
+    pub fn danger(mut self) -> Self {
+        self.danger = true;
         self
     }
 
     fn editor<'a>(&self, content: &'a Content) -> TextEditor<'a, PlainText, Action> {
-        let color = self.color;
+        let danger = self.danger;
         TextEditor::new(content)
             .on_action(|action| action)
             .size(self.size)
@@ -49,7 +49,7 @@ impl SelectableText {
                     background: Background::Color(Color::TRANSPARENT),
                     border: Border::default(),
                     placeholder: palette.text,
-                    value: color.unwrap_or(palette.text),
+                    value: if danger { palette.danger } else { palette.text },
                     selection: palette.primary.scale_alpha(0.35),
                 }
             })

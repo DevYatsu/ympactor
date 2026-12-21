@@ -131,7 +131,7 @@ pub async fn get_authenticated_account() -> Result<DeveloperSession> {
 
     let session = DeveloperSession::new(
         gsa_account.adsid().clone(),
-        gsa_account.xcode_gs_token().clone(),
+        gsa_account.xcode_gs_token()?,
         anisette_config,
     )
     .await?;

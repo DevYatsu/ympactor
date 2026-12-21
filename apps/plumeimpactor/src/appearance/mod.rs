@@ -73,20 +73,43 @@ pub(crate) fn bold_font() -> iced::Font {
     }
 }
 
-/// Danger colour, shared with widgets that take a fixed colour instead of a theme.
-/// A true red (hue 3°): a rose red read as pink next to the orange primary.
-pub(crate) const DANGER: Color = color!(0xe5534b);
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[derive(Default)]
 pub(crate) enum PlumeTheme {
     #[default]
     PlumeDark,
+    PlumeLight,
 }
 
 impl PlumeTheme {
+    /// Dark unless the system asks for light: some Linux desktops report no preference.
+    pub(crate) fn from_mode(mode: iced::theme::Mode) -> Self {
+        match mode {
+            iced::theme::Mode::Light => Self::PlumeLight,
+            _ => Self::PlumeDark,
+        }
+    }
+
     pub(crate) fn to_iced_theme(self) -> Theme {
-        Self::plume_dark()
+        match self {
+            Self::PlumeDark => Self::plume_dark(),
+            Self::PlumeLight => Self::plume_light(),
+        }
+    }
+
+    fn plume_light() -> Theme {
+        Theme::custom(
+            "Plume Light".to_string(),
+            iced::theme::Palette {
+                // The dark palette's hues, darkened to stay readable on a light background.
+                background: color!(0xfcf9f6),
+                text: color!(0x2a2420),
+                primary: color!(0xc2470f),
+                success: color!(0x9a4a14),
+                danger: color!(0xc0342c),
+                warning: color!(0x7f5a00),
+            },
+        )
     }
 
     fn plume_dark() -> Theme {
@@ -98,7 +121,8 @@ impl PlumeTheme {
                 text: color!(0xf3e8e0),
                 primary: color!(0xf26a2e),
                 success: color!(0xf4a36c),
-                danger: DANGER,
+                // A true red (hue 3°): a rose red read as pink next to the orange primary.
+                danger: color!(0xe5534b),
                 warning: color!(0xf7c58a),
             },
         )
@@ -121,6 +145,17 @@ pub(crate) fn darken(color: Color, amount: f32) -> Color {
         g: (color.g - amount).max(0.0),
         b: (color.b - amount).max(0.0),
         a: color.a,
+    }
+}
+
+/// Background of a secondary control: a step away from the page, towards white on a dark
+/// theme and towards black on a light one.
+pub(crate) fn raised(theme: &Theme, amount: f32) -> Color {
+    let background = theme.palette().background;
+    if theme.extended_palette().is_dark {
+        lighten(background, amount)
+    } else {
+        darken(background, amount)
     }
 }
 
@@ -195,5 +230,31 @@ pub(crate) fn s_scrollable(
         vertical_rail: rail,
         horizontal_rail: rail,
         ..iced::widget::scrollable::default(theme, status)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn contrast(a: Color, b: Color) -> f32 {
+        let (a, b) = (a.relative_luminance(), b.relative_luminance());
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn light_theme_colours_are_readable_on_cards() {
+        let theme = PlumeTheme::PlumeLight.to_iced_theme();
+        let palette = theme.palette();
+        for color in [
+            palette.text,
+            palette.primary,
+            palette.success,
+            palette.danger,
+            palette.warning,
+        ] {
+            let ratio = contrast(color, surface_card(&theme));
+            assert!(ratio >= 4.5, "{color:?} has a contrast of {ratio}");
+        }
     }
 }

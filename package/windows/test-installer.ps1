@@ -1,0 +1,66 @@
+# Installs, updates and removes Ympactor silently, and checks what each step leaves behind.
+# Needs an administrator, and a machine that can be thrown away, such as a CI runner.
+param([Parameter(Mandatory)][string]$Setup)
+$ErrorActionPreference = 'Stop'
+
+$first = "$env:ProgramFiles\Ympactor"
+$second = 'C:\Ympactor moved'
+$classes = 'HKLM:\SOFTWARE\Classes'
+$desktopLink = "$env:PUBLIC\Desktop\Ympactor.lnk"
+$programs = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs"
+
+function Check([bool]$Condition, [string]$What) {
+    if (-not $Condition) { throw "Failed: $What" }
+    Write-Host "ok: $What"
+}
+function Run([string]$File, [string]$Arguments) {
+    (Start-Process $File -ArgumentList $Arguments -Wait -PassThru).ExitCode
+}
+function RawPath {
+    $key = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
+    (Get-Item $key).GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+}
+function UninstallKey {
+    # The installer is a 32-bit program.
+    Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\PlumeImpactor' -ErrorAction SilentlyContinue
+}
+function OpensIpa { (Get-Item "$classes\.ipa" -ErrorAction SilentlyContinue).GetValue('') }
+
+$originalPath = RawPath
+New-Item "$classes\.ipa" -Force -Value 'Other.App' | Out-Null
+
+Check ((Run $Setup '/S /PATH=1 /IPA=1') -eq 0) 'installs'
+Check (Test-Path "$first\plumeimpactor.exe") 'the app is installed'
+Check (Test-Path "$first\plumesign.exe") 'the command line tool is installed'
+Check (Test-Path $desktopLink) 'the desktop shortcut exists by default'
+Check (Test-Path "$programs\Ympactor\Ympactor.lnk") 'the Start menu shortcut exists'
+Check ((RawPath) -eq "$($originalPath.TrimEnd(';'));$first") 'the PATH only gained the folder'
+Check ((OpensIpa) -eq 'Ympactor.ipa') '.ipa files open with the app'
+$command = (Get-Item "$classes\Ympactor.ipa\shell\open\command").GetValue('')
+Check ($command -eq "`"$first\plumeimpactor.exe`" `"%1`"") 'the open command is quoted'
+Check ((UninstallKey).InstallLocation -eq $first) 'the app is listed for removal'
+
+$lock = [IO.File]::Open("$first\plumeimpactor.exe", 'Open', 'Read', 'Read')
+Check ((Run $Setup '/S') -eq 2) 'refuses to update a running app'
+$lock.Close()
+Check (Test-Path $desktopLink) 'a refused update changes nothing'
+
+# As if the user had chosen another Start menu folder in the wizard.
+Set-ItemProperty (UninstallKey).PSPath StartMenuFolder 'My Tools'
+Rename-Item "$programs\Ympactor" 'My Tools'
+Check ((Run $Setup "/S /DESKTOP=0 /D=$second") -eq 0) 'updates into another folder'
+Check (-not (Test-Path $first)) 'the previous folder is gone'
+Check (Test-Path "$second\plumeimpactor.exe") 'the app is in the new folder'
+Check (-not (Test-Path $desktopLink)) 'the desktop shortcut was turned off'
+Check (Test-Path "$programs\My Tools\Ympactor.lnk") 'the Start menu folder is remembered'
+Check (-not (Test-Path "$programs\Ympactor")) 'there is no second Start menu folder'
+Check ((RawPath) -eq "$($originalPath.TrimEnd(';'));$second") 'the PATH choice is remembered and points to the new folder'
+Check ((OpensIpa) -eq 'Ympactor.ipa') 'the association is remembered'
+
+# "_?=" keeps the uninstaller from continuing in a copy of itself.
+Check ((Run "$second\Uninstall.exe" "/S _?=$second") -eq 0) 'uninstalls'
+Check (-not (Test-Path "$second\plumeimpactor.exe")) 'the app is gone'
+Check (-not (Test-Path "$programs\My Tools")) 'the Start menu folder is gone'
+Check ((RawPath) -eq $originalPath.TrimEnd(';')) 'the PATH is as before'
+Check ((OpensIpa) -eq 'Other.App') '.ipa files open with the earlier app again'
+Check ($null -eq (UninstallKey)) 'the app is no longer listed'

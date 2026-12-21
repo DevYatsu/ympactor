@@ -2,6 +2,7 @@
 
 pub mod auth;
 pub mod developer;
+pub mod secrets;
 mod utils;
 
 pub use apple_codesign::{AppleCodesignError, SettingsScope, SigningSettings, UnifiedSigner};
@@ -19,6 +20,10 @@ pub enum Error {
     ProvisioningEntitlementsUnknown,
     #[error("Missing certificate PEM data")]
     CertificatePemMissing,
+    #[error("Could not use the system keychain: {0}")]
+    Keychain(String),
+    #[error("The saved session of {0} is missing. Sign in again")]
+    SessionMissing(String),
     #[error("Certificate error: {0}")]
     Certificate(String),
     #[error("Developer API error {result_code} (HTTP {http_code:?}): {message} [URL: {url}]")]

@@ -5,8 +5,10 @@ use rust_i18n::t;
 use crate::appearance;
 use crate::defaults::get_data_path;
 use crate::screen::components;
+use crate::screen::developer::{self, DeveloperTools};
 use crate::screen::sensitive_text::{Mask, sensitive_text};
-use plume_utils::{Device, SignerAppReal};
+use crate::subscriptions::run_in_background;
+use plume_utils::{Device, InstalledApp, SignerAppReal};
 use std::collections::HashMap;
 
 #[derive(Debug, Clone)]
@@ -42,14 +44,23 @@ pub enum Message {
     InstallPairingResult(String, Result<(), String>),
     ToggleRPPairing(bool),
     CopyUdid(String),
+    /// The apps of the device with this UDID.
+    AllAppsLoaded(String, Result<Vec<InstalledApp>, String>),
+    /// The root asks for confirmation first.
+    Uninstall(Device, InstalledApp),
+    /// For the device with this UDID.
+    Developer(String, developer::Message),
 }
 
 #[derive(Debug, Clone)]
 pub struct UtilitiesScreen {
     device: Option<Device>,
     installed_apps: Vec<SignerAppReal>,
+    /// `None` while loading.
+    all_apps: Option<Result<Vec<InstalledApp>, String>>,
     status_message: Option<StatusMessage>,
     app_statuses: HashMap<String, StatusMessage>,
+    developer: Option<DeveloperTools>,
     loading: bool,
     trust_loading: bool,
     pub rppairing_enabled: bool,
@@ -58,8 +69,13 @@ pub struct UtilitiesScreen {
 impl UtilitiesScreen {
     pub fn new(device: Option<Device>) -> Self {
         let mut screen = Self {
+            developer: device
+                .clone()
+                .filter(|d| !d.is_mac)
+                .map(DeveloperTools::new),
             device,
             installed_apps: Vec::new(),
+            all_apps: None,
             status_message: None,
             app_statuses: HashMap::new(),
             loading: false,
@@ -100,7 +116,7 @@ impl UtilitiesScreen {
                         let _ = tx.send(result);
                     });
 
-                    Task::perform(
+                    let supported = Task::perform(
                         async move {
                             std::thread::spawn(move || {
                                 rx.recv().unwrap_or_else(|_| {
@@ -111,7 +127,12 @@ impl UtilitiesScreen {
                             .unwrap()
                         },
                         Message::AppsLoaded,
-                    )
+                    );
+                    Task::batch([
+                        supported,
+                        self.load_all_apps(),
+                        self.load_developer_status(),
+                    ])
                 } else {
                     Task::done(Message::AppsLoaded(Err(
                         t!("utilities_no_device").to_string()
@@ -250,7 +271,44 @@ impl UtilitiesScreen {
                 Task::perform(async move { Message::RefreshApps(enabled) }, |msg| msg)
             }
             Message::CopyUdid(udid) => iced::clipboard::write(udid),
+            Message::AllAppsLoaded(udid, result) => {
+                // The user may have picked another device in the meantime.
+                if self.device.as_ref().is_some_and(|d| d.udid == udid) {
+                    self.all_apps = Some(result);
+                }
+                Task::none()
+            }
+            Message::Developer(udid, message) => match &mut self.developer {
+                Some(tools) if self.device.as_ref().is_some_and(|d| d.udid == udid) => tools
+                    .update(message)
+                    .map(move |m| Message::Developer(udid.clone(), m)),
+                _ => Task::none(),
+            },
+            // Handled by the root.
+            Message::Uninstall(..) => Task::none(),
         }
+    }
+
+    fn load_developer_status(&mut self) -> Task<Message> {
+        let (Some(device), Some(tools)) = (&self.device, &mut self.developer) else {
+            return Task::none();
+        };
+        let udid = device.udid.clone();
+        tools
+            .load_status()
+            .map(move |m| Message::Developer(udid.clone(), m))
+    }
+
+    pub fn load_all_apps(&mut self) -> Task<Message> {
+        let Some(device) = self.device.clone().filter(|d| !d.is_mac) else {
+            return Task::none();
+        };
+        self.all_apps = None;
+        let udid = device.udid.clone();
+        run_in_background(
+            move || async move { device.list_apps().await.map_err(|e| e.to_string()) },
+            move |result| Message::AllAppsLoaded(udid, result),
+        )
     }
 
     pub fn view(&self) -> Element<'_, Message> {
@@ -279,6 +337,18 @@ impl UtilitiesScreen {
 
         // Remote pairing toggle
         body = body.push(self.view_remote_pairing_section());
+
+        if let Some(device) = self.device.as_ref().filter(|d| !d.is_mac) {
+            if let Some(tools) = &self.developer {
+                let udid = &device.udid;
+                body = body.push(
+                    tools
+                        .view()
+                        .map(move |m| Message::Developer(udid.clone(), m)),
+                );
+            }
+            body = body.push(self.view_all_apps_section(device));
+        }
 
         // Status message
         if let Some(ref status) = self.status_message {
@@ -509,6 +579,63 @@ impl UtilitiesScreen {
         components::section(
             t!("devices_section_remote_pairing").to_string(),
             components::card(row),
+        )
+    }
+
+    fn view_all_apps_section<'a>(&'a self, device: &'a Device) -> Element<'a, Message> {
+        let note = |content| {
+            text(content)
+                .size(appearance::FONT_CAPTION)
+                .style(|theme: &iced::Theme| text::Style {
+                    color: Some(appearance::muted_text(theme)),
+                })
+        };
+        let content: Element<'a, Message> = match &self.all_apps {
+            None => note(t!("utilities_loading")).into(),
+            Some(Err(e)) => components::copyable_error(e.clone(), appearance::FONT_CAPTION),
+            Some(Ok(apps)) if apps.is_empty() => note(t!("device_apps_none")).into(),
+            Some(Ok(apps)) => {
+                let can_enable_jit = self.developer.as_ref().is_some_and(|d| d.is_ready());
+                let rows = apps.iter().map(|app| {
+                    let details: Vec<String> = [
+                        app.size.map(super::package::format_size),
+                        app.version.clone(),
+                        Some(app.bundle_id.clone()),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .collect();
+                    let jit = app.debuggable.then(|| {
+                        let enable = Message::Developer(
+                            device.udid.clone(),
+                            developer::Message::EnableJit(app.clone()),
+                        );
+                        button(text(t!("dev_jit")))
+                            .on_press_maybe(can_enable_jit.then_some(enable))
+                            .style(appearance::s_button)
+                    });
+                    components::list_row(
+                        None,
+                        app.name.clone(),
+                        Some(details.join(" · ")),
+                        Some(
+                            row![
+                                jit,
+                                button(text(t!("device_apps_uninstall")))
+                                    .on_press(Message::Uninstall(device.clone(), app.clone()))
+                                    .style(appearance::s_button),
+                            ]
+                            .spacing(appearance::SPACE_S)
+                            .into(),
+                        ),
+                    )
+                });
+                components::list(rows.collect())
+            }
+        };
+        components::section(
+            t!("device_apps_title").to_string(),
+            components::card(content),
         )
     }
 
