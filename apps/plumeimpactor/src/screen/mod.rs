@@ -231,7 +231,32 @@ impl Impactor {
 
     fn init_account_store_sync() -> AccountStore {
         let path = defaults::get_data_path().join("accounts.json");
-        AccountStore::load_sync(&Some(path)).unwrap_or_default()
+        AccountStore::load_or_recover_sync(&path).unwrap_or_else(|e| {
+            log::error!("Failed to load the account store: {e}");
+            AccountStore::default()
+        })
+    }
+
+    /// Tells the refresh daemon how to reach a device, which can be connected over USB and
+    /// Wi-Fi at the same time. USB is preferred.
+    fn sync_daemon_device(&self, udid: &str) {
+        let Some(mut daemon_devices) = REFRESH_DAEMON_DEVICES.get().and_then(|d| d.lock().ok())
+        else {
+            return;
+        };
+        let device = self
+            .devices
+            .iter()
+            .filter(|d| d.udid == udid)
+            .min_by_key(|d| {
+                !d.usbmuxd_device.as_ref().is_some_and(|u| {
+                    matches!(u.connection_type, idevice::usbmuxd::Connection::Usb)
+                })
+            });
+        match device {
+            Some(device) => daemon_devices.insert(udid.to_string(), device.clone()),
+            None => daemon_devices.remove(udid),
+        };
     }
 
     fn needs_onboarding(&self) -> bool {
@@ -362,10 +387,7 @@ impl Impactor {
                     }
                 }
 
-                if let Some(daemon_devices) = REFRESH_DAEMON_DEVICES.get()
-                    && let Ok(mut devices) = daemon_devices.lock() {
-                        devices.insert(device.udid.clone(), device.clone());
-                    }
+                self.sync_daemon_device(&device.udid);
 
                 if let ImpactorScreen::Utilities(_) = self.current_screen {
                     let rppairing_enabled = match &self.current_screen {
@@ -395,10 +417,9 @@ impl Impactor {
                     self.selected_device = self.devices.iter().find(|d| !d.is_mac).cloned();
                 }
 
-                if let (Some(udid), Some(daemon_devices)) = (udid, REFRESH_DAEMON_DEVICES.get())
-                    && let Ok(mut devices) = daemon_devices.lock() {
-                        devices.remove(&udid);
-                    }
+                if let Some(udid) = udid {
+                    self.sync_daemon_device(&udid);
+                }
 
                 if let ImpactorScreen::Utilities(_) = self.current_screen {
                     let rppairing_enabled = match &self.current_screen {
