@@ -37,6 +37,8 @@ pub enum Message {
     ClearCustomEntitlements,
     /// Go back to the options a new app starts with.
     ResetOptions,
+    /// The root moves this app to the queue, to pick several devices.
+    InstallOnSeveral,
     Back,
     RequestInstallation,
 }
@@ -97,6 +99,8 @@ pub struct PackageScreen {
     has_saved_options: bool,
     missing_files: Vec<PathBuf>,
     pub update_target: Option<UpdateTarget>,
+    /// Only edits the options of a queued app; the queue installs it.
+    pub in_queue: bool,
 }
 
 impl PackageScreen {
@@ -124,6 +128,7 @@ impl PackageScreen {
             has_saved_options: false,
             missing_files: Vec::new(),
             update_target: None,
+            in_queue: false,
         }
     }
 
@@ -361,7 +366,12 @@ impl PackageScreen {
         }
     }
 
-    pub fn view(&self, has_device: bool, device_name: Option<String>) -> Element<'_, Message> {
+    pub fn view(
+        &self,
+        has_device: bool,
+        device_name: Option<String>,
+        has_several_devices: bool,
+    ) -> Element<'_, Message> {
         let Some(pkg) = &self.selected_package else {
             return self.view_no_package();
         };
@@ -396,7 +406,7 @@ impl PackageScreen {
         // pinned below it.
         column![
             components::page(name.clone(), subtitle, Vec::new(), body),
-            self.view_footer(has_device, device_name),
+            self.view_footer(has_device, device_name, has_several_devices),
         ]
         .spacing(appearance::SPACE_XS)
         .into()
@@ -814,7 +824,12 @@ impl PackageScreen {
 
     /// Footer pinned below the scrollable page: optional reason hint and the
     /// back / install buttons, right-aligned and vertically centered.
-    fn view_footer(&self, has_device: bool, device_name: Option<String>) -> Element<'_, Message> {
+    fn view_footer(
+        &self,
+        has_device: bool,
+        device_name: Option<String>,
+        has_several_devices: bool,
+    ) -> Element<'_, Message> {
         let pkg_id = self
             .selected_package
             .as_ref()
@@ -824,6 +839,7 @@ impl PackageScreen {
         let bundle_id_valid = validate_bundle_id(effective_id).is_ok();
 
         let (button_enabled, button_label) = match self.options.install_mode {
+            _ if self.in_queue => (bundle_id_valid, t!("progress_done")),
             SignerInstallMode::Install => (
                 has_device && bundle_id_valid,
                 match device_name {
@@ -836,13 +852,26 @@ impl PackageScreen {
 
         let reason = if button_enabled {
             None
-        } else if matches!(self.options.install_mode, SignerInstallMode::Install) && !has_device {
+        } else if matches!(self.options.install_mode, SignerInstallMode::Install)
+            && !has_device
+            && !self.in_queue
+        {
             Some(t!("options_reason_no_device"))
         } else if !bundle_id_valid {
             Some(t!("options_reason_bundle_id"))
         } else {
             None
         };
+
+        let can_pick_devices = has_several_devices
+            && !self.in_queue
+            && self.update_target.is_none()
+            && self.options.install_mode == SignerInstallMode::Install;
+        let several = can_pick_devices.then(|| {
+            button(text(t!("queue_several")))
+                .on_press_maybe(bundle_id_valid.then_some(Message::InstallOnSeveral))
+                .style(appearance::s_button)
+        });
 
         let buttons = row![
             // Spacer pushes the buttons to the right edge.
@@ -854,6 +883,7 @@ impl PackageScreen {
             ))
             .on_press(Message::Back)
             .style(appearance::s_button),
+            several,
             button(appearance::icon_text(
                 appearance::DOWNLOAD,
                 button_label,

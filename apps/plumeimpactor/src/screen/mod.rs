@@ -7,6 +7,7 @@ pub(crate) mod login_error;
 pub(crate) mod onboarding;
 mod package;
 mod progress;
+mod queue;
 mod selectable_text;
 mod sensitive_text;
 pub(crate) mod settings;
@@ -151,6 +152,7 @@ pub enum Message {
     MainScreen(general::Message),
     AppsScreen(apps::Message),
     SourcesScreen(sources::Message),
+    QueueScreen(queue::Message),
     UtilitiesScreen(utilties::Message),
     SettingsScreen(settings::Message),
     InstallerScreen(package::Message),
@@ -180,6 +182,7 @@ pub struct Impactor {
     installer_screen: Option<package::PackageScreen>,
     /// The progress screen of an install that keeps running while another screen is shown.
     background_install: Option<progress::ProgressScreen>,
+    queue: Option<queue::QueueScreen>,
     devices: Vec<Device>,
     selected_device: Option<Device>,
     tray: Option<ImpactorTray>,
@@ -212,6 +215,8 @@ enum ImpactorScreen {
     Main(general::GeneralScreen),
     Apps(apps::AppsScreen),
     Sources(sources::SourcesScreen),
+    /// Shows `Impactor::queue`, which outlives the screen while it installs.
+    Queue,
     Utilities(utilties::UtilitiesScreen),
     Settings(settings::SettingsScreen),
     Installer(package::PackageScreen),
@@ -250,6 +255,7 @@ impl Impactor {
                 current_screen,
                 installer_screen: None,
                 background_install: None,
+                queue: None,
                 devices: Vec::new(),
                 selected_device: None,
                 tray: Some(tray),
@@ -590,7 +596,7 @@ impl Impactor {
                 let next_screen = match self.current_screen {
                     ImpactorScreen::Main(_) => ImpactorScreenType::Installer,
                     ImpactorScreen::Apps(_) => return Task::none(),
-                    ImpactorScreen::Sources(_) => return Task::none(),
+                    ImpactorScreen::Sources(_) | ImpactorScreen::Queue => return Task::none(),
                     ImpactorScreen::Utilities(_) => return Task::none(),
                     ImpactorScreen::Installer(_) => ImpactorScreenType::Progress,
                     ImpactorScreen::Settings(_) => return Task::none(),
@@ -602,7 +608,7 @@ impl Impactor {
                 Task::none()
             }
             Message::PreviousScreen => match &self.current_screen {
-                ImpactorScreen::Main(_) => Task::none(),
+                ImpactorScreen::Main(_) | ImpactorScreen::Queue => Task::none(),
                 ImpactorScreen::Apps(_) | ImpactorScreen::Sources(_) => {
                     self.navigate_to_screen(ImpactorScreenType::Main);
                     Task::none()
@@ -963,6 +969,10 @@ impl Impactor {
                     self.navigate_to_screen(ImpactorScreenType::Main);
                     return Task::none();
                 }
+                if self.queue.as_ref().is_some_and(|queue| !queue.has_started()) {
+                    self.navigate_to_screen(ImpactorScreenType::Main);
+                    return Task::done(Message::QueueScreen(queue::Message::AddFiles));
+                }
                 // Route through a fresh main screen so the picked file starts the
                 // install flow, exactly like the drop zone's button does.
                 self.navigate_to_screen(ImpactorScreenType::Main);
@@ -974,6 +984,8 @@ impl Impactor {
 
                     if let general::Message::NavigateToInstaller(package) = msg {
                         self.open_installer(package);
+                    } else if let general::Message::NavigateToQueue(packages, errors) = msg {
+                        self.open_queue(packages, errors);
                     } else if let general::Message::OpenSources = msg {
                         let urls = Self::init_account_store_sync().sources().to_vec();
                         let (screen, task) = sources::SourcesScreen::new(&urls);
@@ -994,11 +1006,71 @@ impl Impactor {
 
                     task
                 } else {
-                    // The user left while the package was loading.
-                    if let general::Message::NavigateToInstaller(package) = msg {
-                        package.remove_package_stage();
+                    // The user left while the packages were loading.
+                    match msg {
+                        general::Message::NavigateToInstaller(package) => {
+                            package.remove_package_stage();
+                        }
+                        general::Message::PackagesLoaded(packages, _)
+                        | general::Message::NavigateToQueue(packages, _) => {
+                            packages.into_iter().for_each(|p| p.remove_package_stage());
+                        }
+                        _ => {}
                     }
                     Task::none()
+                }
+            }
+            Message::QueueScreen(msg) => {
+                let Some(queue) = self.queue.as_mut() else {
+                    if let queue::Message::PackagesLoaded(packages, _) = msg {
+                        packages.into_iter().for_each(|p| p.remove_package_stage());
+                    }
+                    return Task::none();
+                };
+                match msg {
+                    queue::Message::PackagesLoaded(packages, errors) => {
+                        let items = packages.into_iter().map(Self::package_screen).collect();
+                        queue.add_items(items, errors);
+                        Task::none()
+                    }
+                    queue::Message::Edit(index) => {
+                        if let Some(mut item) = queue.take_for_editing(index) {
+                            item.in_queue = true;
+                            self.current_screen = ImpactorScreen::Installer(item);
+                        }
+                        Task::none()
+                    }
+                    queue::Message::Remove(index) => {
+                        if let Some(item) = queue.take_for_editing(index) {
+                            Self::cleanup_package_stage(&item);
+                        }
+                        Task::none()
+                    }
+                    queue::Message::Start => self.start_queue(),
+                    queue::Message::Close => {
+                        if !queue.is_running() {
+                            for item in self.queue.take().into_iter().flat_map(|q| q.into_items()) {
+                                Self::cleanup_package_stage(&item);
+                            }
+                            self.navigate_to_screen(ImpactorScreenType::Main);
+                        }
+                        Task::none()
+                    }
+                    queue::Message::Finished => {
+                        let _ = queue.update(msg);
+                        let (done, total) = queue.summary();
+                        let text = t!("queue_finished", done = done, total = total).to_string();
+                        let banner = if done == total {
+                            components::Banner::success(text)
+                        } else {
+                            components::Banner::error(text)
+                        };
+                        Task::batch([
+                            Task::done(Message::UpdateTrayMenu),
+                            Task::done(Message::ShowBanner(banner)),
+                        ])
+                    }
+                    _ => queue.update(msg).map(Message::QueueScreen),
                 }
             }
             Message::SourcesScreen(msg) => {
@@ -1260,6 +1332,23 @@ impl Impactor {
             Message::InstallerScreen(msg) => {
                 if let ImpactorScreen::Installer(ref mut screen) = self.current_screen {
                     match msg {
+                        package::Message::Back | package::Message::RequestInstallation
+                            if screen.in_queue =>
+                        {
+                            self.finish_queue_edit();
+                            self.current_screen = ImpactorScreen::Queue;
+                            Task::none()
+                        }
+                        package::Message::InstallOnSeveral => {
+                            let screen = std::mem::replace(
+                                &mut self.current_screen,
+                                ImpactorScreen::Queue,
+                            );
+                            if let ImpactorScreen::Installer(item) = screen {
+                                self.add_to_queue(vec![item], Vec::new());
+                            }
+                            Task::none()
+                        }
                         package::Message::Back => Task::done(Message::PreviousScreen),
                         package::Message::RequestInstallation => {
                             if screen.selected_package.is_none() {
@@ -1836,6 +1925,17 @@ impl Impactor {
             }
             ImpactorScreen::Utilities(screen) => screen.view().map(Message::UtilitiesScreen),
             ImpactorScreen::Sources(screen) => screen.view().map(Message::SourcesScreen),
+            ImpactorScreen::Queue => match &self.queue {
+                Some(queue) => {
+                    let devices = self.connected_devices();
+                    let labels = plume_utils::device_labels(&devices.iter().collect::<Vec<_>>());
+                    let udids = devices.into_iter().map(|d| d.udid);
+                    queue
+                        .view(labels.into_iter().zip(udids).collect())
+                        .map(Message::QueueScreen)
+                }
+                None => column![].into(),
+            },
             ImpactorScreen::Apps(screen) => {
                 let connected_udids: Vec<String> =
                     self.devices.iter().map(|d| d.udid.clone()).collect();
@@ -1854,7 +1954,11 @@ impl Impactor {
             ImpactorScreen::Installer(screen) => {
                 let device = self.installer_device(screen);
                 screen
-                    .view(device.is_some(), device.map(|d| d.name.clone()))
+                    .view(
+                        device.is_some(),
+                        device.map(|d| d.name.clone()),
+                        self.connected_devices().len() > 1,
+                    )
                     .map(Message::InstallerScreen)
             }
             ImpactorScreen::Progress(screen) => screen.view().map(Message::ProgressScreen),
@@ -1867,9 +1971,14 @@ impl Impactor {
     fn view_sidebar(&self) -> Element<'_, Message> {
         let nav_msg = |screen: ImpactorScreenType| Some(Message::NavigateToScreen(screen));
 
+        let running_percent = match (&self.background_install, &self.queue) {
+            (Some(p), _) if p.is_installing => Some(p.percent()),
+            (_, Some(queue)) if queue.is_running() => Some(queue.percent()),
+            _ => None,
+        };
         let install_label = match &self.background_install {
-            Some(p) if p.is_installing => {
-                t!("nav_install_running", percent = p.percent()).to_string()
+            _ if running_percent.is_some() => {
+                t!("nav_install_running", percent = running_percent.unwrap_or(0)).to_string()
             }
             Some(_) => t!("nav_install_finished").to_string(),
             None => t!("nav_install").to_string(),
@@ -1880,6 +1989,7 @@ impl Impactor {
             self.current_screen,
             ImpactorScreen::Main(_)
                 | ImpactorScreen::Sources(_)
+                | ImpactorScreen::Queue
                 | ImpactorScreen::Installer(_)
                 | ImpactorScreen::Progress(_)
         );
@@ -2072,6 +2182,10 @@ impl Impactor {
     }
 
     fn navigate_to_screen(&mut self, screen_type: ImpactorScreenType) {
+        self.finish_queue_edit();
+        if let ImpactorScreen::Main(screen) = &mut self.current_screen {
+            screen.loaded.drain(..).for_each(|p| p.remove_package_stage());
+        }
         let leaving_flow = matches!(
             screen_type,
             ImpactorScreenType::Apps | ImpactorScreenType::Utilities | ImpactorScreenType::Settings
@@ -2119,6 +2233,9 @@ impl Impactor {
         }
 
         match screen_type {
+            ImpactorScreenType::Main if self.queue.is_some() => {
+                self.current_screen = ImpactorScreen::Queue;
+            }
             ImpactorScreenType::Main => {
                 self.current_screen = ImpactorScreen::Main(general::GeneralScreen::new());
             }
@@ -2176,6 +2293,10 @@ impl Impactor {
 
     /// Shows a package's options, starting from those it was last installed with.
     fn open_installer(&mut self, package: plume_utils::Package) {
+        self.current_screen = ImpactorScreen::Installer(Self::package_screen(package));
+    }
+
+    fn package_screen(package: plume_utils::Package) -> package::PackageScreen {
         let mut options = SignerOptions::default();
         package.load_into_signer_options(&mut options);
         let preset = package
@@ -2185,7 +2306,7 @@ impl Impactor {
         if let Some(preset) = preset {
             installer.restore_options(&preset);
         }
-        self.current_screen = ImpactorScreen::Installer(installer);
+        installer
     }
 
     fn install_running(&self) -> bool {
@@ -2194,6 +2315,92 @@ impl Impactor {
                 .background_install
                 .as_ref()
                 .is_some_and(|p| p.is_installing)
+            || self.queue.as_ref().is_some_and(|q| q.is_running())
+    }
+
+    /// One entry per device, however it is connected.
+    fn connected_devices(&self) -> Vec<Device> {
+        let mut udids: Vec<&str> = Vec::new();
+        for device in self.devices.iter().filter(|d| !d.is_mac) {
+            if !udids.contains(&device.udid.as_str()) {
+                udids.push(&device.udid);
+            }
+        }
+        udids
+            .into_iter()
+            .filter_map(|udid| self.best_connection(udid).cloned())
+            .collect()
+    }
+
+    fn open_queue(&mut self, packages: Vec<plume_utils::Package>, errors: Vec<String>) {
+        let items = packages.into_iter().map(Self::package_screen).collect();
+        self.add_to_queue(items, errors);
+        self.current_screen = ImpactorScreen::Queue;
+    }
+
+    fn add_to_queue(&mut self, items: Vec<package::PackageScreen>, errors: Vec<String>) {
+        match &mut self.queue {
+            Some(queue) if !queue.has_started() => queue.add_items(items, errors),
+            _ => {
+                let device = self.selected_device.as_ref();
+                self.queue = Some(queue::QueueScreen::new(items, errors, device));
+            }
+        }
+    }
+
+    /// Returns the app whose options are on screen to the queue it came from.
+    fn finish_queue_edit(&mut self) {
+        let is_editing = matches!(&self.current_screen, ImpactorScreen::Installer(i) if i.in_queue);
+        if !is_editing {
+            return;
+        }
+        let screen = std::mem::replace(&mut self.current_screen, ImpactorScreen::Queue);
+        if let (ImpactorScreen::Installer(mut item), Some(queue)) = (screen, &mut self.queue) {
+            item.in_queue = false;
+            queue.put_back(item);
+        }
+    }
+
+    fn start_queue(&mut self) -> Task<Message> {
+        if self.install_running() {
+            return Task::done(Message::ShowBanner(components::Banner::info(
+                t!("install_busy").to_string(),
+            )));
+        }
+        let devices = self.connected_devices();
+        let account = self
+            .account_store
+            .as_ref()
+            .and_then(|s| s.selected_account().cloned());
+        let Some(queue) = &mut self.queue else {
+            return Task::none();
+        };
+        let needs_account = queue
+            .items()
+            .iter()
+            .any(|item| item.options.mode == plume_utils::SignerMode::Pem);
+        if needs_account && account.is_none() {
+            self.login_sheet = Some(login::LoginForm::new());
+            return Task::none();
+        }
+
+        let mut store = Self::init_account_store_sync();
+        for item in queue.items() {
+            Self::save_preset(&mut store, item);
+        }
+        self.account_store = Some(store);
+        queue
+            .start(&devices, account.as_ref())
+            .map(Message::QueueScreen)
+    }
+
+    fn save_preset(store: &mut AccountStore, installer: &package::PackageScreen) {
+        let package = installer.selected_package.as_ref();
+        if let Some(bundle_id) = package.and_then(|p| p.get_bundle_identifier())
+            && let Err(e) = store.set_preset_sync(&bundle_id, installer.options_to_save())
+        {
+            log::error!("Failed to remember the options of {bundle_id}: {e}");
+        }
     }
 
     fn cleanup_package_stage(installer: &package::PackageScreen) {
@@ -2216,13 +2423,9 @@ impl Impactor {
             let account = Self::installer_account(&self.account_store, installer).cloned();
 
             // An update belongs to one installed app; it says nothing about new installs.
-            if installer.update_target.is_none()
-                && let Some(bundle_id) = package.get_bundle_identifier()
-            {
+            if installer.update_target.is_none() {
                 let mut store = Self::init_account_store_sync();
-                if let Err(e) = store.set_preset_sync(&bundle_id, installer.options_to_save()) {
-                    log::error!("Failed to remember the options of {bundle_id}: {e}");
-                }
+                Self::save_preset(&mut store, installer);
                 self.account_store = Some(store);
             }
 

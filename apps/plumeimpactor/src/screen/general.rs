@@ -17,8 +17,10 @@ pub enum Message {
     FilesHoveredLeft,
     FilesDropped(Vec<std::path::PathBuf>),
     OpenFileDialog,
-    FileSelected(Option<std::path::PathBuf>),
-    LoadFailed(String),
+    FilesSelected(Vec<std::path::PathBuf>),
+    PackagesLoaded(Vec<Package>, Vec<String>),
+    /// Several apps, or files that could not be read next to those that could.
+    NavigateToQueue(Vec<Package>, Vec<String>),
     NavigateToInstaller(plume_utils::Package),
     #[allow(dead_code)]
     NavigateToUtilities,
@@ -32,6 +34,10 @@ pub struct GeneralScreen {
     pub is_hovering: bool,
     pub error: Option<String>,
     pub loading: bool,
+    /// Files dropped while others are being read.
+    pending: Vec<std::path::PathBuf>,
+    pub loaded: Vec<Package>,
+    errors: Vec<String>,
 }
 
 pub async fn pick_package() -> Option<std::path::PathBuf> {
@@ -41,6 +47,46 @@ pub async fn pick_package() -> Option<std::path::PathBuf> {
         .pick_file()
         .await
         .map(|file| file.path().to_path_buf())
+}
+
+pub async fn pick_packages() -> Vec<std::path::PathBuf> {
+    rfd::AsyncFileDialog::new()
+        .add_filter(t!("ipa"), &["ipa", "tipa"])
+        .set_title(t!("select_ipa"))
+        .pick_files()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .map(|file| file.path().to_path_buf())
+        .collect()
+}
+
+/// Reads packages on another thread: copying a large IPA would freeze the window.
+/// `done` gets the packages and one message per unreadable file.
+pub fn load_packages<M: Send + 'static>(
+    paths: Vec<std::path::PathBuf>,
+    done: fn(Vec<Package>, Vec<String>) -> M,
+) -> Task<M> {
+    crate::subscriptions::run_in_background(
+        move || async move {
+            let mut packages = Vec::new();
+            let mut errors = Vec::new();
+            for path in paths {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                match Package::new(path.clone()) {
+                    Ok(package) => packages.push(package),
+                    Err(e) => errors.push(
+                        t!("home_invalid_file", reason = format!("{name}: {e}")).to_string(),
+                    ),
+                }
+            }
+            Ok((packages, errors))
+        },
+        move |result| match result {
+            Ok((packages, errors)) => done(packages, errors),
+            Err(e) => done(Vec::new(), vec![e]),
+        },
+    )
 }
 
 impl GeneralScreen {
@@ -60,34 +106,42 @@ impl GeneralScreen {
                 Task::none()
             }
             Message::OpenFileDialog => {
-                Task::perform(pick_package(), Message::FileSelected)
+                Task::perform(pick_packages(), Message::FilesSelected)
             }
-            Message::FileSelected(path) => {
-                match path {
-                    Some(path) => self.load_package(path),
-                    None => Task::none(),
-                }
-            }
+            Message::FilesSelected(paths) => self.load(paths),
             Message::FilesDropped(paths) => {
                 self.is_hovering = false;
-                let Some(path) = paths.into_iter().next() else {
-                    return Task::none();
-                };
-                let is_package = path.extension().is_some_and(|e| {
-                    e.eq_ignore_ascii_case("ipa") || e.eq_ignore_ascii_case("tipa")
+                let (packages, others): (Vec<_>, Vec<_>) = paths.into_iter().partition(|path| {
+                    path.extension().is_some_and(|e| {
+                        e.eq_ignore_ascii_case("ipa") || e.eq_ignore_ascii_case("tipa")
+                    })
                 });
-                if is_package {
-                    self.load_package(path)
-                } else {
+                let task = self.load(packages);
+                if let Some(path) = others.first() {
                     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
                     self.error = Some(t!("home_unsupported_file", name = name).to_string());
-                    Task::none()
                 }
+                task
             }
-            Message::LoadFailed(reason) => {
+            Message::PackagesLoaded(packages, errors) => {
                 self.loading = false;
-                self.error = Some(t!("home_invalid_file", reason = reason).to_string());
-                Task::none()
+                self.loaded.extend(packages);
+                self.errors.extend(errors);
+                if !self.pending.is_empty() {
+                    let pending = std::mem::take(&mut self.pending);
+                    return self.load(pending);
+                }
+
+                let mut packages = std::mem::take(&mut self.loaded);
+                let errors = std::mem::take(&mut self.errors);
+                match (packages.len(), errors.is_empty()) {
+                    (0, _) => {
+                        self.error = (!errors.is_empty()).then(|| errors.join("\n"));
+                        Task::none()
+                    }
+                    (1, true) => Task::done(Message::NavigateToInstaller(packages.remove(0))),
+                    _ => Task::done(Message::NavigateToQueue(packages, errors)),
+                }
             }
             Message::OpenGitHub => {
                 let _ = open::that(GITHUB_URL);
@@ -97,28 +151,18 @@ impl GeneralScreen {
         }
     }
 
-    /// Reads the package on its own thread: copying a large IPA would freeze the window.
-    fn load_package(&mut self, path: std::path::PathBuf) -> Task<Message> {
+    fn load(&mut self, paths: Vec<std::path::PathBuf>) -> Task<Message> {
+        // Each file dropped together arrives in its own message.
         if self.loading {
+            self.pending.extend(paths);
+            return Task::none();
+        }
+        if paths.is_empty() {
             return Task::none();
         }
         self.loading = true;
         self.error = None;
-
-        let (tx, rx) = futures::channel::oneshot::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(Package::new(path).map_err(|e| e.to_string()));
-        });
-        Task::perform(
-            async move {
-                rx.await
-                    .unwrap_or_else(|_| Err("Failed to read the package".to_string()))
-            },
-            |result| match result {
-                Ok(package) => Message::NavigateToInstaller(package),
-                Err(e) => Message::LoadFailed(e),
-            },
-        )
+        load_packages(paths, Message::PackagesLoaded)
     }
 
     pub fn view(
