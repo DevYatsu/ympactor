@@ -23,6 +23,8 @@ pub enum Message {
     #[allow(dead_code)]
     NavigateToUtilities,
     OpenGitHub,
+    /// Handled by the root.
+    OpenSources,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -182,6 +184,9 @@ impl GeneralScreen {
                 ))
                 .on_press_maybe((!self.loading).then_some(Message::OpenFileDialog))
                 .style(appearance::p_button),
+                button(text(t!("sources_open")))
+                    .on_press_maybe((!self.loading).then_some(Message::OpenSources))
+                    .style(appearance::s_button),
             ]
             .spacing(appearance::SPACE_M)
             .align_x(Center)

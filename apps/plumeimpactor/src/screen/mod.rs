@@ -11,6 +11,7 @@ mod selectable_text;
 mod sensitive_text;
 pub(crate) mod settings;
 mod signing_assets;
+mod sources;
 mod utilties;
 
 use std::collections::VecDeque;
@@ -149,6 +150,7 @@ pub enum Message {
     // Screen-specific messages
     MainScreen(general::Message),
     AppsScreen(apps::Message),
+    SourcesScreen(sources::Message),
     UtilitiesScreen(utilties::Message),
     SettingsScreen(settings::Message),
     InstallerScreen(package::Message),
@@ -209,6 +211,7 @@ pub enum ImpactorScreenType {
 enum ImpactorScreen {
     Main(general::GeneralScreen),
     Apps(apps::AppsScreen),
+    Sources(sources::SourcesScreen),
     Utilities(utilties::UtilitiesScreen),
     Settings(settings::SettingsScreen),
     Installer(package::PackageScreen),
@@ -587,6 +590,7 @@ impl Impactor {
                 let next_screen = match self.current_screen {
                     ImpactorScreen::Main(_) => ImpactorScreenType::Installer,
                     ImpactorScreen::Apps(_) => return Task::none(),
+                    ImpactorScreen::Sources(_) => return Task::none(),
                     ImpactorScreen::Utilities(_) => return Task::none(),
                     ImpactorScreen::Installer(_) => ImpactorScreenType::Progress,
                     ImpactorScreen::Settings(_) => return Task::none(),
@@ -599,7 +603,7 @@ impl Impactor {
             }
             Message::PreviousScreen => match &self.current_screen {
                 ImpactorScreen::Main(_) => Task::none(),
-                ImpactorScreen::Apps(_) => {
+                ImpactorScreen::Apps(_) | ImpactorScreen::Sources(_) => {
                     self.navigate_to_screen(ImpactorScreenType::Main);
                     Task::none()
                 }
@@ -942,6 +946,7 @@ impl Impactor {
                     self.current_screen,
                     ImpactorScreen::Settings(_)
                         | ImpactorScreen::Apps(_)
+                        | ImpactorScreen::Sources(_)
                         | ImpactorScreen::Utilities(_)
                         | ImpactorScreen::Installer(_)
                 ) {
@@ -968,16 +973,12 @@ impl Impactor {
                     let task = screen.update(msg.clone()).map(Message::MainScreen);
 
                     if let general::Message::NavigateToInstaller(package) = msg {
-                        let mut options = SignerOptions::default();
-                        package.load_into_signer_options(&mut options);
-                        let preset = package.get_bundle_identifier().and_then(|id| {
-                            Self::init_account_store_sync().preset(&id).cloned()
-                        });
-                        let mut installer = package::PackageScreen::new(Some(package), options);
-                        if let Some(preset) = preset {
-                            installer.restore_options(&preset);
-                        }
-                        self.current_screen = ImpactorScreen::Installer(installer);
+                        self.open_installer(package);
+                    } else if let general::Message::OpenSources = msg {
+                        let urls = Self::init_account_store_sync().sources().to_vec();
+                        let (screen, task) = sources::SourcesScreen::new(&urls);
+                        self.current_screen = ImpactorScreen::Sources(screen);
+                        return task.map(Message::SourcesScreen);
                     } else if let general::Message::NavigateToUtilities = msg {
                         let rppairing_enabled = match &self.current_screen {
                             ImpactorScreen::Utilities(screen) => screen.rppairing_enabled,
@@ -998,6 +999,40 @@ impl Impactor {
                         package.remove_package_stage();
                     }
                     Task::none()
+                }
+            }
+            Message::SourcesScreen(msg) => {
+                let ImpactorScreen::Sources(ref mut screen) = self.current_screen else {
+                    if let sources::Message::PackageReady(package)
+                    | sources::Message::Downloaded(Ok(package)) = msg
+                    {
+                        package.remove_package_stage();
+                    }
+                    return Task::none();
+                };
+                match msg {
+                    sources::Message::Back => Task::done(Message::PreviousScreen),
+                    sources::Message::PackageReady(package) => {
+                        self.open_installer(package);
+                        Task::none()
+                    }
+                    sources::Message::SaveSource(url) => {
+                        let mut store = Self::init_account_store_sync();
+                        if let Err(e) = store.add_source_sync(url) {
+                            log::error!("Failed to save the source: {e}");
+                        }
+                        self.account_store = Some(store);
+                        Task::none()
+                    }
+                    sources::Message::RemoveSource(ref url) => {
+                        let mut store = Self::init_account_store_sync();
+                        if let Err(e) = store.remove_source_sync(url) {
+                            log::error!("Failed to remove the source: {e}");
+                        }
+                        self.account_store = Some(store);
+                        screen.update(msg).map(Message::SourcesScreen)
+                    }
+                    _ => screen.update(msg).map(Message::SourcesScreen),
                 }
             }
             Message::AppsScreen(msg) => {
@@ -1800,6 +1835,7 @@ impl Impactor {
                     .map(Message::MainScreen)
             }
             ImpactorScreen::Utilities(screen) => screen.view().map(Message::UtilitiesScreen),
+            ImpactorScreen::Sources(screen) => screen.view().map(Message::SourcesScreen),
             ImpactorScreen::Apps(screen) => {
                 let connected_udids: Vec<String> =
                     self.devices.iter().map(|d| d.udid.clone()).collect();
@@ -1842,7 +1878,10 @@ impl Impactor {
         // The install flow (installer and progress screens) counts as "Install".
         let install_selected = matches!(
             self.current_screen,
-            ImpactorScreen::Main(_) | ImpactorScreen::Installer(_) | ImpactorScreen::Progress(_)
+            ImpactorScreen::Main(_)
+                | ImpactorScreen::Sources(_)
+                | ImpactorScreen::Installer(_)
+                | ImpactorScreen::Progress(_)
         );
         let apps_selected = matches!(self.current_screen, ImpactorScreen::Apps(_));
         let devices_selected = matches!(self.current_screen, ImpactorScreen::Utilities(_));
@@ -2133,6 +2172,20 @@ impl Impactor {
             Some(target) => store.get_account(&target.account),
             None => store.selected_account(),
         }
+    }
+
+    /// Shows a package's options, starting from those it was last installed with.
+    fn open_installer(&mut self, package: plume_utils::Package) {
+        let mut options = SignerOptions::default();
+        package.load_into_signer_options(&mut options);
+        let preset = package
+            .get_bundle_identifier()
+            .and_then(|id| Self::init_account_store_sync().preset(&id).cloned());
+        let mut installer = package::PackageScreen::new(Some(package), options);
+        if let Some(preset) = preset {
+            installer.restore_options(&preset);
+        }
+        self.current_screen = ImpactorScreen::Installer(installer);
     }
 
     fn install_running(&self) -> bool {

@@ -22,6 +22,8 @@ pub struct AccountStore {
     #[serde(default)]
     presets: HashMap<String, SignerOptions>, // Original bundle ID -> last used options
     #[serde(default)]
+    sources: Vec<String>, // Addresses of app sources
+    #[serde(default)]
     locale: Option<String>, // None = system locale
     #[serde(skip)]
     path: Option<PathBuf>,
@@ -268,6 +270,22 @@ impl AccountStore {
         }
         self.save_sync()?;
         Ok(Some(path))
+    }
+
+    pub fn sources(&self) -> &[String] {
+        &self.sources
+    }
+
+    pub fn add_source_sync(&mut self, url: String) -> Result<(), Error> {
+        if !self.sources.contains(&url) {
+            self.sources.push(url);
+        }
+        self.save_sync()
+    }
+
+    pub fn remove_source_sync(&mut self, url: &str) -> Result<(), Error> {
+        self.sources.retain(|source| source != url);
+        self.save_sync()
     }
 
     /// Past refresh attempts, newest first.

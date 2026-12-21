@@ -17,6 +17,7 @@ mod refresh;
 mod relaunch;
 mod screen;
 mod signing_assets;
+mod sources;
 mod startup;
 mod subscriptions;
 mod tray;
