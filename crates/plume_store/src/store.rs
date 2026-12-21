@@ -103,6 +103,8 @@ impl AccountStore {
         if self.selected_account.as_ref() == Some(&email.to_string()) {
             self.selected_account = None;
         }
+        // Refreshes need the account that signed them; without it they fail forever.
+        self.refreshes.retain(|_, device| device.account != email);
         self.save().await
     }
 
@@ -111,6 +113,8 @@ impl AccountStore {
         if self.selected_account.as_ref() == Some(&email.to_string()) {
             self.selected_account = None;
         }
+        // Refreshes need the account that signed them; without it they fail forever.
+        self.refreshes.retain(|_, device| device.account != email);
         self.save_sync()
     }
 

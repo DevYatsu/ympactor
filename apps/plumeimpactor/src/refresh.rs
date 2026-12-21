@@ -72,9 +72,24 @@ impl RefreshDaemon {
     }
 
     async fn check_and_refresh(&self) -> Result<(), String> {
-        let store = AccountStore::load(&Some(self.store_path.clone()))
+        let mut store = AccountStore::load(&Some(self.store_path.clone()))
             .await
             .map_err(|e| format!("Failed to load account store: {}", e))?;
+
+        // Older versions kept refreshes after their account was removed.
+        let orphaned: Vec<String> = store
+            .refreshes()
+            .iter()
+            .filter(|(_, device)| store.get_account(&device.account).is_none())
+            .map(|(udid, _)| udid.clone())
+            .collect();
+        for udid in orphaned {
+            log::info!("Dropping refreshes for {udid}: their account was removed");
+            store
+                .remove_refresh_device(&udid)
+                .await
+                .map_err(|e| format!("Failed to update account store: {}", e))?;
+        }
 
         let now = Utc::now();
 
