@@ -472,7 +472,11 @@ fn step_list(ctx: &ProgressContext) -> Vec<InstallStep> {
     if ctx.export {
         steps.push(InstallStep::Export);
     } else {
+        steps.push(InstallStep::Send);
         steps.push(InstallStep::Install);
+        if ctx.auto_refresh && ctx.apple_id_signing {
+            steps.push(InstallStep::SaveForRefresh);
+        }
     }
     steps
 }

@@ -347,13 +347,13 @@ pub(crate) async fn run_installation(
     device: Option<&Device>,
     options: &plume_utils::SignerOptions,
     account: Option<&plume_store::GsaAccount>,
-    mut store: Option<&mut plume_store::AccountStore>,
     tx: &std::sync::mpsc::Sender<InstallEvent>,
 ) -> Result<InstallOutcome, String> {
     use plume_core::{AnisetteConfiguration, CertificateIdentity, developer::DeveloperSession};
     use plume_utils::{Signer, SignerInstallMode, SignerMode};
 
     let package_file: Bundle;
+    let mut certificate_serial = None;
     let mut options = options.clone();
     let send_step = |step: InstallStep, percent: i32| {
         let _ = tx.send(InstallEvent::Step(step, percent));
@@ -421,6 +421,7 @@ pub(crate) async fn run_installation(
 
             send_step(InstallStep::Extract, 50);
 
+            certificate_serial = identity.serial_number.clone();
             let mut signer = Signer::new(Some(identity), options.clone());
 
             let bundle = package.get_package_bundle().map_err(|e| e.to_string())?;
@@ -478,9 +479,9 @@ pub(crate) async fn run_installation(
     match options.install_mode {
         SignerInstallMode::Install => {
             if let Some(dev) = &device {
-                if !dev.is_mac {
-                    send_step(InstallStep::Send, 70);
+                send_step(InstallStep::Send, 70);
 
+                if !dev.is_mac {
                     let tx_clone = tx.clone();
                     dev.install_app(package_file.bundle_dir(), move |progress: i32| {
                         let tx = tx_clone.clone();
@@ -501,12 +502,15 @@ pub(crate) async fn run_installation(
                             options.custom_identifier.as_ref(),
                             options.app.pairing_file_path(),
                         ) {
-                            let _ = dev
+                            if let Err(e) = dev
                                 .install_pairing_record(
                                     custom_identifier,
                                     pairing_file_bundle_path,
                                 )
-                                .await;
+                                .await
+                            {
+                                log::warn!("Failed to install the pairing file: {e}");
+                            }
                         }
                 } else {
                     send_step(InstallStep::Install, 90);
@@ -552,12 +556,13 @@ pub(crate) async fn run_installation(
         }
     }
 
-    if options.refresh && options.mode == SignerMode::Pem {
-        send_step(InstallStep::SaveForRefresh, 75);
-        let path = get_data_path().join("refresh_store");
-        tokio::fs::create_dir_all(&path)
-            .await
-            .map_err(|e| e.to_string())?;
+    // Exports and cancelled exports have no installed app to keep alive.
+    if options.refresh
+        && options.mode == SignerMode::Pem
+        && matches!(outcome, InstallOutcome::Installed)
+        && let (Some(dev), Some(account)) = (device, account)
+    {
+        send_step(InstallStep::SaveForRefresh, 95);
 
         let original_name = package_file
             .bundle_dir()
@@ -571,88 +576,106 @@ pub(crate) async fn run_installation(
         } else {
             format!("{}-{}", original_name, uuid)
         };
-        let dest_path = path.join(dest_name);
+        let copy_path = get_data_path().join("refresh_store").join(dest_name);
 
-        plume_utils::copy_dir_recursively(package_file.bundle_dir(), &dest_path)
-            .await
-            .map_err(|e| e.to_string())?;
-
-        if let (Some(dev), Some(account), Some(store)) = (&device, &account, store.as_mut()) {
-            let embedded_prov_path = dest_path.join("embedded.mobileprovision");
-
-            let provision_path = if embedded_prov_path.exists() {
-                Some(embedded_prov_path)
-            } else {
-                None
-            };
-
-            if let Some(prov_path) = provision_path {
-                use plume_core::MobileProvision;
-
-                if let Ok(provision) = MobileProvision::load_with_path(&prov_path) {
-                    let expiration_date = *provision.expiration_date();
-                    let expires_at = expiration_date
-                        .to_xml_format()
-                        .parse::<chrono::DateTime<chrono::Utc>>()
-                        .unwrap_or_else(|_| chrono::Utc::now() + chrono::Duration::days(4));
-                    let scheduled_refresh = expires_at - chrono::Duration::days(3);
-
-                    let refresh_app = plume_store::RefreshApp {
-                        name: package_file.get_name(),
-                        bundle_id: package_file.get_bundle_identifier(),
-                        path: dest_path.clone(),
-                        scheduled_refresh,
-                        expires_at: Some(expires_at),
-                        last_refreshed: None,
-                        last_error: None,
-                        failure_count: 0,
-                        next_attempt: None,
-                        enabled: true,
-                    };
-
-                    let mut refresh_device = store
-                        .get_refresh_device(&dev.udid)
-                        .cloned()
-                        .unwrap_or_else(|| plume_store::RefreshDevice {
-                            udid: dev.udid.clone(),
-                            name: dev.name.clone(),
-                            account: account.email().clone(),
-                            apps: Vec::new(),
-                            is_mac: dev.is_mac,
-                        });
-
-                    if let Some(pos) = refresh_device
-                        .apps
-                        .iter()
-                        .position(|a| a.bundle_id == refresh_app.bundle_id)
-                    {
-                        let old_path = refresh_device.apps[pos].path.clone();
-                        refresh_device.apps[pos] = refresh_app;
-                        // The replaced copy is stale; delete it unless it is the
-                        // same directory, and only inside our refresh store.
-                        let refresh_store = get_data_path().join("refresh_store");
-                        if old_path != refresh_device.apps[pos].path
-                            && old_path.starts_with(&refresh_store)
-                            && let Err(e) = tokio::fs::remove_dir_all(&old_path).await {
-                                log::warn!(
-                                    "Failed to delete old refresh copy at {:?}: {}",
-                                    old_path,
-                                    e
-                                );
-                            }
-                    } else {
-                        refresh_device.apps.push(refresh_app);
-                    }
-
-                    store
-                        .add_or_update_refresh_device_sync(refresh_device)
-                        .map_err(|e| e.to_string())?;
-                }
-            }
+        let saved = save_for_refresh(
+            &package_file,
+            &copy_path,
+            dev,
+            account,
+            options.embedding.single_profile,
+            certificate_serial,
+        )
+        .await;
+        if saved.is_err() {
+            tokio::fs::remove_dir_all(&copy_path).await.ok();
         }
+        saved?;
     }
 
     Ok(outcome)
+}
+
+/// Copies the signed app to `copy_path` and enrols it in auto-refresh.
+async fn save_for_refresh(
+    package_file: &Bundle,
+    copy_path: &std::path::Path,
+    dev: &Device,
+    account: &plume_store::GsaAccount,
+    single_profile: bool,
+    certificate_serial: Option<String>,
+) -> Result<(), String> {
+    use plume_core::MobileProvision;
+
+    plume_utils::copy_dir_recursively(package_file.bundle_dir(), copy_path)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let provision = MobileProvision::load_with_path(&copy_path.join("embedded.mobileprovision"))
+        .map_err(|e| e.to_string())?;
+    let expires_at = provision
+        .expiration_date()
+        .to_xml_format()
+        .parse::<chrono::DateTime<chrono::Utc>>()
+        .unwrap_or_else(|_| chrono::Utc::now() + chrono::Duration::days(4));
+
+    let refresh_app = plume_store::RefreshApp {
+        name: package_file.get_name(),
+        bundle_id: package_file.get_bundle_identifier(),
+        path: copy_path.to_path_buf(),
+        scheduled_refresh: expires_at - chrono::Duration::days(3),
+        expires_at: Some(expires_at),
+        last_refreshed: None,
+        last_error: None,
+        failure_count: 0,
+        next_attempt: None,
+        enabled: true,
+        account: Some(account.email().clone()),
+        single_profile,
+        certificate_serial,
+    };
+
+    // Load from disk now: the refresh daemon may have written during the install.
+    let store_path = Some(get_data_path().join("accounts.json"));
+    let mut store = plume_store::AccountStore::load(&store_path)
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut refresh_device = store
+        .get_refresh_device(&dev.udid)
+        .cloned()
+        .unwrap_or_else(|| plume_store::RefreshDevice {
+            udid: dev.udid.clone(),
+            name: dev.name.clone(),
+            account: account.email().clone(),
+            apps: Vec::new(),
+            is_mac: dev.is_mac,
+        });
+
+    let existing = refresh_device
+        .apps
+        .iter_mut()
+        .find(|a| a.bundle_id == refresh_app.bundle_id);
+    let replaced = match existing {
+        Some(app) => Some(std::mem::replace(app, refresh_app).path),
+        None => {
+            refresh_device.apps.push(refresh_app);
+            None
+        }
+    };
+
+    store
+        .add_or_update_refresh_device_sync(refresh_device)
+        .map_err(|e| e.to_string())?;
+
+    // The replaced copy is stale; delete it, but only inside our refresh store.
+    if let Some(old_path) = replaced
+        && old_path.starts_with(get_data_path().join("refresh_store"))
+        && let Err(e) = tokio::fs::remove_dir_all(&old_path).await
+    {
+        log::warn!("Failed to delete old refresh copy at {old_path:?}: {e}");
+    }
+
+    Ok(())
 }
 
 #[allow(dead_code)]
