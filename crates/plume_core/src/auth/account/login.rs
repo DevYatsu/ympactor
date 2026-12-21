@@ -70,44 +70,63 @@ impl Account {
         // Cached so the caller can be offered an SMS fallback even when a trusted
         // device handled the push. Fetched lazily the first time 2FA is needed.
         let mut trusted_phone_numbers: Vec<TrustedPhoneNumber> = Vec::new();
+        // A mistyped code re-prompts instead of aborting the whole sign-in.
+        const MAX_CODE_ATTEMPTS: u32 = 5;
+        let mut rejected_codes: u32 = 0;
+        let mut code_rejected = false;
 
         loop {
+            log::info!("2FA: login state {response:?}");
             match response {
                 LoginState::NeedsDevice2FA => {
                     response = _self.send_2fa_to_devices().await?;
-                    if trusted_phone_numbers.is_empty() {
-                        if let Ok(extras) = _self.get_auth_extras().await {
+                    if trusted_phone_numbers.is_empty()
+                        && let Ok(extras) = _self.get_auth_extras().await {
                             trusted_phone_numbers = extras.trusted_phone_numbers;
                         }
-                    }
                 }
                 LoginState::Needs2FAVerification => {
-                    if trusted_phone_numbers.is_empty() {
-                        if let Ok(extras) = _self.get_auth_extras().await {
+                    if trusted_phone_numbers.is_empty()
+                        && let Ok(extras) = _self.get_auth_extras().await {
                             trusted_phone_numbers = extras.trusted_phone_numbers;
                         }
-                    }
                     let request = TwoFactorRequest {
                         method: TwoFactorMethod::Device,
                         trusted_phone_numbers: trusted_phone_numbers.clone(),
+                        previous_code_rejected: std::mem::take(&mut code_rejected),
                     };
                     match tfa_closure(request).map_err(|e| {
                         Error::AuthSrpWithMessage(0, format!("Failed to get 2FA code: {}", e))
                     })? {
-                        TwoFactorAction::SubmitCode(code) => {
-                            response = _self.verify_2fa(code).await?
-                        }
+                        TwoFactorAction::SubmitCode(code) => match _self.verify_2fa(code).await {
+                            Ok(next) => response = next,
+                            // -21669: incorrect verification code.
+                            Err(Error::AuthSrpWithMessage(-21669, _))
+                                if rejected_codes + 1 < MAX_CODE_ATTEMPTS =>
+                            {
+                                rejected_codes += 1;
+                                code_rejected = true;
+                                response = LoginState::Needs2FAVerification;
+                            }
+                            Err(e) => return Err(e),
+                        },
                         TwoFactorAction::SendSms(id) => {
                             response = _self.send_sms_2fa_to_devices(id).await?
                         }
                     }
                 }
                 LoginState::NeedsSMS2FA => {
-                    if trusted_phone_numbers.is_empty() {
-                        if let Ok(extras) = _self.get_auth_extras().await {
+                    if trusted_phone_numbers.is_empty()
+                        && let Ok(extras) = _self.get_auth_extras().await {
                             trusted_phone_numbers = extras.trusted_phone_numbers;
+                            // HTTP 201 from /auth means Apple already texted a code. Asking
+                            // for another would invalidate it and leave the user with two
+                            // codes, only the second of which works.
+                            if let Some(state) = extras.new_state {
+                                response = state;
+                                continue;
+                            }
                         }
-                    }
                     let id = trusted_phone_numbers.first().map(|p| p.id).unwrap_or(1);
                     response = _self.send_sms_2fa_to_devices(id).await?;
                 }
@@ -115,12 +134,23 @@ impl Account {
                     let request = TwoFactorRequest {
                         method: TwoFactorMethod::Sms,
                         trusted_phone_numbers: trusted_phone_numbers.clone(),
+                        previous_code_rejected: std::mem::take(&mut code_rejected),
                     };
                     match tfa_closure(request).map_err(|e| {
                         Error::AuthSrpWithMessage(0, format!("Failed to get SMS 2FA code: {}", e))
                     })? {
                         TwoFactorAction::SubmitCode(code) => {
-                            response = _self.verify_sms_2fa(code, body).await?
+                            match _self.verify_sms_2fa(code, body.clone()).await {
+                                Ok(next) => response = next,
+                                Err(Error::Bad2faCode)
+                                    if rejected_codes + 1 < MAX_CODE_ATTEMPTS =>
+                                {
+                                    rejected_codes += 1;
+                                    code_rejected = true;
+                                    response = LoginState::NeedsSMS2FAVerification(body);
+                                }
+                                Err(e) => return Err(e),
+                            }
                         }
                         TwoFactorAction::SendSms(id) => {
                             response = _self.send_sms_2fa_to_devices(id).await?
@@ -162,7 +192,7 @@ impl Account {
         gsa_headers.insert("Accept", HeaderValue::from_str("*/*").unwrap());
         gsa_headers.insert(
             "User-Agent",
-            HeaderValue::from_str("akd/1.0 CFNetwork/978.0.7 Darwin/18.7.0").unwrap(),
+            HeaderValue::from_str(&anisette.user_agent).unwrap(),
         );
         gsa_headers.insert(
             "X-MMe-Client-Info",
@@ -265,6 +295,7 @@ impl Account {
 
         let status = res.get("Status").unwrap().as_dictionary().unwrap();
         if let Some(Value::String(auth_type)) = status.get("au") {
+            log::info!("2FA: GSA auth type {auth_type:?}");
             return match auth_type.as_str() {
                 "trustedDeviceSecondaryAuth" => Ok(LoginState::NeedsDevice2FA),
                 "secondaryAuth" => Ok(LoginState::NeedsSMS2FA),

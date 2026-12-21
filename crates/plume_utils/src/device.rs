@@ -55,7 +55,7 @@ impl Device {
         Device {
             name,
             udid: usbmuxd_device.udid.clone(),
-            device_id: usbmuxd_device.device_id.clone(),
+            device_id: usbmuxd_device.device_id,
             usbmuxd_device: Some(usbmuxd_device),
             is_mac: false,
         }
@@ -270,7 +270,7 @@ impl Device {
         let pairing_file_path = path.join(format!("plume_{}.plist", self.udid));
 
         if pairing_file_path.exists() {
-            return Ok(RpPairingFile::read_from_file(pairing_file_path).await?);
+            Ok(RpPairingFile::read_from_file(pairing_file_path).await?)
         } else {
             let cdp = CoreDeviceProxy::connect(provider).await?;
             let cdp_port = cdp.tunnel_info().server_rsd_port;

@@ -1,3 +1,4 @@
+use rust_i18n::t;
 use std::collections::HashMap;
 use tray_icon::{
     Icon, TrayIcon, TrayIconBuilder,
@@ -8,7 +9,7 @@ pub(crate) fn build_tray_icon(menu: &Menu) -> TrayIcon {
     let icon = load_icon();
     TrayIconBuilder::new()
         .with_menu(Box::new(menu.clone()))
-        .with_tooltip(crate::APP_NAME)
+        .with_tooltip(crate::APP_DISPLAY_NAME)
         .with_icon(icon)
         .with_icon_as_template(true)
         .build()
@@ -18,7 +19,7 @@ pub(crate) fn build_tray_icon(menu: &Menu) -> TrayIcon {
 fn load_icon() -> Icon {
     #[cfg(target_os = "windows")]
     let bytes = include_bytes!("./tray_colored.png");
-    #[cfg(all(not(target_os = "windows")))]
+    #[cfg(not(target_os = "windows"))]
     let bytes = include_bytes!("./tray.png");
     let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
         .expect("Failed to load icon bytes")
@@ -46,8 +47,12 @@ pub(crate) struct ImpactorTray {
 impl ImpactorTray {
     pub(crate) fn new() -> Self {
         let tray_menu = Menu::new();
-        let show_item = MenuItem::new("Open", true, None);
-        let quit_item = MenuItem::new(format!("Quit {}", crate::APP_NAME), true, None);
+        let show_item = MenuItem::new(&t!("tray_open"), true, None);
+        let quit_item = MenuItem::new(
+            &t!("tray_quit", app = crate::APP_DISPLAY_NAME),
+            true,
+            None,
+        );
 
         let show_item_id = show_item.id().clone();
         let quit_item_id = quit_item.id().clone();
@@ -69,7 +74,7 @@ impl ImpactorTray {
 
     pub(crate) fn update_refresh_apps(&mut self, store: &plume_store::AccountStore) {
         let new_menu = Menu::new();
-        let show_item = MenuItem::new("Open", true, None);
+        let show_item = MenuItem::new(&t!("tray_open"), true, None);
 
         let mut action_map = HashMap::new();
         action_map.insert(show_item.id().clone(), TrayAction::Show);
@@ -80,7 +85,7 @@ impl ImpactorTray {
         let has_apps = store.refreshes().values().any(|d| !d.apps.is_empty());
 
         if has_apps {
-            let refresh_submenu = Submenu::new("Auto-Refresh Apps", true);
+            let refresh_submenu = Submenu::new(&t!("tray_auto_refresh_apps"), true);
 
             for (udid, refresh_device) in store.refreshes() {
                 if refresh_device.apps.is_empty() {
@@ -99,16 +104,17 @@ impl ImpactorTray {
                     let scheduled = app.scheduled_refresh.format("%H:%M %b %d").to_string();
 
                     let app_submenu = Submenu::new(
-                        &format!(
-                            "{} (Next: {})",
-                            app.name.clone().unwrap_or("???".to_string()),
-                            scheduled
+                        &t!(
+                            "tray_app_next",
+                            app = app.name.clone().unwrap_or("???".to_string()),
+                            scheduled = scheduled
                         ),
                         true,
                     );
 
-                    let refresh_item = MenuItem::new("Refresh Now", true, None);
-                    let forget_item = MenuItem::new("Forget App", true, None);
+                    let refresh_item =
+                        MenuItem::new(&t!("tray_refresh_now"), true, None);
+                    let forget_item = MenuItem::new(&t!("tray_forget_app"), true, None);
 
                     action_map.insert(
                         refresh_item.id().clone(),
@@ -138,7 +144,11 @@ impl ImpactorTray {
             let _ = new_menu.append(&PredefinedMenuItem::separator());
         }
 
-        let quit_item = MenuItem::new(format!("Quit {}", crate::APP_NAME), true, None);
+        let quit_item = MenuItem::new(
+            &t!("tray_quit", app = crate::APP_DISPLAY_NAME),
+            true,
+            None,
+        );
         action_map.insert(quit_item.id().clone(), TrayAction::Quit);
         let _ = new_menu.append(&quit_item);
 
@@ -149,7 +159,7 @@ impl ImpactorTray {
         self.action_map = action_map;
 
         if let Some(tray_icon) = &mut self.icon {
-            let _ = tray_icon.set_menu(Some(Box::new(self.menu.clone())));
+            tray_icon.set_menu(Some(Box::new(self.menu.clone())));
         }
     }
 

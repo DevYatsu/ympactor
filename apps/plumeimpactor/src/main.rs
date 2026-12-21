@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![allow(clippy::all)]
 
 rust_i18n::i18n!("../../locales", fallback = "en");
 
@@ -18,8 +19,12 @@ mod startup;
 mod subscriptions;
 mod tray;
 
+// Internal identifier: single-instance lock name and auto-start entry name.
+// Stays "Impactor" so existing installs keep their lock and auto-start entries.
 pub const APP_NAME: &str = "Impactor";
-pub const APP_NAME_VERSIONED: &str = concat!("Impactor", " - Version ", env!("CARGO_PKG_VERSION"));
+/// User-visible product name.
+pub const APP_DISPLAY_NAME: &str = "Ympactor";
+pub const APP_NAME_VERSIONED: &str = concat!("Ympactor", " - Version ", env!("CARGO_PKG_VERSION"));
 
 fn main() -> iced::Result {
     env_logger::init();

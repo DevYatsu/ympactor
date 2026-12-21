@@ -1,21 +1,59 @@
-# Impactor
+# Ympactor
 
-[![GitHub Release](https://img.shields.io/github/v/release/claration/Impactor?include_prereleases)](https://github.com/claration/Impactor/releases)
-[![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/claration/Impactor/total)](https://github.com/claration/Impactor/releases)
-[![GitHub License](https://img.shields.io/github/license/claration/Impactor?color=%23C96FAD)](https://github.com/claration/Impactor/blob/main/LICENSE)
-[![Sponsor Me](https://img.shields.io/static/v1?label=Sponsor&message=%E2%9D%A4&logo=GitHub&color=%23fe8e86)](https://github.com/sponsors/claration)
+[![GitHub Release](https://img.shields.io/github/v/release/DevYatsu/ympactor?include_prereleases)](https://github.com/DevYatsu/ympactor/releases)
+[![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/DevYatsu/ympactor/total)](https://github.com/DevYatsu/ympactor/releases)
+[![GitHub License](https://img.shields.io/github/license/DevYatsu/ympactor?color=%23F26A2E)](https://github.com/DevYatsu/ympactor/blob/main/LICENSE)
 
-Open-source, cross-platform, and feature rich iOS sideloading application. Supporting macOS, Linux[^1], and Windows[^2].
+Ympactor is an open-source, cross-platform, and feature rich iOS sideloading application. Supporting macOS, Linux[^1], and Windows[^2].
 
-[^1]: On Linux, usbmuxd must be installed on your system. Don't worry though, it comes with most popular distributions by default already! However, due to some distributions [udev](https://man7.org/linux/man-pages/man7/udev.7.html) rules `usbmuxd` may stop running after no devices are connected causing Impactor to not detect the device after plugging it in. You can mitigate this by plugging your phone first then restarting the app. \
+[^1]: On Linux, usbmuxd must be installed on your system. Don't worry though, it comes with most popular distributions by default already! However, due to some distributions [udev](https://man7.org/linux/man-pages/man7/udev.7.html) rules `usbmuxd` may stop running after no devices are connected causing Ympactor to not detect the device after plugging it in. You can mitigate this by plugging your phone first then restarting the app. \
 \
 Auto-refresh will not work the same as it would on other platforms like macOS/Windows, due to `usbmuxd` lacking WiFi connectivity so it will attempt to do it automatically only when a device is plugged in, we are looking for a proper solution though.\
 \
 Some distributions (like Bazzite) may need you to run `sudo update-crypto-policies` so `usbmuxd` ends up detecting the device again.
 
-[^2]: On Windows, [iTunes](https://support.apple.com/en-us/106372) must be downloaded so Impactor is able to use the drivers for interacting with Apple devices.
+[^2]: On Windows, [iTunes](https://support.apple.com/en-us/106372) must be downloaded so Ympactor is able to use the drivers for interacting with Apple devices.
 
-![Demo of app](demo.png)
+## Screenshots
+
+| Install | My Apps |
+|---------|---------|
+| ![Install](screenshots/install.png) | ![My Apps](screenshots/my-apps.png) |
+
+| Device tools | Settings |
+|--------------|----------|
+| ![Device tools](screenshots/device-tools.png) | ![Settings](screenshots/settings.png) |
+
+## About this fork
+
+This is a fork of [Impactor](https://github.com/claration/Impactor) by CLARATION. The original repository was archived, and I kept running into issues with it, so I forked it to fix them. I also add the features I need and the ones I think are useful.
+
+### Fixes
+
+- Signing in no longer fails with `HTTP 503` from `gsa.apple.com/grandslam/GsService2`. Apple refuses the Mac identity the Anisette server reports, so Ympactor now presents one Apple accepts ([upstream issue #305](https://github.com/claration/Impactor/issues/305)).
+- You get a single SMS code at sign-in. Ympactor reuses the code Apple already sent instead of asking for a second one, and a wrong code asks you to try again instead of sending you back to the password step.
+- Apps whose Apple account was removed no longer fail to refresh every few minutes. Their refresh entries are cleaned up.
+
+### Added
+
+- An onboarding flow that requires an Apple account before anything else, with sign-in inside the main window instead of a separate login window.
+- A troubleshooting card when sign-in fails. It explains the likely cause and lists steps to try, with links to [Apple's System Status](https://www.apple.com/support/systemstatus/) page and a button to reset Anisette data.
+- Errors you can select and copy like text in a browser.
+- An Inter body font, with monospace kept for device and bundle IDs.
+- Every new and reworded string translated into all 15 supported languages.
+- A full UI redesign: a larger window, a sidebar layout and consistent components, so screens scroll instead of clipping.
+- Automatic background re-signing before the 7-day certificate expires:
+  - On by default.
+  - Retries that wait longer after each failure and don't spam notifications.
+  - A warning when an app is about to expire and its device isn't connected.
+  - A refresh as soon as the device connects.
+- A My Apps screen with app icons, each app's status, expiry, next refresh, last error, and Refresh now / Pause / Remove buttons.
+- A prompt to launch Ympactor at login, since background refresh only runs while it's open.
+- A warning about the 3-app limit on free accounts.
+- Keyboard shortcuts: Cmd/Ctrl+1..4 to switch screens, Cmd/Ctrl+O to open an IPA file.
+- Installs keep running in the background while you navigate the app.
+- Sensitive data (Apple ID email, device UDID, team ID) is masked until clicked.
+- Double-click the top of the window to maximize (macOS).
 
 ### Features
 
@@ -40,21 +78,11 @@ Some distributions (like Bazzite) may need you to run `sudo update-crypto-polici
 
 ## Download
 
-Visit [releases](https://github.com/claration/impactor/releases) and get the latest version for your computer.
+The only supported way to install Ympactor is from the [GitHub Releases page](https://github.com/DevYatsu/ympactor/releases). Download the asset for your OS and open it:
 
-###### *This is also available on flathub & homebrew.*
-
-**Linux:**
-
-<a href="https://flathub.org/en/apps/dev.khcrysalis.PlumeImpactor">
-  <img src="https://dl.flathub.org/assets/badges/flathub-badge-en.svg" width="200px">
-</a>
-
-**macOS:**
-
-```sh
-brew install --cask impactor
-```
+- **macOS:** download the .dmg asset, open it, and drag Ympactor into Applications. If Gatekeeper blocks it the first time, right-click the app and choose Open.
+- **Linux:** download the .AppImage asset for your architecture and run it.
+- **Windows:** download the .exe installer asset and run it.
 
 ## How it works
 
@@ -62,17 +90,17 @@ How it works is that we try to replicate what [Xcode](https://developer.apple.co
 
 Apple here is the provider of these and how we'll even be able to get apps on your phone. Unfortunately, without paying for their developer program you are limited to 7-days and a limited amount of apps/components you can register.
 
-The very first thing we do when trying to sideload an app, is register your idevice to their servers, then try to create a certificate. These last 365 days, we also store the key locally so you would need to copy these keys over to other machines, if you don't, Impactor will try to make a new one.
+The very first thing we do when trying to sideload an app, is register your idevice to their servers, then try to create a certificate. These last 365 days, we also store the key locally so you would need to copy these keys over to other machines, if you don't, Ympactor will try to make a new one.
 
 After that, we try to register your app that you're trying to sideload, and try to provision it with proper entitlements gathered from the binary. Once we do, we have to download the neccessary files when signing, that being the certificate and provisioning profile that we just created.
 
 Lastly, we do all of the necessary modifications we need to the app you're trying to sideload, can range between tweaks, name changing, etc. Though most importantly, we need to *sign* the app using [apple-codesign-rs](https://github.com/indygreg/apple-platform-rs) so we can **install it** with [idevice](https://github.com/jkcoxson/idevice)!
 
-That's the entire gist of how this works! Of course its very short and brief, however feel free to look how it works since its open source :D
+That's the entire gist of how this works! Of course its very short and brief, however feel free to look how it works since it is open source.
 
 ### Pairing File
 
-Impactor also allows the user to generate a pairing file for applications to talk directly to the device remotely. This pairing file is device specific and will become invalid if you ever re-trust/update/reset.
+Ympactor also allows the user to generate a pairing file for applications to talk directly to the device remotely. This pairing file is device specific and will become invalid if you ever re-trust/update/reset.
 
 Supported apps for pairing file:
 - [`SideStore`](https://github.com/SideStore/SideStore): Uses your Apple ID to install iOS apps.
@@ -87,34 +115,27 @@ Supported apps for pairing file:
 - [`Reynard Browser`](https://github.com/minh-ton/reynard-browser): An experimental Gecko-based web browser for iOS 14+.
 - [`Ksign`](https://github.com/Nyasami/Ksign): Uses raw certificates to install iOS apps.
 
-You can retrieve this file by either sideloading the supported app of your choice, or going to the `Utilities` page when a device is connected and press install for the supported app. Head over to the [downloads](https://github.com/khcrysalis/PlumeImpactor/releases).
+You can retrieve this file by either sideloading the supported app of your choice, or going to the `Utilities` page when a device is connected and press install for the supported app.
 
 ## Translating
 
-Impactor now has translation support, all localizations are located in `locales/<lang>.toml`.
+Ympactor now has translation support, all localizations are located in `locales/<lang>.toml`.
 
 To add a new language, copy `en.toml` to `<language_code>.toml` so all the strings are copied appropriately, and start translating!
 
 To properly contribute and test potentially test localizations, you can head over to the [contributing guide](./CONTRIBUTING.md).
 
-## Sponsors
-
-| Thanks to all my [sponsors](https://github.com/sponsors/claration)!! |
-|:-:|
-| <img src="https://sponsors.claration.dev/sponsors.png"> |
-| _**"samara is cute" - Vendicated**_ |
-
 ## Acknowledgements
 
-- [CLARATION](https://github.com/claration) – The maker.
-- [Paige](https://github.com/ssalggnikool) – Icon & flatpak distribution.
-- [SideStore](https://github.com/SideStore/apple-private-apis) – Grandslam auth & Omnisette.
-- [gms.py](https://gist.github.com/JJTech0130/049716196f5f1751b8944d93e73d3452) – Grandslam auth API references.
+- [CLARATION](https://github.com/claration) - The maker of the original Impactor.
+- [Paige](https://github.com/ssalggnikool) - Icon & packaging.
+- [SideStore](https://github.com/SideStore/apple-private-apis) - Grandslam auth & Omnisette.
+- [gms.py](https://gist.github.com/JJTech0130/049716196f5f1751b8944d93e73d3452) - Grandslam auth API references.
 - [isideload](https://github.com/nab138/isideload) - Code for properly grabbing Xcode token.
-- [Sideloader](https://github.com/Dadoum/Sideloader) – Apple Developer API references.
-- [PyDunk](https://github.com/nythepegasus/PyDunk) – `v1` Apple Developer API references.
-- [idevice](https://github.com/jkcoxson/idevice) – Used for communication with `installd`, specifically for sideloading the apps to your devices.
-- [apple-codesign-rs](https://github.com/indygreg/apple-platform-rs) – Codesign alternative, modified and extended upon to work for Impactor.
+- [Sideloader](https://github.com/Dadoum/Sideloader) - Apple Developer API references.
+- [PyDunk](https://github.com/nythepegasus/PyDunk) - `v1` Apple Developer API references.
+- [idevice](https://github.com/jkcoxson/idevice) - Used for communication with `installd`, specifically for sideloading the apps to your devices.
+- [apple-codesign-rs](https://github.com/indygreg/apple-platform-rs) - Codesign alternative, modified and extended upon to work for Ympactor.
 
 <a href="https://github.com/iced-rs/iced">
   <img src="https://gist.githubusercontent.com/hecrj/ad7ecd38f6e47ff3688a38c79fd108f0/raw/74384875ecbad02ae2a926425e9bcafd0695bade/color.svg" width="130px">
@@ -122,4 +143,4 @@ To properly contribute and test potentially test localizations, you can head ove
 
 ## License
 
-Project is licensed under the MIT license. You can see the full details of the license [here](https://github.com/khcrysalis/PlumeImpactor/blob/main/LICENSE). Some components may be licensed under different licenses, see their respective directories for details.
+Project is licensed under the MIT license. You can see the full details of the license [here](https://github.com/DevYatsu/ympactor/blob/main/LICENSE). Some components may be licensed under different licenses, see their respective directories for details.

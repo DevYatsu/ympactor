@@ -72,26 +72,23 @@ impl Signer {
 
         let identifier = bundle.get_bundle_identifier();
 
-        if self.options.mode != SignerMode::Adhoc && self.options.custom_identifier.is_none() {
-            if let (Some(identifier), Some(team_id)) = (identifier.as_ref(), team_id.as_ref()) {
+        if self.options.mode != SignerMode::Adhoc && self.options.custom_identifier.is_none()
+            && let (Some(identifier), Some(team_id)) = (identifier.as_ref(), team_id.as_ref()) {
                 self.options.custom_identifier = Some(format!("{identifier}.{team_id}"));
             }
-        }
 
-        if let Some(new_identifier) = self.options.custom_identifier.as_ref() {
-            if let Some(orig_identifier) = identifier {
+        if let Some(new_identifier) = self.options.custom_identifier.as_ref()
+            && let Some(orig_identifier) = identifier {
                 for embedded_bundle in &bundles {
                     embedded_bundle.set_matching_identifier(&orig_identifier, new_identifier)?;
                 }
             }
-        }
 
-        if self.options.app == SignerApp::SideStore
+        if (self.options.app == SignerApp::SideStore
             || self.options.app == SignerApp::AltStore
-            || self.options.app == SignerApp::LiveContainerAndSideStore
-        {
-            if let Some(cert_identity) = &self.certificate {
-                if let (Some(p12_data), Some(serial_number)) =
+            || self.options.app == SignerApp::LiveContainerAndSideStore)
+            && let Some(cert_identity) = &self.certificate
+                && let (Some(p12_data), Some(serial_number)) =
                     (&cert_identity.p12_data, &cert_identity.serial_number)
                 {
                     let bundles = bundle
@@ -129,8 +126,6 @@ impl Signer {
                         _ => {}
                     }
                 }
-            }
-        }
 
         if let Some(custom_icon) = &self.options.custom_icon {
             let image_sizes: &[(&str, u32)] = &[
@@ -193,7 +188,7 @@ impl Signer {
         let has_tweaks = self.options.tweaks.as_ref().is_some_and(|t| !t.is_empty());
 
         if self.options.features.support_ellekit || has_tweaks {
-            crate::Tweak::install_ellekit(&bundle).await?;
+            crate::Tweak::install_ellekit(bundle).await?;
         }
 
         if let Some(tweak_files) = self.options.tweaks.as_ref() {
@@ -315,9 +310,9 @@ impl Signer {
                         app_group_ids.push(default_group_id.application_group);
                     }
 
-                    if !is_refresh {
-                        if signer_settings.app == SignerApp::SideStore
-                            || signer_settings.app == SignerApp::AltStore
+                    if !is_refresh
+                        && (signer_settings.app == SignerApp::SideStore
+                            || signer_settings.app == SignerApp::AltStore)
                         {
                             bundle.set_info_plist_key(
                                 "ALTAppGroups",
@@ -329,7 +324,6 @@ impl Signer {
                                 ),
                             )?;
                         }
-                    }
 
                     session
                         .qh_assign_app_group(&team_id, &app_id_id.app_id_id, &app_group_ids)
@@ -384,11 +378,10 @@ impl Signer {
             )?;
         }
 
-        if let Some(cert) = &self.certificate {
-            if let Some(key) = &cert.key {
+        if let Some(cert) = &self.certificate
+            && let Some(key) = &cert.key {
                 key.finish()?;
             }
-        }
 
         Ok(())
     }
@@ -418,23 +411,20 @@ impl Signer {
             for prov in provisioning_files {
                 if let (Some(bundle_id), Some(team_id)) =
                     (bundle.get_bundle_identifier(), prov.bundle_id())
-                {
-                    if team_id == bundle_id {
+                    && team_id == bundle_id {
                         matched_prov = Some(prov);
                         break;
                     }
-                }
             }
 
             if let Some(prov) = matched_prov.or_else(|| provisioning_files.first()) {
                 let mut prov = prov.clone();
 
-                if let Some(bundle_executable) = bundle.get_executable() {
-                    if let Some(bundle_id) = bundle.get_bundle_identifier() {
+                if let Some(bundle_executable) = bundle.get_executable()
+                    && let Some(bundle_id) = bundle.get_bundle_identifier() {
                         let binary_path = bundle.bundle_dir().join(bundle_executable);
                         prov.merge_entitlements(binary_path, &bundle_id).ok();
                     }
-                }
 
                 std::fs::write(
                     bundle.bundle_dir().join("embedded.mobileprovision"),
@@ -448,12 +438,11 @@ impl Signer {
         }
 
         if self.options.mode != SignerMode::Adhoc {
-            if self.options.embedding.single_profile {
-                if let Some(ent_path) = &self.options.custom_entitlements {
+            if self.options.embedding.single_profile
+                && let Some(ent_path) = &self.options.custom_entitlements {
                     let ent_bytes = std::fs::read(ent_path)?;
                     entitlements_xml = String::from_utf8_lossy(&ent_bytes).to_string();
                 }
-            }
             settings.set_entitlements_xml(SettingsScope::Main, entitlements_xml)?;
         }
 

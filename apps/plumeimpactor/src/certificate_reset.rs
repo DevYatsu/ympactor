@@ -1,6 +1,8 @@
 use std::sync::{Mutex, OnceLock, mpsc};
 
-pub(crate) const WARNING: &str = "Impactor needs to reset your certificate. This breaks existing SideStore and AltStore installs.";
+use rust_i18n::t;
+
+pub(crate) const WARNING: &str = "Ympactor needs to reset your certificate. This breaks existing SideStore and AltStore installs.";
 
 #[derive(Debug, Clone)]
 pub struct ConfirmationRequest {
@@ -54,7 +56,7 @@ pub fn request_confirmation(message: &str) -> bool {
 
 pub fn confirm() -> bool {
     log::warn!("{WARNING}");
-    request_confirmation(WARNING)
+    request_confirmation(t!("certificate_reset_warning").as_ref())
 }
 
 pub fn wait_for_request() -> Option<ConfirmationRequest> {

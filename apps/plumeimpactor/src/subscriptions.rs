@@ -1,5 +1,6 @@
 use iced::{Subscription, window};
 use idevice::usbmuxd::{UsbmuxdConnection, UsbmuxdListenEvent};
+use rust_i18n::t;
 use std::sync::Arc;
 use tray_icon::{TrayIconEvent, menu::MenuEvent};
 
@@ -8,6 +9,33 @@ use crate::{
     screen::{Message, general},
 };
 use plume_utils::{Bundle, Device, PlistInfoTrait};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InstallStep {
+    Prepare,
+    VerifyAccount,
+    RegisterDevice,
+    Extract,
+    Sign,
+    Send,
+    Install,
+    Export,
+    SaveForRefresh,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum InstallEvent {
+    Step(InstallStep, i32),
+    Done(InstallOutcome),
+    Failed(String),
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum InstallOutcome {
+    Installed,
+    Exported(std::path::PathBuf),
+    ExportCancelled,
+}
 
 pub(crate) fn device_listener() -> Subscription<Message> {
     Subscription::run(|| {
@@ -28,7 +56,7 @@ pub(crate) fn device_listener() -> Subscription<Message> {
                         {
                             if let Some(mac_udid) = plume_gestalt::get_udid() {
                                 let _ = tx.unbounded_send(Message::DeviceConnected(Device {
-                                    name: "This Mac".into(),
+                                    name: t!("device_this_mac").to_string(),
                                     udid: mac_udid,
                                     device_id: u32::MAX,
                                     usbmuxd_device: None,
@@ -91,17 +119,13 @@ pub(crate) fn tray_subscription() -> Subscription<Message> {
                             let _ = tx.unbounded_send(Message::TrayMenuClicked(event.id));
                         }
 
-                        if let Ok(event) = tray_channel.try_recv() {
-                            match event {
-                                TrayIconEvent::DoubleClick {
+                        if let Ok(event) = tray_channel.try_recv()
+                            && let TrayIconEvent::DoubleClick {
                                     button: tray_icon::MouseButton::Left,
                                     ..
-                                } => {
-                                    let _ = tx.unbounded_send(Message::TrayIconClicked);
-                                }
-                                _ => {}
+                                } = event {
+                                let _ = tx.unbounded_send(Message::TrayIconClicked);
                             }
-                        }
 
                         #[cfg(target_os = "linux")]
                         {
@@ -202,7 +226,9 @@ pub(crate) fn relaunch_subscription() -> Subscription<Message> {
 }
 
 pub(crate) fn file_hover_subscription() -> Subscription<Message> {
-    let window_events = window::events().filter_map(|(_id, event)| match event {
+    
+
+    window::events().filter_map(|(_id, event)| match event {
         window::Event::FileHovered(_) => Some(Message::MainScreen(general::Message::FilesHovered)),
         window::Event::FilesHoveredLeft => {
             Some(Message::MainScreen(general::Message::FilesHoveredLeft))
@@ -213,18 +239,16 @@ pub(crate) fn file_hover_subscription() -> Subscription<Message> {
             ])))
         }
         _ => None,
-    });
-
-    window_events
+    })
 }
 
 pub(crate) fn installation_progress_listener(
-    progress_rx: Option<Arc<std::sync::Mutex<std::sync::mpsc::Receiver<(String, i32)>>>>,
-) -> Subscription<(String, i32)> {
+    progress_rx: Option<Arc<std::sync::Mutex<std::sync::mpsc::Receiver<InstallEvent>>>>,
+) -> Subscription<InstallEvent> {
     match progress_rx {
         Some(rx) => {
             struct State {
-                rx: Arc<std::sync::Mutex<std::sync::mpsc::Receiver<(String, i32)>>>,
+                rx: Arc<std::sync::Mutex<std::sync::mpsc::Receiver<InstallEvent>>>,
             }
 
             impl std::hash::Hash for State {
@@ -238,11 +262,11 @@ pub(crate) fn installation_progress_listener(
                 let rx = state.rx.clone();
                 iced::stream::channel(
                     100,
-                    move |mut output: iced::futures::channel::mpsc::Sender<(String, i32)>| async move {
+                    move |mut output: iced::futures::channel::mpsc::Sender<InstallEvent>| async move {
                         use iced::futures::{SinkExt, StreamExt};
 
                         let (tx, mut rx_stream) =
-                            iced::futures::channel::mpsc::unbounded::<(String, i32)>();
+                            iced::futures::channel::mpsc::unbounded::<InstallEvent>();
 
                         let rx_thread = rx.clone();
                         std::thread::spawn(move || {
@@ -255,8 +279,8 @@ pub(crate) fn installation_progress_listener(
                                     }
                                 };
 
-                                if let Some((status, progress)) = message {
-                                    let _ = tx.unbounded_send((status, progress));
+                                if let Some(event) = message {
+                                    let _ = tx.unbounded_send(event);
                                 }
 
                                 std::thread::sleep(std::time::Duration::from_millis(100));
@@ -280,26 +304,26 @@ pub(crate) async fn run_installation(
     options: &plume_utils::SignerOptions,
     account: Option<&plume_store::GsaAccount>,
     mut store: Option<&mut plume_store::AccountStore>,
-    tx: &std::sync::mpsc::Sender<(String, i32)>,
-) -> Result<(), String> {
+    tx: &std::sync::mpsc::Sender<InstallEvent>,
+) -> Result<InstallOutcome, String> {
     use plume_core::{AnisetteConfiguration, CertificateIdentity, developer::DeveloperSession};
     use plume_utils::{Signer, SignerInstallMode, SignerMode};
 
     let package_file: Bundle;
     let mut options = options.clone();
-    let send = |msg: String, progress: i32| {
-        let _ = tx.send((msg, progress));
+    let send_step = |step: InstallStep, percent: i32| {
+        let _ = tx.send(InstallEvent::Step(step, percent));
     };
 
-    send("Preparing package...".to_string(), 10);
+    send_step(InstallStep::Prepare, 10);
 
     match options.mode {
         SignerMode::Pem => {
             let Some(account) = account else {
-                return Err("GSA account is required for PEM signing".to_string());
+                return Err(t!("install_error_gsa_required").to_string());
             };
 
-            send("Ensuring account is valid...".to_string(), 20);
+            send_step(InstallStep::VerifyAccount, 20);
 
             let session = DeveloperSession::new(
                 account.adsid().clone(),
@@ -313,16 +337,15 @@ pub(crate) async fn run_installation(
             let teams_response = session.qh_list_teams().await.map_err(|e| e.to_string())?;
 
             if teams_response.teams.is_empty() {
-                return Err("No teams available for this account".to_string());
+                return Err(t!("install_error_no_teams").to_string());
             }
 
             let team_id = account.team_id();
 
             if !team_id.is_empty() && !teams_response.teams.iter().any(|t| &t.team_id == team_id) {
-                return Err(format!(
-                    "Stored team ID '{}' not found in available teams. Please update your team selection in Settings.",
-                    team_id
-                ));
+                return Err(
+                    t!("install_error_team_not_found", team = team_id.to_string()).to_string(),
+                );
             }
 
             let team_id = if team_id.is_empty() {
@@ -331,10 +354,7 @@ pub(crate) async fn run_installation(
                 team_id
             };
 
-            let mut on_certificate_reset = || {
-                send(crate::certificate_reset::WARNING.to_string(), 20);
-                crate::certificate_reset::confirm()
-            };
+            let mut on_certificate_reset = || crate::certificate_reset::confirm();
             let identity = CertificateIdentity::new_with_session(
                 &session,
                 crate::defaults::get_data_path(),
@@ -346,7 +366,7 @@ pub(crate) async fn run_installation(
             .await
             .map_err(|e| e.to_string())?;
 
-            send("Ensuring device is registered...".to_string(), 30);
+            send_step(InstallStep::RegisterDevice, 30);
 
             if let Some(dev) = &device {
                 session
@@ -355,13 +375,13 @@ pub(crate) async fn run_installation(
                     .map_err(|e| e.to_string())?;
             }
 
-            send("Extracting package...".to_string(), 50);
+            send_step(InstallStep::Extract, 50);
 
             let mut signer = Signer::new(Some(identity), options.clone());
 
             let bundle = package.get_package_bundle().map_err(|e| e.to_string())?;
 
-            send("Signing package...".to_string(), 70);
+            send_step(InstallStep::Sign, 70);
 
             signer
                 .modify_bundle(&bundle, &Some(team_id.clone()))
@@ -380,13 +400,13 @@ pub(crate) async fn run_installation(
             package_file = bundle;
         }
         SignerMode::Adhoc => {
-            send("Extracting package...".to_string(), 50);
+            send_step(InstallStep::Extract, 50);
 
             let mut signer = Signer::new(None, options.clone());
 
             let bundle = package.get_package_bundle().map_err(|e| e.to_string())?;
 
-            send("Signing package...".to_string(), 70);
+            send_step(InstallStep::Sign, 70);
 
             signer
                 .modify_bundle(&bundle, &None)
@@ -401,7 +421,7 @@ pub(crate) async fn run_installation(
             package_file = bundle;
         }
         _ => {
-            send("Extracting package...".to_string(), 50);
+            send_step(InstallStep::Extract, 50);
 
             let bundle = package.get_package_bundle().map_err(|e| e.to_string())?;
 
@@ -409,57 +429,62 @@ pub(crate) async fn run_installation(
         }
     }
 
+    let outcome: InstallOutcome;
+
     match options.install_mode {
         SignerInstallMode::Install => {
             if let Some(dev) = &device {
                 if !dev.is_mac {
-                    send("Sending to device...".to_string(), 70);
+                    send_step(InstallStep::Send, 70);
 
                     let tx_clone = tx.clone();
-                    dev.install_app(&package_file.bundle_dir(), move |progress: i32| {
+                    dev.install_app(package_file.bundle_dir(), move |progress: i32| {
                         let tx = tx_clone.clone();
                         // Some libraries expect this future to be processed.
                         // We ensure it sends and resolves immediately.
                         Box::pin(async move {
-                            let _ = tx.send(("Installing...".to_string(), 70 + (progress / 5)));
+                            let _ = tx.send(InstallEvent::Step(
+                                InstallStep::Install,
+                                70 + (progress / 5),
+                            ));
                         })
                     })
                     .await
-                    .map_err(|e| format!("Install error: {}", e))?;
+                    .map_err(|e| t!("install_error_install", error = e.to_string()).to_string())?;
 
-                    if options.app.supports_pairing_file() {
-                        if let (Some(custom_identifier), Some(pairing_file_bundle_path)) = (
+                    if options.app.supports_pairing_file()
+                        && let (Some(custom_identifier), Some(pairing_file_bundle_path)) = (
                             options.custom_identifier.as_ref(),
                             options.app.pairing_file_path(),
                         ) {
                             let _ = dev
                                 .install_pairing_record(
                                     custom_identifier,
-                                    &pairing_file_bundle_path,
+                                    pairing_file_bundle_path,
                                 )
                                 .await;
                         }
-                    }
                 } else {
-                    send("Installing...".to_string(), 90);
+                    send_step(InstallStep::Install, 90);
 
-                    plume_utils::install_app_mac(&package_file.bundle_dir())
+                    plume_utils::install_app_mac(package_file.bundle_dir())
                         .await
                         .map_err(|e| e.to_string())?;
                 }
             } else {
-                return Err("No device connected for installation".to_string());
+                return Err(t!("install_error_no_device").to_string());
             }
+            outcome = InstallOutcome::Installed;
         }
         SignerInstallMode::Export => {
-            send("Exporting...".to_string(), 90);
+            send_step(InstallStep::Export, 90);
 
             let archive_path = package
-                .get_archive_based_on_path(&package_file.bundle_dir())
+                .get_archive_based_on_path(package_file.bundle_dir())
                 .map_err(|e| e.to_string())?;
 
             let file = rfd::AsyncFileDialog::new()
-                .set_title("Save Package As")
+                .set_title(t!("install_save_package_as"))
                 .set_file_name(
                     archive_path
                         .file_name()
@@ -469,16 +494,22 @@ pub(crate) async fn run_installation(
                 .save_file()
                 .await;
 
-            if let Some(save_path) = file {
-                tokio::fs::copy(&archive_path, &save_path.path())
-                    .await
-                    .map_err(|e| e.to_string())?;
+            match file {
+                Some(save_path) => {
+                    tokio::fs::copy(&archive_path, save_path.path())
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    outcome = InstallOutcome::Exported(save_path.path().to_path_buf());
+                }
+                None => {
+                    outcome = InstallOutcome::ExportCancelled;
+                }
             }
         }
     }
 
     if options.refresh && options.mode == SignerMode::Pem {
-        send("Saving for refresh...".to_string(), 75);
+        send_step(InstallStep::SaveForRefresh, 75);
         let path = get_data_path().join("refresh_store");
         tokio::fs::create_dir_all(&path)
             .await
@@ -498,7 +529,7 @@ pub(crate) async fn run_installation(
         };
         let dest_path = path.join(dest_name);
 
-        plume_utils::copy_dir_recursively(&package_file.bundle_dir(), &dest_path)
+        plume_utils::copy_dir_recursively(package_file.bundle_dir(), &dest_path)
             .await
             .map_err(|e| e.to_string())?;
 
@@ -515,18 +546,24 @@ pub(crate) async fn run_installation(
                 use plume_core::MobileProvision;
 
                 if let Ok(provision) = MobileProvision::load_with_path(&prov_path) {
-                    let expiration_date = provision.expiration_date().clone();
-                    let scheduled_refresh = expiration_date
+                    let expiration_date = *provision.expiration_date();
+                    let expires_at = expiration_date
                         .to_xml_format()
                         .parse::<chrono::DateTime<chrono::Utc>>()
                         .unwrap_or_else(|_| chrono::Utc::now() + chrono::Duration::days(4));
-                    let scheduled_refresh = scheduled_refresh - chrono::Duration::days(3);
+                    let scheduled_refresh = expires_at - chrono::Duration::days(3);
 
                     let refresh_app = plume_store::RefreshApp {
                         name: package_file.get_name(),
                         bundle_id: package_file.get_bundle_identifier(),
                         path: dest_path.clone(),
                         scheduled_refresh,
+                        expires_at: Some(expires_at),
+                        last_refreshed: None,
+                        last_error: None,
+                        failure_count: 0,
+                        next_attempt: None,
+                        enabled: true,
                     };
 
                     let mut refresh_device = store
@@ -540,12 +577,25 @@ pub(crate) async fn run_installation(
                             is_mac: dev.is_mac,
                         });
 
-                    if let Some(existing_app) = refresh_device
+                    if let Some(pos) = refresh_device
                         .apps
-                        .iter_mut()
-                        .find(|a| a.bundle_id == refresh_app.bundle_id)
+                        .iter()
+                        .position(|a| a.bundle_id == refresh_app.bundle_id)
                     {
-                        *existing_app = refresh_app;
+                        let old_path = refresh_device.apps[pos].path.clone();
+                        refresh_device.apps[pos] = refresh_app;
+                        // The replaced copy is stale; delete it unless it is the
+                        // same directory, and only inside our refresh store.
+                        let refresh_store = get_data_path().join("refresh_store");
+                        if old_path != refresh_device.apps[pos].path
+                            && old_path.starts_with(&refresh_store)
+                            && let Err(e) = tokio::fs::remove_dir_all(&old_path).await {
+                                log::warn!(
+                                    "Failed to delete old refresh copy at {:?}: {}",
+                                    old_path,
+                                    e
+                                );
+                            }
                     } else {
                         refresh_device.apps.push(refresh_app);
                     }
@@ -558,13 +608,13 @@ pub(crate) async fn run_installation(
         }
     }
 
-    send("Finished!".to_string(), 100);
-
-    Ok(())
+    Ok(outcome)
 }
 
 #[allow(dead_code)]
-pub(crate) async fn export_certificate(account: plume_store::GsaAccount) -> Result<(), String> {
+pub(crate) async fn export_certificate(
+    account: plume_store::GsaAccount,
+) -> Result<Option<std::path::PathBuf>, String> {
     use plume_core::{AnisetteConfiguration, CertificateIdentity, developer::DeveloperSession};
 
     let session = DeveloperSession::new(
@@ -578,16 +628,13 @@ pub(crate) async fn export_certificate(account: plume_store::GsaAccount) -> Resu
     let teams_response = session.qh_list_teams().await.map_err(|e| e.to_string())?;
 
     if teams_response.teams.is_empty() {
-        return Err("No teams available for this account".to_string());
+        return Err(t!("install_error_no_teams").to_string());
     }
 
     let team_id = account.team_id();
 
     if !team_id.is_empty() && !teams_response.teams.iter().any(|t| &t.team_id == team_id) {
-        return Err(format!(
-            "Stored team ID '{}' not found in available teams. Please update your team selection in Settings.",
-            team_id
-        ));
+        return Err(t!("install_error_team_not_found", team = team_id.to_string()).to_string());
     }
 
     let team_id = if team_id.is_empty() {
@@ -609,7 +656,7 @@ pub(crate) async fn export_certificate(account: plume_store::GsaAccount) -> Resu
     .map_err(|e| e.to_string())?;
 
     let Some(p12_data) = identity.p12_data else {
-        return Err("Missing p12 data".to_string());
+        return Err(t!("install_error_missing_p12").to_string());
     };
 
     let archive_path =
@@ -619,7 +666,7 @@ pub(crate) async fn export_certificate(account: plume_store::GsaAccount) -> Resu
         .map_err(|e| e.to_string())?;
 
     let file = rfd::AsyncFileDialog::new()
-        .set_title("Save Certificate As")
+        .set_title(t!("install_save_certificate_as"))
         .set_file_name(
             archive_path
                 .file_name()
@@ -633,9 +680,10 @@ pub(crate) async fn export_certificate(account: plume_store::GsaAccount) -> Resu
         tokio::fs::copy(&archive_path, &save_path.path())
             .await
             .map_err(|e| e.to_string())?;
+        return Ok(Some(save_path.path().to_path_buf()));
     }
 
-    Ok(())
+    Ok(None)
 }
 
 pub(crate) async fn fetch_teams(

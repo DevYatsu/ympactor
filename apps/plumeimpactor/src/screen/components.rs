@@ -1,0 +1,609 @@
+use iced::Length::Fill;
+use iced::widget::{button, column, container, opaque, row, rule, scrollable, text, tooltip};
+use iced::{Alignment, Element, Length, Theme};
+use rust_i18n::t;
+
+use crate::appearance;
+
+/// A screen page: a header row (title left, actions right) with an optional
+/// subtitle, then the body. The body scrolls vertically inside a column capped
+/// at [`appearance::CONTENT_MAX_WIDTH`] and centered. Never pass a Fill-height
+/// child as `body`: a scrollable offers unlimited height, so Fill would collapse.
+fn page_header<'a, M: 'a>(
+    title: String,
+    subtitle: Option<String>,
+    actions: Vec<Element<'a, M>>,
+) -> Element<'a, M> {
+    let mut title_col = column![
+        text(title)
+            .font(appearance::bold_font())
+            .size(appearance::FONT_TITLE)
+    ]
+    .spacing(appearance::SPACE_XS);
+
+    if let Some(subtitle) = subtitle {
+        title_col = title_col.push(text(subtitle).size(appearance::FONT_CAPTION).style(
+            |theme: &Theme| text::Style {
+                color: Some(appearance::muted_text(theme)),
+            },
+        ));
+    }
+
+    row![
+        title_col,
+        // Spacer pushes the actions to the right edge of the content column.
+        container(text("")).width(Fill),
+        row(actions).spacing(appearance::SPACE_S),
+    ]
+    .width(Fill)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+pub fn page<'a, M: 'a>(
+    title: String,
+    subtitle: Option<String>,
+    actions: Vec<Element<'a, M>>,
+    body: Element<'a, M>,
+) -> Element<'a, M> {
+    let header = page_header(title, subtitle, actions);
+
+    // Two nested containers: the outer fills the scrollable viewport and centers
+    // its child; the inner is capped at CONTENT_MAX_WIDTH, so wide windows keep
+    // the content column centered instead of left-aligned. The right padding
+    // keeps the floating scrollbar off the content.
+    let content = container(
+        container(
+            column![header, body]
+                .width(Fill)
+                .spacing(appearance::SPACE_L),
+        )
+        .width(Fill)
+        .max_width(appearance::CONTENT_MAX_WIDTH)
+        .padding(iced::Padding {
+            right: appearance::SCROLLBAR_GUTTER,
+            ..iced::Padding::new(appearance::SPACE_XL)
+        }),
+    )
+    .center_x(Fill);
+
+    scrollable(content)
+        .direction(appearance::thin_scrollbar())
+        .style(appearance::s_scrollable)
+        .width(Fill)
+        .height(Fill)
+        .into()
+}
+
+/// A page whose body is a single empty state, centered on both axes in the space
+/// under the header. Not scrollable: a scrollable cannot center vertically.
+pub fn page_empty<'a, M: 'a>(
+    title: String,
+    subtitle: Option<String>,
+    empty: Element<'a, M>,
+) -> Element<'a, M> {
+    column![
+        page_header(title, subtitle, Vec::new()),
+        container(empty).center(Fill),
+    ]
+    .spacing(appearance::SPACE_L)
+    .padding(appearance::SPACE_XL)
+    .into()
+}
+
+/// A surface card: card background, 1px border, RADIUS_L corners, L padding.
+#[allow(dead_code)] // used by screens restyled in later phases
+pub fn card<'a, M: 'a>(content: Element<'a, M>) -> Element<'a, M> {
+    container(content)
+        .width(Fill)
+        .padding(appearance::SPACE_L)
+        .style(|theme: &Theme| container::Style {
+            background: Some(iced::Background::Color(appearance::surface_card(theme))),
+            border: iced::Border {
+                width: 1.0,
+                color: appearance::border_color(theme),
+                radius: appearance::RADIUS_L.into(),
+            },
+            ..Default::default()
+        })
+        .into()
+}
+
+/// A muted caption title above its content (callers wrap the content in [`card`]).
+#[allow(dead_code)] // used by screens restyled in later phases
+pub fn section<'a, M: 'a>(title: String, content: Element<'a, M>) -> Element<'a, M> {
+    column![
+        text(title)
+            .size(appearance::FONT_CAPTION)
+            .style(|theme: &Theme| text::Style {
+                color: Some(appearance::muted_text(theme)),
+            }),
+        content,
+    ]
+    .spacing(appearance::SPACE_S)
+    .into()
+}
+
+/// A row inside a card: optional leading element, title, optional subtitle and
+/// optional trailing element pushed to the right edge. Single-line rows are
+/// 48px tall; rows with a subtitle grow to fit (iced 0.14 has no min-height).
+#[allow(dead_code)] // used by screens restyled in later phases
+pub fn list_row<'a, M: 'a>(
+    leading: Option<Element<'a, M>>,
+    title: String,
+    subtitle: Option<String>,
+    trailing: Option<Element<'a, M>>,
+) -> Element<'a, M> {
+    list_row_widget(
+        leading,
+        text(title).size(appearance::FONT_BODY).into(),
+        subtitle,
+        trailing,
+    )
+}
+
+/// [`list_row`] variant whose title is a custom widget (e.g. `sensitive_text`).
+pub fn list_row_widget<'a, M: 'a>(
+    leading: Option<Element<'a, M>>,
+    title: Element<'a, M>,
+    subtitle: Option<String>,
+    trailing: Option<Element<'a, M>>,
+) -> Element<'a, M> {
+    let has_subtitle = subtitle.is_some();
+
+    let mut title_col = column![title].spacing(appearance::SPACE_XS);
+    if let Some(subtitle) = subtitle {
+        title_col = title_col.push(text(subtitle).size(appearance::FONT_CAPTION).style(
+            |theme: &Theme| text::Style {
+                color: Some(appearance::muted_text(theme)),
+            },
+        ));
+    }
+
+    let mut children: Vec<Element<'a, M>> = Vec::new();
+    if let Some(leading) = leading {
+        children.push(leading);
+    }
+    // Fill makes iced size the trailing control first, so long subtitles wrap
+    // instead of squeezing the control into one word per line.
+    children.push(title_col.width(Fill).into());
+    if let Some(trailing) = trailing {
+        children.push(trailing);
+    }
+
+    let height = if has_subtitle {
+        Length::Shrink
+    } else {
+        Length::Fixed(48.0)
+    };
+
+    container(
+        row(children)
+            .spacing(appearance::SPACE_M)
+            .align_y(Alignment::Center),
+    )
+    .width(Fill)
+    .height(height)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+/// A list of rows with a thin divider between each pair. Wrap in [`card`] for
+/// the surfaced variant.
+#[allow(dead_code)] // used by screens restyled in later phases
+pub fn list<'a, M: 'a>(rows: Vec<Element<'a, M>>) -> Element<'a, M> {
+    let mut col = iced::widget::Column::new();
+    for (index, row) in rows.into_iter().enumerate() {
+        if index > 0 {
+            col = col.push(divider());
+        }
+        col = col.push(row);
+    }
+    col.into()
+}
+
+#[allow(dead_code)] // only used by `list`
+fn divider<'a, M: 'a>() -> Element<'a, M> {
+    rule::horizontal(1)
+        .style(|theme: &Theme| rule::Style {
+            color: appearance::border_color(theme),
+            radius: 0.0.into(),
+            fill_mode: rule::FillMode::Full,
+            snap: true,
+        })
+        .into()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)] // used by screens restyled in later phases
+pub enum StatusKind {
+    Ok,
+    Warning,
+    Danger,
+    Neutral,
+    Info,
+}
+
+#[allow(dead_code)] // only used by `status_pill`
+impl StatusKind {
+    fn color(self, theme: &Theme) -> iced::Color {
+        let palette = theme.palette();
+        match self {
+            StatusKind::Ok => palette.success,
+            StatusKind::Warning => palette.warning,
+            StatusKind::Danger => palette.danger,
+            StatusKind::Neutral => palette.text,
+            StatusKind::Info => palette.primary,
+        }
+    }
+}
+
+/// A small rounded pill: tinted background at 15% with coloured caption text.
+#[allow(dead_code)] // used by screens restyled in later phases
+pub fn status_pill<'a, M: 'a>(kind: StatusKind, label: String) -> Element<'a, M> {
+    container(
+        text(label)
+            .size(appearance::FONT_CAPTION)
+            .style(move |theme: &Theme| text::Style {
+                color: Some(kind.color(theme)),
+            }),
+    )
+    .padding(
+        iced::Padding::ZERO
+            .vertical(appearance::SPACE_XS)
+            .horizontal(appearance::SPACE_S),
+    )
+    .style(move |theme: &Theme| container::Style {
+        background: Some(iced::Background::Color(kind.color(theme).scale_alpha(0.15))),
+        border: iced::Border {
+            radius: appearance::RADIUS_L.into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+    .into()
+}
+
+/// A centered empty-state block: large icon, title, muted body, optional action.
+pub fn empty_state<'a, M: 'a>(
+    icon: &'static str,
+    title: String,
+    body: String,
+    action: Option<Element<'a, M>>,
+) -> Element<'a, M> {
+    let mut col = column![
+        text(icon).font(appearance::icon_font()).size(28.0),
+        text(title)
+            .font(appearance::bold_font())
+            .size(appearance::FONT_SUBHEAD),
+        text(body)
+            .size(appearance::FONT_BODY)
+            .style(|theme: &Theme| text::Style {
+                color: Some(appearance::muted_text(theme)),
+            }),
+    ]
+    .spacing(appearance::SPACE_M)
+    .align_x(Alignment::Center);
+
+    if let Some(action) = action {
+        col = col.push(action);
+    }
+
+    container(col)
+        .width(Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .padding(appearance::SPACE_XL)
+        .into()
+}
+
+/// A sidebar navigation entry, 36px tall with RADIUS_M corners. Selected items
+/// use the primary colour at 14% background, hover text at 6%. `msg` is `None`
+/// while navigation is disabled (e.g. during a running install).
+pub fn nav_item<'a, M: Clone + 'a>(
+    icon: &'static str,
+    label: String,
+    selected: bool,
+    badge: Option<u32>,
+    msg: Option<M>,
+) -> Element<'a, M> {
+    let mut content = row![
+        appearance::icon(icon),
+        text(label).size(appearance::FONT_BODY),
+        // Spacer pushes the badge to the right edge.
+        container(text("")).width(Fill),
+    ]
+    .spacing(appearance::SPACE_S)
+    .align_y(Alignment::Center)
+    .width(Fill)
+    // The button has a fixed height; the row must fill it for align_y to center the label.
+    .height(Fill);
+
+    if let Some(count) = badge {
+        content = content.push(
+            container(
+                text(count.to_string())
+                    .size(appearance::FONT_CAPTION)
+                    .style(|theme: &Theme| text::Style {
+                        color: Some(theme.palette().background),
+                    }),
+            )
+            .padding(
+                iced::Padding::ZERO
+                    .vertical(1.0)
+                    .horizontal(appearance::SPACE_S),
+            )
+            .style(|theme: &Theme| container::Style {
+                background: Some(iced::Background::Color(theme.palette().primary)),
+                border: iced::Border {
+                    radius: appearance::RADIUS_L.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+        );
+    }
+
+    button(content)
+        .width(Fill)
+        .height(36.0)
+        .padding(iced::Padding::ZERO.horizontal(appearance::SPACE_M))
+        .on_press_maybe(msg)
+        .style(move |theme: &Theme, status: button::Status| {
+            let palette = theme.palette();
+            let (background, text_color) = match status {
+                button::Status::Disabled => {
+                    (iced::Color::TRANSPARENT, appearance::muted_text(theme))
+                }
+                _ if selected => (palette.primary.scale_alpha(0.14), palette.primary),
+                button::Status::Hovered | button::Status::Pressed => {
+                    (palette.text.scale_alpha(0.06), palette.text)
+                }
+                button::Status::Active => (iced::Color::TRANSPARENT, palette.text),
+            };
+            button::Style {
+                background: Some(iced::Background::Color(background)),
+                text_color,
+                border: iced::Border {
+                    radius: appearance::RADIUS_M.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }
+        })
+        .into()
+}
+
+/// Full-size container with a semi-transparent black backdrop centering a card.
+pub fn modal<'a, M: 'a>(content: Element<'a, M>) -> Element<'a, M> {
+    // iced's scrollbar floats over the content; keep a gutter so it never covers buttons.
+    let content = container(content).padding(iced::Padding {
+        right: appearance::SCROLLBAR_GUTTER,
+        ..iced::Padding::ZERO
+    });
+    let card = container(
+        scrollable(content)
+            .direction(appearance::thin_scrollbar())
+            .style(appearance::s_scrollable)
+            .height(iced::Length::Shrink),
+    )
+    .padding(appearance::SPACE_L)
+    .max_width(460.0)
+    .style(|theme: &Theme| container::Style {
+        background: Some(iced::Background::Color(appearance::surface_card(theme))),
+        border: iced::Border {
+            width: 1.0,
+            color: appearance::border_color(theme),
+            radius: appearance::RADIUS_L.into(),
+        },
+        ..Default::default()
+    });
+
+    // `opaque` makes the backdrop swallow clicks so the UI behind the dialog stays inert.
+    opaque(
+        container(card)
+            .width(Fill)
+            .height(Fill)
+            .center(Fill)
+            .style(|_theme: &Theme| container::Style {
+                background: Some(iced::Background::Color(iced::Color {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a: 0.45,
+                })),
+                ..Default::default()
+            }),
+    )
+}
+
+/// A confirmation dialog built on [`modal`].
+pub fn confirm_dialog<'a, M: Clone + 'a>(
+    title: String,
+    body: String,
+    confirm_label: String,
+    on_cancel: M,
+    on_confirm: M,
+    destructive: bool,
+) -> Element<'a, M> {
+    let title_text = text(title)
+        .font(appearance::bold_font())
+        .size(appearance::FONT_SUBHEAD);
+
+    let body_text = text(body);
+
+    let confirm_button = if destructive {
+        button(text(confirm_label))
+            .on_press(on_confirm)
+            .style(appearance::d_button)
+    } else {
+        button(text(confirm_label))
+            .on_press(on_confirm)
+            .style(appearance::p_button)
+    };
+
+    let actions = row![
+        container(text("")).width(Fill),
+        button(text(t!("cancel")))
+            .on_press(on_cancel)
+            .style(appearance::s_button),
+        confirm_button,
+    ]
+    .spacing(appearance::SPACE_M)
+    .align_y(Alignment::Center);
+
+    let content = iced::widget::Column::new()
+        .push(title_text)
+        .push(body_text)
+        .push(actions)
+        .spacing(appearance::SPACE_M);
+
+    modal(content.into())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
+pub enum BannerKind {
+    Success,
+    Info,
+    Error,
+}
+
+#[derive(Debug, Clone)]
+pub struct Banner {
+    pub kind: BannerKind,
+    pub text: String,
+}
+
+#[allow(dead_code)]
+impl Banner {
+    pub fn success(text: impl Into<String>) -> Self {
+        Self {
+            kind: BannerKind::Success,
+            text: text.into(),
+        }
+    }
+
+    pub fn info(text: impl Into<String>) -> Self {
+        Self {
+            kind: BannerKind::Info,
+            text: text.into(),
+        }
+    }
+
+    pub fn error(text: impl Into<String>) -> Self {
+        Self {
+            kind: BannerKind::Error,
+            text: text.into(),
+        }
+    }
+}
+
+/// A full-width inline banner with a colored border, prefix glyph, and dismiss button.
+pub fn banner_view<'a, M: Clone + 'a>(banner: &'a Banner, on_dismiss: M) -> Element<'a, M> {
+    let (glyph, kind): (&str, fn(&Theme) -> iced::Color) = match banner.kind {
+        BannerKind::Success => ("✓", |theme| theme.palette().success),
+        BannerKind::Info => ("i", |theme| theme.palette().primary),
+        BannerKind::Error => ("!", |theme| theme.palette().danger),
+    };
+
+    let container_style = move |theme: &Theme| container::Style {
+        background: Some(iced::Background::Color(appearance::surface_card(theme))),
+        border: iced::Border {
+            width: 1.0,
+            color: kind(theme),
+            radius: appearance::RADIUS_M.into(),
+        },
+        ..Default::default()
+    };
+
+    let glyph_text = text(glyph)
+        .size(appearance::FONT_BODY)
+        .style(move |theme: &Theme| text::Style {
+            color: Some(kind(theme)),
+        });
+
+    let dismiss = button(text("×"))
+        .on_press(on_dismiss)
+        .style(appearance::s_button)
+        .padding(2);
+
+    let content = row![
+        glyph_text,
+        super::selectable_text::selectable_text(banner.text.clone()),
+        dismiss,
+    ]
+    .spacing(appearance::SPACE_M)
+    .align_y(Alignment::Center);
+
+    container(content)
+        .width(Fill)
+        .padding(appearance::SPACE_M)
+        .style(container_style)
+        .into()
+}
+
+/// Red error text the user can select and copy, like text in a browser.
+pub fn copyable_error<'a, M: 'a>(message: String, size: f32) -> Element<'a, M> {
+    super::selectable_text::selectable_text(message)
+        .size(size)
+        .color(appearance::DANGER)
+        .into()
+}
+
+/// A small "?" icon with a tooltip explaining `text`.
+#[allow(dead_code)]
+pub fn help<'a, M: 'a>(text_content: String) -> Element<'a, M> {
+    let question = text("?")
+        .size(appearance::FONT_CAPTION)
+        .style(|theme: &Theme| text::Style {
+            color: Some(appearance::muted_text(theme)),
+        });
+
+    let tooltip_content = container(text(text_content))
+        .padding(appearance::SPACE_S)
+        .max_width(280.0)
+        .style(|theme: &Theme| container::Style {
+            background: Some(iced::Background::Color(appearance::surface_card(theme))),
+            border: iced::Border {
+                width: 1.0,
+                color: appearance::border_color(theme),
+                radius: appearance::RADIUS_M.into(),
+            },
+            ..Default::default()
+        });
+
+    tooltip(question, tooltip_content, tooltip::Position::Top).into()
+}
+
+/// A labeled field: label on top, control in the middle, optional helper text below.
+pub fn field<'a, M: 'a>(
+    label: String,
+    helper: Option<String>,
+    control: Element<'a, M>,
+) -> Element<'a, M> {
+    let mut col = iced::widget::Column::new()
+        .push(text(label).size(appearance::FONT_CAPTION))
+        .push(control)
+        .spacing(appearance::SPACE_XS);
+
+    if let Some(helper_text) = helper {
+        col = col.push(
+            text(helper_text)
+                .size(appearance::FONT_CAPTION)
+                .style(|theme: &Theme| text::Style {
+                    color: Some(appearance::muted_text(theme)),
+                }),
+        );
+    }
+
+    col.into()
+}
+
+/// A bold section title.
+#[allow(dead_code)]
+pub fn section_title<'a, M: 'a>(title: String) -> Element<'a, M> {
+    text(title)
+        .font(appearance::bold_font())
+        .size(appearance::FONT_SUBHEAD)
+        .into()
+}

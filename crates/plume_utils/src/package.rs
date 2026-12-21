@@ -85,49 +85,7 @@ impl Package {
         archive_entries: &[String],
         plist: &Dictionary,
     ) -> Option<Vec<u8>> {
-        // Collects all candidate icon base names from the plist, in order of preference.
-        // CFBundleIcons (iPhone) takes priority, fall back to CFBundleIcons~ipad, then
-        // top-level CFBundleIconFiles.
-        let mut icon_names: Vec<String> = Vec::new();
-
-        let primary_from = |d: &Dictionary| -> Vec<String> {
-            d.get("CFBundlePrimaryIcon")
-                .and_then(|v| v.as_dictionary())
-                .and_then(|d| d.get("CFBundleIconFiles"))
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|v| v.as_string())
-                        .map(|s| s.to_string())
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default()
-        };
-
-        if let Some(d) = plist.get("CFBundleIcons").and_then(|v| v.as_dictionary()) {
-            icon_names.extend(primary_from(d));
-        }
-        if let Some(d) = plist
-            .get("CFBundleIcons~ipad")
-            .and_then(|v| v.as_dictionary())
-        {
-            for n in primary_from(d) {
-                if !icon_names.contains(&n) {
-                    icon_names.push(n);
-                }
-            }
-        }
-        if let Some(arr) = plist.get("CFBundleIconFiles").and_then(|v| v.as_array()) {
-            for n in arr
-                .iter()
-                .filter_map(|v| v.as_string())
-                .map(|s| s.to_string())
-            {
-                if !icon_names.contains(&n) {
-                    icon_names.push(n);
-                }
-            }
-        }
+        let icon_names = icon_names_from_plist(plist);
 
         if icon_names.is_empty() {
             return None;
@@ -173,7 +131,7 @@ impl Package {
             .find(|p| p.is_dir() && p.extension().and_then(|e| e.to_str()) == Some("app"))
             .ok_or_else(|| Error::PackageInfoPlistMissing)?;
 
-        Ok(Bundle::new(app_dir)?)
+        Bundle::new(app_dir)
     }
 
     pub fn get_archive_based_on_path(&self, path: &PathBuf) -> Result<PathBuf, Error> {
@@ -287,4 +245,99 @@ impl Package {
         let new_settings = SignerOptions::new_for_app(app);
         *settings = new_settings;
     }
+}
+
+/// Collects all candidate icon base names from an Info.plist dictionary, in
+/// order of preference: CFBundleIcons (iPhone) takes priority, fall back to
+/// CFBundleIcons~ipad, then top-level CFBundleIconFiles.
+fn icon_names_from_plist(plist: &Dictionary) -> Vec<String> {
+    let mut icon_names: Vec<String> = Vec::new();
+
+    let primary_from = |d: &Dictionary| -> Vec<String> {
+        d.get("CFBundlePrimaryIcon")
+            .and_then(|v| v.as_dictionary())
+            .and_then(|d| d.get("CFBundleIconFiles"))
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_string())
+                    .map(|s| s.to_string())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+
+    if let Some(d) = plist.get("CFBundleIcons").and_then(|v| v.as_dictionary()) {
+        icon_names.extend(primary_from(d));
+    }
+    if let Some(d) = plist
+        .get("CFBundleIcons~ipad")
+        .and_then(|v| v.as_dictionary())
+    {
+        for n in primary_from(d) {
+            if !icon_names.contains(&n) {
+                icon_names.push(n);
+            }
+        }
+    }
+    if let Some(arr) = plist.get("CFBundleIconFiles").and_then(|v| v.as_array()) {
+        for n in arr
+            .iter()
+            .filter_map(|v| v.as_string())
+            .map(|s| s.to_string())
+        {
+            if !icon_names.contains(&n) {
+                icon_names.push(n);
+            }
+        }
+    }
+
+    icon_names
+}
+
+/// Reads the app icon PNG from an extracted .app bundle directory.
+///
+/// Icon file names come from the bundle's Info.plist (see
+/// [`icon_names_from_plist`]); the largest PNG in the bundle whose file name
+/// starts with one of those names wins. CgBI-optimized PNGs are normalized so
+/// standard decoders can read them. Returns `None` when no icon can be found.
+pub fn bundle_icon_png(bundle_dir: &std::path::Path) -> Option<Vec<u8>> {
+    let plist = plist::Value::from_file(bundle_dir.join("Info.plist")).ok()?;
+    let icon_names = icon_names_from_plist(plist.as_dictionary()?);
+    if icon_names.is_empty() {
+        return None;
+    }
+
+    let mut best: Option<(u64, PathBuf)> = None;
+    for entry in fs::read_dir(bundle_dir).ok()? {
+        let Ok(entry) = entry else { continue };
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let file_name = entry.file_name();
+        let file_name = file_name.to_string_lossy();
+        if !file_name.to_lowercase().ends_with(".png") {
+            continue;
+        }
+        if !icon_names.iter().any(|name| file_name.starts_with(name)) {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if best
+            .as_ref()
+            .is_none_or(|(best_len, _)| metadata.len() > *best_len)
+        {
+            best = Some((metadata.len(), path));
+        }
+    }
+
+    let (_, path) = best?;
+    let data = fs::read(path).ok()?;
+    if data.is_empty() {
+        return None;
+    }
+    Some(crate::cgbi::normalize(data))
 }

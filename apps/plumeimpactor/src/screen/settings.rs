@@ -1,11 +1,13 @@
 use std::collections::HashMap;
 
-use iced::widget::{button, checkbox, column, container, pick_list, row, scrollable, text};
-use iced::{Alignment, Element, Fill, Task};
+use iced::widget::{button, checkbox, column, pick_list, row, text};
+use iced::{Element, Task};
 use plume_store::AccountStore;
 use rust_i18n::t;
 
 use crate::appearance;
+use crate::screen::components;
+use crate::screen::sensitive_text::{Mask, sensitive_text};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Team {
@@ -15,7 +17,8 @@ pub struct Team {
 
 impl std::fmt::Display for Team {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} ({})", self.name, self.id)
+        // The ID is shown blurred beside the picker, never in its plain-text label.
+        write!(f, "{}", self.name)
     }
 }
 
@@ -27,10 +30,11 @@ pub enum Message {
     ExportP12,
     SelectTeam(String, String),
     FetchTeams(String),
-    TeamsLoaded(String, Vec<Team>),
+    TeamsLoaded(String, Result<Vec<Team>, String>),
     ToggleAutoStart(bool),
     SelectLocale(Option<String>),
     ResetAnisetteData,
+    OpenLink(&'static str),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,6 +71,7 @@ impl std::fmt::Display for LocaleChoice {
 #[derive(Debug)]
 pub struct SettingsScreen {
     teams: HashMap<String, Vec<Team>>,
+    teams_errors: HashMap<String, String>,
     loading_teams: Option<String>,
 }
 
@@ -74,6 +79,7 @@ impl SettingsScreen {
     pub fn new() -> Self {
         Self {
             teams: HashMap::new(),
+            teams_errors: HashMap::new(),
             loading_teams: None,
         }
     }
@@ -82,19 +88,28 @@ impl SettingsScreen {
         match message {
             Message::FetchTeams(ref email) => {
                 self.loading_teams = Some(email.clone());
+                self.teams_errors.remove(email);
                 Task::none()
             }
-            Message::TeamsLoaded(email, teams) => {
-                self.teams.insert(email, teams);
+            Message::TeamsLoaded(email, result) => {
                 self.loading_teams = None;
+                match result {
+                    Ok(teams) => {
+                        self.teams.insert(email.clone(), teams);
+                        self.teams_errors.remove(&email);
+                    }
+                    Err(e) => {
+                        self.teams_errors.insert(email, e);
+                    }
+                }
                 Task::none()
             }
             Message::ToggleAutoStart(_) => Task::none(),
             Message::SelectTeam(_, _) => Task::none(),
             Message::SelectLocale(_) => Task::none(),
-            Message::ResetAnisetteData => {
-                let path = crate::defaults::get_data_path().join("state.plist");
-                let _ = std::fs::remove_file(path);
+            Message::ResetAnisetteData => Task::none(),
+            Message::OpenLink(url) => {
+                let _ = open::that(url);
                 Task::none()
             }
             _ => Task::none(),
@@ -105,12 +120,17 @@ impl SettingsScreen {
         &'a self,
         account_store: &'a Option<AccountStore>,
         selected_locale: &'a Option<String>,
+        exporting_p12: bool,
     ) -> Element<'a, Message> {
         let Some(store) = account_store else {
-            return column![text(t!("settings_loading_accounts"))]
-                .spacing(appearance::THEME_PADDING)
-                .padding(appearance::THEME_PADDING)
-                .into();
+            return components::page(
+                t!("nav_settings").to_string(),
+                None,
+                Vec::new(),
+                column![text(t!("settings_loading_accounts"))]
+                    .spacing(appearance::SPACE_M)
+                    .into(),
+            );
         };
 
         let mut accounts: Vec<_> = store.accounts().iter().collect();
@@ -120,39 +140,70 @@ impl SettingsScreen {
             .selected_account()
             .and_then(|acc| accounts.iter().position(|(e, _)| *e == acc.email()));
 
-        let mut content = column![].spacing(appearance::THEME_PADDING);
+        let mut body = column![].spacing(appearance::SPACE_L);
 
-        if !accounts.is_empty() {
-            let account_list = accounts.iter().enumerate().fold(
-                column![].spacing(appearance::THEME_PADDING),
-                |content, (index, (email, account))| {
-                    let marker = if Some(index) == selected_index {
-                        "[✓] "
+        body = body.push(self.view_account_section(&accounts, selected_index));
+        body = body.push(self.view_certificate_section(exporting_p12));
+        body = body.push(self.view_app_section(selected_locale));
+        body = body.push(self.view_troubleshooting_section());
+        body = body.push(self.view_about_section());
+
+        components::page(
+            t!("nav_settings").to_string(),
+            None,
+            Vec::new(),
+            body.into(),
+        )
+    }
+
+    fn view_account_section<'a>(
+        &'a self,
+        accounts: &[(&'a String, &'a plume_store::GsaAccount)],
+        selected_index: Option<usize>,
+    ) -> Element<'a, Message> {
+        let mut rows: Vec<Element<'a, Message>> = Vec::new();
+
+        if accounts.is_empty() {
+            rows.push(
+                text(t!("settings_no_accounts_yet"))
+                    .size(appearance::FONT_BODY)
+                    .style(|theme: &iced::Theme| text::Style {
+                        color: Some(appearance::muted_text(theme)),
+                    })
+                    .into(),
+            );
+        } else {
+            for (index, (email, account)) in accounts.iter().enumerate() {
+                let is_selected = Some(index) == selected_index;
+
+                let select_btn = button(text(if is_selected {
+                    t!("settings_selected").to_string()
+                } else {
+                    t!("settings_select").to_string()
+                }))
+                .on_press_maybe(if is_selected {
+                    None
+                } else {
+                    Some(Message::SelectAccount(index))
+                })
+                .style(if is_selected {
+                    appearance::p_button
+                } else {
+                    appearance::s_button
+                });
+
+                let mut subtitle = None;
+                if is_selected {
+                    let team_id = account.team_id();
+                    let is_loading = self.loading_teams.as_ref() == Some(*email);
+                    let teams = self.teams.get(*email).cloned().unwrap_or_default();
+                    let teams_error = self.teams_errors.get(*email).cloned();
+
+                    if let Some(ref err) = teams_error {
+                        subtitle = Some(
+                            t!("settings_couldnt_load_teams", error = err.clone()).to_string(),
+                        );
                     } else {
-                        "[ ] "
-                    };
-                    let style = if Some(index) == selected_index {
-                        appearance::p_button
-                    } else {
-                        appearance::s_button
-                    };
-
-                    let account_button = button(
-                        text(format!("{}{}", marker, account.email()))
-                            .size(appearance::THEME_FONT_SIZE)
-                            .align_x(Alignment::Start),
-                    )
-                    .on_press(Message::SelectAccount(index))
-                    .style(style)
-                    .width(Fill);
-
-                    let mut account_row = row![account_button].spacing(appearance::THEME_PADDING);
-
-                    if Some(index) == selected_index {
-                        let team_id = account.team_id();
-                        let is_loading = self.loading_teams.as_ref() == Some(email);
-                        let teams = self.teams.get(*email).cloned().unwrap_or_default();
-
                         let current_team = if !team_id.is_empty() {
                             teams.iter().find(|t| t.id == *team_id).cloned()
                         } else {
@@ -160,11 +211,9 @@ impl SettingsScreen {
                         };
 
                         let placeholder = if is_loading {
-                            t!("settings_select_teams").to_string()
-                        } else if !team_id.is_empty() {
-                            team_id.to_string()
-                        } else {
                             t!("settings_loading_teams").to_string()
+                        } else {
+                            t!("settings_select_teams").to_string()
                         };
 
                         let email_owned = email.to_string();
@@ -174,52 +223,180 @@ impl SettingsScreen {
                         })
                         .placeholder(placeholder)
                         .on_open(Message::FetchTeams(email.to_string()))
-                        .style(appearance::s_pick_list)
-                        .width(Fill);
+                        .style(appearance::s_pick_list);
 
-                        account_row = account_row.push(team_pick);
+                        let mut team_control = row![]
+                            .spacing(appearance::SPACE_M)
+                            .align_y(iced::Alignment::Center);
+                        if !team_id.is_empty() {
+                            team_control = team_control.push(
+                                sensitive_text(team_id.to_string(), Mask::Blur)
+                                    .font(appearance::mono_font())
+                                    .size(appearance::FONT_CAPTION)
+                                    .no_wrap(),
+                            );
+                        }
+                        team_control = team_control.push(team_pick);
+
+                        // The team picker goes below the account row, not as a trailing element.
+                        rows.push(components::list_row_widget(
+                            None,
+                            sensitive_text(account.email().clone(), Mask::Email)
+                                .size(appearance::FONT_BODY)
+                                .into(),
+                            Some(t!("settings_team").to_string()),
+                            Some(team_control.into()),
+                        ));
+                        continue;
                     }
+                }
 
-                    content.push(account_row)
-                },
-            );
-
-            content = content.push(container(scrollable(account_list)).height(Fill).style(
-                |theme: &iced::Theme| container::Style {
-                    border: iced::Border {
-                        width: 1.0,
-                        color: theme.palette().background.scale_alpha(0.5),
-                        radius: appearance::THEME_CORNER_RADIUS.into(),
-                    },
-                    ..Default::default()
-                },
-            ));
-        } else {
-            content = content.push(text(t!("settings_no_accounts_yet")));
+                rows.push(components::list_row_widget(
+                    None,
+                    sensitive_text(account.email().clone(), Mask::Email)
+                        .size(appearance::FONT_BODY)
+                        .into(),
+                    subtitle,
+                    Some(select_btn.into()),
+                ));
+            }
         }
 
-        let auto_start_enabled = crate::startup::auto_start_enabled();
-        content = content.push(self.view_auto_start_toggle(auto_start_enabled));
-        content = content.push(self.view_language_picker(selected_locale));
-        content = content.push(self.view_account_buttons(selected_index));
-        content = content.push(
-            button(appearance::icon_text(
-                appearance::MINUS,
-                t!("settings_reset_adi"),
-                None,
-            ))
-            .on_press(Message::ResetAnisetteData)
-            .style(appearance::s_button),
-        );
+        // Add / remove sit on the right of a footer under the account rows, next to the helper text.
+        let mut action_buttons = row![
+            button(text(t!("settings_add_account")))
+                .on_press(Message::ShowLogin)
+                .style(appearance::s_button),
+        ]
+        .spacing(appearance::SPACE_S)
+        .align_y(iced::Alignment::Center);
 
-        content.into()
+        if let Some(index) = selected_index {
+            action_buttons = action_buttons.push(
+                button(text(t!("settings_remove_account")))
+                    .on_press(Message::RemoveAccount(index))
+                    .style(appearance::d_button),
+            );
+        }
+
+        let footer = row![
+            text(t!("settings_account_helper"))
+                .size(appearance::FONT_CAPTION)
+                .width(iced::Fill)
+                .style(|theme: &iced::Theme| text::Style {
+                    color: Some(appearance::muted_text(theme)),
+                }),
+            action_buttons,
+        ]
+        .spacing(appearance::SPACE_M)
+        .align_y(iced::Alignment::Center);
+
+        components::section(
+            t!("settings_section_account").to_string(),
+            components::card(
+                column![components::list(rows), footer]
+                    .spacing(appearance::SPACE_M)
+                    .into(),
+            ),
+        )
     }
 
-    fn view_auto_start_toggle(&self, auto_start_enabled: bool) -> Element<'_, Message> {
-        checkbox(auto_start_enabled)
-            .label(t!("settings_launch_on_startup"))
-            .on_toggle(Message::ToggleAutoStart)
-            .into()
+    fn view_certificate_section(&self, exporting_p12: bool) -> Element<'_, Message> {
+        let export_btn = button(text(if exporting_p12 {
+            t!("settings_exporting").to_string()
+        } else {
+            t!("settings_action_export").to_string()
+        }))
+        .on_press_maybe(if exporting_p12 {
+            None
+        } else {
+            Some(Message::ExportP12)
+        })
+        .style(appearance::s_button);
+
+        let row = components::list_row(
+            None,
+            t!("settings_export_p12").to_string(),
+            Some(t!("settings_certificate_helper").to_string()),
+            Some(export_btn.into()),
+        );
+
+        components::section(
+            t!("settings_section_certificate").to_string(),
+            components::card(row),
+        )
+    }
+
+    fn view_app_section<'a>(&'a self, selected_locale: &'a Option<String>) -> Element<'a, Message> {
+        let auto_start_enabled = crate::startup::auto_start_enabled();
+
+        // The row title already names the setting.
+        let auto_start_checkbox = checkbox(auto_start_enabled).on_toggle(Message::ToggleAutoStart);
+
+        let auto_start_row = components::list_row(
+            None,
+            t!("settings_launch_on_startup").to_string(),
+            Some(t!("settings_app_helper").to_string()),
+            Some(auto_start_checkbox.into()),
+        );
+
+        let language_picker = self.view_language_picker(selected_locale);
+        let language_row = components::list_row(
+            None,
+            t!("settings_language").to_string(),
+            None,
+            Some(language_picker),
+        );
+
+        components::section(
+            t!("settings_section_app").to_string(),
+            components::card(components::list(vec![auto_start_row, language_row])),
+        )
+    }
+
+    fn view_troubleshooting_section(&self) -> Element<'_, Message> {
+        let reset_btn = button(text(t!("settings_action_reset")))
+            .on_press(Message::ResetAnisetteData)
+            .style(appearance::d_button);
+
+        let row = components::list_row(
+            None,
+            t!("settings_reset_adi").to_string(),
+            Some(t!("settings_troubleshooting_helper").to_string()),
+            Some(reset_btn.into()),
+        );
+
+        components::section(
+            t!("settings_section_troubleshooting").to_string(),
+            components::card(row),
+        )
+    }
+
+    fn view_about_section(&self) -> Element<'_, Message> {
+        let version = env!("CARGO_PKG_VERSION");
+
+        let version_row = components::list_row(
+            None,
+            t!("settings_version").to_string(),
+            Some(version.to_string()),
+            None,
+        );
+
+        let github_btn = button(text(t!("settings_github_link")))
+            .on_press(Message::OpenLink("https://github.com/DevYatsu/ympactor"))
+            .style(appearance::s_button);
+
+        let github_row = components::list_row(
+            None,
+            t!("settings_github").to_string(),
+            None,
+            Some(github_btn.into()),
+        );
+
+        components::section(
+            t!("settings_section_about").to_string(),
+            components::card(components::list(vec![version_row, github_row])),
+        )
     }
 
     fn view_language_picker<'a>(
@@ -241,50 +418,10 @@ impl SettingsScreen {
             Some(code) => LocaleChoice::explicit(code.clone()),
         };
 
-        let picker = pick_list(choices, Some(current), |choice: LocaleChoice| {
+        pick_list(choices, Some(current), |choice: LocaleChoice| {
             Message::SelectLocale(choice.code().map(|s| s.to_string()))
         })
-        .style(appearance::s_pick_list);
-
-        column![text(t!("settings_language")), picker]
-            .spacing(appearance::THEME_PADDING)
-            .into()
-    }
-
-    fn view_account_buttons(&self, selected_index: Option<usize>) -> Element<'_, Message> {
-        let mut buttons = row![
-            button(appearance::icon_text(
-                appearance::PLUS,
-                t!("settings_add_account"),
-                None
-            ))
-            .on_press(Message::ShowLogin)
-            .style(appearance::s_button)
-        ]
-        .spacing(appearance::THEME_PADDING);
-
-        if let Some(index) = selected_index {
-            buttons = buttons
-                .push(
-                    button(appearance::icon_text(
-                        appearance::MINUS,
-                        t!("settings_remove_account"),
-                        None,
-                    ))
-                    .on_press(Message::RemoveAccount(index))
-                    .style(appearance::s_button),
-                )
-                .push(
-                    button(appearance::icon_text(
-                        appearance::SHARE,
-                        t!("settings_export_p12"),
-                        None,
-                    ))
-                    .on_press(Message::ExportP12)
-                    .style(appearance::s_button),
-                );
-        }
-
-        buttons.align_y(Alignment::Center).into()
+        .style(appearance::s_pick_list)
+        .into()
     }
 }

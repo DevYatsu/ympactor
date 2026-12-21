@@ -60,8 +60,8 @@ pub fn merge_entitlements(
         groups.retain(|g| matches!(g, Value::String(s) if re.is_match(s)));
     }
 
-    if let Some(new_id) = new_team_id {
-        if let Some(Value::Array(groups)) = base.get_mut("keychain-access-groups") {
+    if let Some(new_id) = new_team_id
+        && let Some(Value::Array(groups)) = base.get_mut("keychain-access-groups") {
             for group in groups.iter_mut() {
                 if let Value::String(s) = group {
                     let re = regex::Regex::new(TEAM_ID_REGEX).unwrap();
@@ -71,5 +71,4 @@ pub fn merge_entitlements(
                 }
             }
         }
-    }
 }

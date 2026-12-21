@@ -1,12 +1,11 @@
-use iced::widget::{
-    button, checkbox, column, container, image, pick_list, row, scrollable, stack, text, text_input,
-};
-use iced::{Alignment, Center, Element, Fill, Task};
+use iced::widget::{button, checkbox, column, container, image, pick_list, row, text, text_input};
+use iced::{Alignment, Center, Element, Fill, Task, Theme};
 use plume_utils::{Package, PlistInfoTrait, SignerInstallMode, SignerMode, SignerOptions};
 use rust_i18n::t;
 use std::path::PathBuf;
 use tiny_skia::{FillRule, Mask, Path, PathBuilder, Transform};
 
+use super::components;
 use crate::appearance;
 
 #[derive(Debug, Clone)]
@@ -23,6 +22,7 @@ pub enum Message {
     ToggleLiquidGlass(bool),
     ToggleRefresh(bool),
     ToggleElleKit(bool),
+    ToggleAdvanced,
     UpdateSignerMode(SignerMode),
     UpdateInstallMode(SignerInstallMode),
     AddTweak,
@@ -45,6 +45,33 @@ pub enum SelectionKind {
     Entitlements,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SigningChoice(SignerMode);
+
+impl std::fmt::Display for SigningChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let label = match self.0 {
+            SignerMode::Pem => t!("options_signing_pem"),
+            SignerMode::Adhoc => t!("options_signing_adhoc"),
+            SignerMode::None => t!("options_signing_none"),
+        };
+        write!(f, "{label}")
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct InstallChoice(SignerInstallMode);
+
+impl std::fmt::Display for InstallChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let label = match self.0 {
+            SignerInstallMode::Install => t!("options_install_mode_install"),
+            SignerInstallMode::Export => t!("options_install_mode_export"),
+        };
+        write!(f, "{label}")
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct PackageScreen {
     pub selected_package: Option<Package>,
@@ -52,10 +79,15 @@ pub struct PackageScreen {
     package_icon_handle: Option<image::Handle>,
     custom_icon_path: Option<PathBuf>,
     custom_icon_handle: Option<image::Handle>,
+    show_advanced: bool,
 }
 
 impl PackageScreen {
-    pub fn new(package: Option<Package>, options: SignerOptions) -> Self {
+    pub fn new(package: Option<Package>, mut options: SignerOptions) -> Self {
+        // GUI default: auto-refresh is on. The CLI shares SignerOptions::default,
+        // so the override lives here, after load_into_signer_options replaced
+        // the options passed in by the caller.
+        options.refresh = true;
         let package_icon_handle = package
             .as_ref()
             .and_then(|p| p.app_icon_data.as_ref())
@@ -70,6 +102,7 @@ impl PackageScreen {
             package_icon_handle,
             custom_icon_path,
             custom_icon_handle,
+            show_advanced: false,
         }
     }
 
@@ -153,6 +186,10 @@ impl PackageScreen {
                 self.options.features.support_ellekit = value;
                 Task::none()
             }
+            Message::ToggleAdvanced => {
+                self.show_advanced = !self.show_advanced;
+                Task::none()
+            }
             Message::UpdateSignerMode(mode) => {
                 self.options.mode = mode;
                 Task::none()
@@ -164,8 +201,8 @@ impl PackageScreen {
             Message::AddTweak => Task::perform(
                 async {
                     rfd::FileDialog::new()
-                        .add_filter("Tweak files", &["deb", "dylib"])
-                        .set_title("Select Tweak File(s)")
+                        .add_filter(t!("options_filter_tweak_files"), &["deb", "dylib"])
+                        .set_title(t!("options_select_tweak_files"))
                         .pick_files()
                 },
                 |paths| Message::SelectedPaths(SelectionKind::Tweak, paths.unwrap_or_default()),
@@ -173,7 +210,7 @@ impl PackageScreen {
             Message::AddBundle => Task::perform(
                 async {
                     rfd::FileDialog::new()
-                        .set_title("Select Bundle Folder(s)")
+                        .set_title(t!("options_select_bundle_folders"))
                         .pick_folders()
                         .unwrap_or_default()
                 },
@@ -188,14 +225,13 @@ impl PackageScreen {
 
                     SelectionKind::Bundle => {
                         for path in paths {
-                            if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-                                if ["framework", "bundle", "appex"].contains(&ext) {
+                            if let Some(ext) = path.extension().and_then(|e| e.to_str())
+                                && ["framework", "bundle", "appex"].contains(&ext) {
                                     match &mut self.options.tweaks {
                                         Some(tweaks) => tweaks.push(path),
                                         None => self.options.tweaks = Some(vec![path]),
                                     }
                                 }
-                            }
                         }
                     }
                     SelectionKind::Image => {
@@ -217,18 +253,17 @@ impl PackageScreen {
                 Task::none()
             }
             Message::RemoveTweak(index) => {
-                if let Some(tweaks) = &mut self.options.tweaks {
-                    if index < tweaks.len() {
+                if let Some(tweaks) = &mut self.options.tweaks
+                    && index < tweaks.len() {
                         tweaks.remove(index);
                     }
-                }
                 Task::none()
             }
             Message::SetCustomIcon => Task::perform(
                 async {
                     rfd::FileDialog::new()
-                        .add_filter("Image files", &["png", "jpg", "jpeg"])
-                        .set_title("Select App Icon")
+                        .add_filter(t!("options_filter_image_files"), &["png", "jpg", "jpeg"])
+                        .set_title(t!("options_select_app_icon"))
                         .pick_file()
                 },
                 |path| Message::SelectedPaths(SelectionKind::Image, path.into_iter().collect()),
@@ -242,8 +277,11 @@ impl PackageScreen {
             Message::SetCustomEntitlements => Task::perform(
                 async {
                     rfd::FileDialog::new()
-                        .add_filter("Entitlements plist", &["plist", "xml", "entitlements"])
-                        .set_title("Select Entitlements File")
+                        .add_filter(
+                            t!("options_filter_entitlements"),
+                            &["plist", "xml", "entitlements"],
+                        )
+                        .set_title(t!("options_select_entitlements_file"))
                         .pick_file()
                 },
                 |path| {
@@ -258,76 +296,580 @@ impl PackageScreen {
         }
     }
 
-    pub fn view(&self, has_device: bool) -> Element<'_, Message> {
+    pub fn view(&self, has_device: bool, device_name: Option<String>) -> Element<'_, Message> {
         let Some(pkg) = &self.selected_package else {
             return self.view_no_package();
         };
 
-        let content = scrollable(
-            row![
-                self.view_package_info_column(pkg),
-                self.view_options_column()
-            ]
-            .spacing(appearance::THEME_PADDING),
-        );
-
-        column![
-            container(content).width(Fill).height(Fill),
-            self.view_buttons(has_device)
-        ]
-        .spacing(appearance::THEME_PADDING)
-        .into()
-    }
-
-    fn view_no_package(&self) -> Element<'_, Message> {
-        column![
-            text(t!("options_no_package")).size(32),
-            text(t!("options_go_back_and_get_package")).size(16),
-        ]
-        .spacing(appearance::THEME_PADDING)
-        .align_x(Center)
-        .into()
-    }
-
-    fn view_package_info_column(&self, pkg: &Package) -> Element<'_, Message> {
         let pkg_name = pkg.get_name().unwrap_or_default();
         let pkg_id = pkg.get_bundle_identifier().unwrap_or_default();
         let pkg_ver = pkg.get_version().unwrap_or_default();
 
+        let name = self.options.custom_name.as_ref().unwrap_or(&pkg_name);
+        let id = self.options.custom_identifier.as_ref().unwrap_or(&pkg_id);
+        let ver = self.options.custom_version.as_ref().unwrap_or(&pkg_ver);
+
+        let subtitle = if ver.is_empty() && id.is_empty() {
+            None
+        } else {
+            Some(format!("{ver} · {id}"))
+        };
+
+        let body = column![
+            self.view_summary_card(pkg, name, ver, id),
+            self.view_general_section(pkg),
+            self.view_icon_section(name),
+            self.view_features_section(),
+            self.view_advanced_section(),
+        ]
+        .spacing(appearance::SPACE_L)
+        .width(Fill)
+        .into();
+
+        // The page scrolls; the footer with the back / install buttons stays
+        // pinned below it.
         column![
-            row![
-                self.view_custom_icon(),
-                column![
-                    text(t!("options_name")).size(12),
-                    text_input(
-                        "example",
-                        self.options.custom_name.as_ref().unwrap_or(&pkg_name)
-                    )
-                    .on_input(Message::UpdateCustomName)
-                    .padding(8),
-                ]
-                .spacing(8),
+            components::page(name.clone(), subtitle, Vec::new(), body),
+            self.view_footer(has_device, device_name),
+        ]
+        .spacing(appearance::SPACE_XS)
+        .into()
+    }
+
+    fn view_no_package(&self) -> Element<'_, Message> {
+        container(
+            column![
+                text(t!("options_no_package")).size(appearance::FONT_TITLE),
+                text(t!("options_go_back_and_get_package")).size(appearance::FONT_BODY),
             ]
-            .spacing(8),
-            text(t!("options_identifier")).size(12),
-            text_input(
-                "com.example.app",
-                self.options.custom_identifier.as_ref().unwrap_or(&pkg_id)
+            .spacing(appearance::SPACE_M)
+            .align_x(Center),
+        )
+        .width(Fill)
+        .height(Fill)
+        .center(Fill)
+        .into()
+    }
+
+    /// Read-only summary of the picked app: icon, name, version, bundle ID and
+    /// file size. The editable overrides live in the General section below.
+    fn view_summary_card(
+        &self,
+        pkg: &Package,
+        name: &str,
+        version: &str,
+        bundle_id: &str,
+    ) -> Element<'_, Message> {
+        const ICON_SIZE: f32 = 64.0;
+
+        let handle = self
+            .custom_icon_handle
+            .as_ref()
+            .or(self.package_icon_handle.as_ref());
+
+        let icon: Element<'_, Message> = match handle {
+            Some(handle) => container(image(handle.clone()).width(ICON_SIZE).height(ICON_SIZE))
+                .width(ICON_SIZE)
+                .height(ICON_SIZE)
+                .into(),
+            None => container(
+                text(t!("options_no_icon"))
+                    .size(appearance::FONT_CAPTION)
+                    .style(|theme: &Theme| text::Style {
+                        color: Some(appearance::muted_text(theme)),
+                    }),
             )
-            .on_input(Message::UpdateCustomIdentifier)
-            .padding(8),
-            text(t!("options_version")).size(12),
-            text_input(
-                "1.0.0",
-                self.options.custom_version.as_ref().unwrap_or(&pkg_ver)
+            .width(ICON_SIZE)
+            .height(ICON_SIZE)
+            .align_x(Center)
+            .align_y(Alignment::Center)
+            .style(|theme: &Theme| container::Style {
+                border: iced::Border {
+                    width: 1.0,
+                    color: appearance::border_color(theme),
+                    radius: appearance::RADIUS_M.into(),
+                },
+                ..Default::default()
+            })
+            .into(),
+        };
+
+        let size = std::fs::metadata(pkg.package_file())
+            .ok()
+            .map(|metadata| format_size(metadata.len()));
+
+        let mut info = column![
+            text(name.to_string())
+                .font(appearance::bold_font())
+                .size(appearance::FONT_SUBHEAD),
+            text(version.to_string()).size(appearance::FONT_BODY),
+            text(bundle_id.to_string())
+                .font(appearance::mono_font())
+                .size(appearance::FONT_CAPTION)
+                .style(|theme: &Theme| text::Style {
+                    color: Some(appearance::muted_text(theme)),
+                }),
+        ]
+        .spacing(appearance::SPACE_XS);
+
+        if let Some(size) = size {
+            info = info.push(
+                text(t!("install_size", size = size).to_string())
+                    .size(appearance::FONT_CAPTION)
+                    .style(|theme: &Theme| text::Style {
+                        color: Some(appearance::muted_text(theme)),
+                    }),
+            );
+        }
+
+        components::card(
+            row![icon, info]
+                .spacing(appearance::SPACE_L)
+                .align_y(Alignment::Center)
+                .into(),
+        )
+    }
+
+    /// Editable app identity: name, bundle ID and version, with validation.
+    fn view_general_section(&self, pkg: &Package) -> Element<'_, Message> {
+        let pkg_name = pkg.get_name().unwrap_or_default();
+        let pkg_id = pkg.get_bundle_identifier().unwrap_or_default();
+        let pkg_ver = pkg.get_version().unwrap_or_default();
+
+        let name_value = self.options.custom_name.as_ref().unwrap_or(&pkg_name);
+        let id_value = self.options.custom_identifier.as_ref().unwrap_or(&pkg_id);
+        let ver_value = self.options.custom_version.as_ref().unwrap_or(&pkg_ver);
+
+        let name_field = components::field(
+            t!("options_name").to_string(),
+            None,
+            text_input("example", name_value)
+                .on_input(Message::UpdateCustomName)
+                .padding(8)
+                .into(),
+        );
+
+        let bundle_id_field = components::field(
+            t!("options_identifier").to_string(),
+            Some(t!("options_helper_bundle_id").to_string()),
+            text_input("com.example.app", id_value)
+                .on_input(Message::UpdateCustomIdentifier)
+                .font(appearance::mono_font())
+                .padding(8)
+                .into(),
+        );
+
+        let bundle_id_field = match validate_bundle_id(id_value) {
+            Ok(()) => bundle_id_field,
+            Err(err) => column![bundle_id_field, error_text(bundle_id_error_message(err)),]
+                .spacing(appearance::SPACE_XS)
+                .into(),
+        };
+
+        let version_field = components::field(
+            t!("options_version").to_string(),
+            None,
+            text_input("1.0.0", ver_value)
+                .on_input(Message::UpdateCustomVersion)
+                .font(appearance::mono_font())
+                .padding(8)
+                .into(),
+        );
+
+        components::section(
+            t!("install_general").to_string(),
+            components::card(
+                column![name_field, bundle_id_field, version_field]
+                    .spacing(appearance::SPACE_M)
+                    .width(Fill)
+                    .into(),
+            ),
+        )
+    }
+
+    /// Custom icon picker as a card row: preview, app name, chosen file and
+    /// the change / reset actions.
+    fn view_icon_section(&self, name: &str) -> Element<'_, Message> {
+        const ICON_SIZE: f32 = 48.0;
+
+        let handle = self
+            .custom_icon_handle
+            .as_ref()
+            .or(self.package_icon_handle.as_ref());
+
+        let preview: Element<'_, Message> = match handle {
+            Some(handle) => container(image(handle.clone()).width(ICON_SIZE).height(ICON_SIZE))
+                .width(ICON_SIZE)
+                .height(ICON_SIZE)
+                .into(),
+            None => container(
+                text(t!("options_no_icon"))
+                    .size(appearance::FONT_CAPTION)
+                    .style(|theme: &Theme| text::Style {
+                        color: Some(appearance::muted_text(theme)),
+                    }),
             )
-            .on_input(Message::UpdateCustomVersion)
-            .padding(8),
-            text(t!("options_entitlements")).size(12),
-            self.view_custom_entitlements(),
-            text(t!("options_entitlements_warn")).size(11),
-            text(t!("options_tweaks")).size(12),
-            self.view_tweaks(),
+            .width(ICON_SIZE)
+            .height(ICON_SIZE)
+            .align_x(Center)
+            .align_y(Alignment::Center)
+            .into(),
+        };
+
+        let subtitle = self
+            .custom_icon_path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .map(str::to_string);
+
+        let mut actions = row![
+            button(text(t!("options_change_icon")))
+                .on_press(Message::SetCustomIcon)
+                .style(appearance::s_button),
+        ]
+        .spacing(appearance::SPACE_S)
+        .align_y(Alignment::Center);
+
+        if self.custom_icon_path.is_some() {
+            actions = actions.push(
+                button(text(t!("options_reset_icon")))
+                    .on_press(Message::ClearCustomIcon)
+                    .style(appearance::s_button),
+            );
+        }
+
+        components::section(
+            t!("install_app_icon").to_string(),
+            components::card(components::list_row(
+                Some(preview),
+                name.to_string(),
+                subtitle,
+                Some(actions.into()),
+            )),
+        )
+    }
+
+    fn view_features_section(&self) -> Element<'_, Message> {
+        components::section(
+            t!("options_section_features").to_string(),
+            components::card(
+                column![
+                    feature_toggle(
+                        self.options.features.support_minimum_os_version,
+                        t!("options_support_versions"),
+                        t!("options_helper_support_versions"),
+                        Message::ToggleMinimumOsVersion,
+                    ),
+                    feature_toggle(
+                        self.options.features.support_file_sharing,
+                        t!("options_file_sharing"),
+                        t!("options_helper_file_sharing"),
+                        Message::ToggleFileSharing,
+                    ),
+                    feature_toggle(
+                        self.options.features.support_ipad_fullscreen,
+                        t!("options_ipad_fullscreen"),
+                        t!("options_helper_ipad_fullscreen"),
+                        Message::ToggleIpadFullscreen,
+                    ),
+                    feature_toggle(
+                        self.options.features.support_game_mode,
+                        t!("options_game_mode"),
+                        t!("options_helper_game_mode"),
+                        Message::ToggleGameMode,
+                    ),
+                    feature_toggle(
+                        self.options.features.support_pro_motion,
+                        t!("options_pro_motion"),
+                        t!("options_helper_pro_motion"),
+                        Message::ToggleProMotion,
+                    ),
+                    feature_toggle(
+                        self.options.features.support_liquid_glass,
+                        t!("options_liquid_glass"),
+                        t!("options_helper_liquid_glass"),
+                        Message::ToggleLiquidGlass,
+                    ),
+                    feature_toggle(
+                        self.options.refresh,
+                        t!("options_auto_refresh"),
+                        t!("options_helper_auto_refresh"),
+                        Message::ToggleRefresh,
+                    ),
+                ]
+                .spacing(appearance::SPACE_M)
+                .width(Fill)
+                .into(),
+            ),
+        )
+    }
+
+    fn view_advanced_section(&self) -> Element<'_, Message> {
+        let arrow = if self.show_advanced { "▾" } else { "▸" };
+        let header = button(text(format!("{arrow} {}", t!("options_section_advanced"))))
+            .on_press(Message::ToggleAdvanced)
+            .style(appearance::s_button)
+            .width(Fill);
+
+        let mut section = column![header].spacing(appearance::SPACE_M).width(Fill);
+        if self.show_advanced {
+            section = section.push(self.view_advanced_content());
+        }
+        section.into()
+    }
+
+    fn view_advanced_content(&self) -> Element<'_, Message> {
+        let install_helper = match self.options.install_mode {
+            SignerInstallMode::Install => t!("options_helper_mode_install"),
+            SignerInstallMode::Export => t!("options_helper_mode_export"),
+        }
+        .to_string();
+        let install_field = components::field(
+            t!("options_mode").to_string(),
+            Some(install_helper),
+            container(
+                pick_list(
+                    &[
+                        InstallChoice(SignerInstallMode::Install),
+                        InstallChoice(SignerInstallMode::Export),
+                    ][..],
+                    Some(InstallChoice(self.options.install_mode)),
+                    |choice| Message::UpdateInstallMode(choice.0),
+                )
+                .style(appearance::s_pick_list)
+                .placeholder(t!("options_mode_desc")),
+            )
+            .width(Fill)
+            .into(),
+        );
+
+        let signing_helper = match self.options.mode {
+            SignerMode::Pem => t!("options_helper_signing_pem"),
+            SignerMode::Adhoc => t!("options_helper_signing_adhoc"),
+            SignerMode::None => t!("options_helper_signing_none"),
+        }
+        .to_string();
+        let signing_field = components::field(
+            t!("options_signing").to_string(),
+            Some(signing_helper),
+            container(
+                pick_list(
+                    &[
+                        SigningChoice(SignerMode::Pem),
+                        SigningChoice(SignerMode::Adhoc),
+                        SigningChoice(SignerMode::None),
+                    ][..],
+                    Some(SigningChoice(self.options.mode)),
+                    |choice| Message::UpdateSignerMode(choice.0),
+                )
+                .style(appearance::s_pick_list)
+                .placeholder(t!("options_signing_desc")),
+            )
+            .width(Fill)
+            .into(),
+        );
+
+        column![
+            components::card(
+                column![
+                    install_field,
+                    signing_field,
+                    feature_toggle(
+                        self.options.embedding.single_profile,
+                        t!("options_register_main_bundle"),
+                        t!("options_helper_register_main"),
+                        Message::ToggleSingleProfile,
+                    ),
+                    feature_toggle(
+                        self.options.features.support_ellekit,
+                        t!("options_ellekit"),
+                        t!("options_helper_ellekit"),
+                        Message::ToggleElleKit,
+                    ),
+                ]
+                .spacing(appearance::SPACE_M)
+                .width(Fill)
+                .into(),
+            ),
+            self.view_entitlements_section(),
+            self.view_tweaks_section(),
+        ]
+        .spacing(appearance::SPACE_L)
+        .width(Fill)
+        .into()
+    }
+
+    /// Footer pinned below the scrollable page: optional reason hint and the
+    /// back / install buttons, right-aligned and vertically centered.
+    fn view_footer(&self, has_device: bool, device_name: Option<String>) -> Element<'_, Message> {
+        let pkg_id = self
+            .selected_package
+            .as_ref()
+            .and_then(|p| p.get_bundle_identifier())
+            .unwrap_or_default();
+        let effective_id = self.options.custom_identifier.as_deref().unwrap_or(&pkg_id);
+        let bundle_id_valid = validate_bundle_id(effective_id).is_ok();
+
+        let (button_enabled, button_label) = match self.options.install_mode {
+            SignerInstallMode::Install => (
+                has_device && bundle_id_valid,
+                match device_name {
+                    Some(name) => t!("options_install_on", device = name),
+                    None => t!("install"),
+                },
+            ),
+            SignerInstallMode::Export => (bundle_id_valid, t!("options_save_ipa")),
+        };
+
+        let reason = if button_enabled {
+            None
+        } else if matches!(self.options.install_mode, SignerInstallMode::Install) && !has_device {
+            Some(t!("options_reason_no_device"))
+        } else if !bundle_id_valid {
+            Some(t!("options_reason_bundle_id"))
+        } else {
+            None
+        };
+
+        let buttons = row![
+            // Spacer pushes the buttons to the right edge.
+            container(text("")).width(Fill),
+            button(appearance::icon_text(
+                appearance::CHEVRON_BACK,
+                t!("back"),
+                None
+            ))
+            .on_press(Message::Back)
+            .style(appearance::s_button),
+            button(appearance::icon_text(
+                appearance::DOWNLOAD,
+                button_label,
+                None
+            ))
+            .on_press_maybe(button_enabled.then_some(Message::RequestInstallation))
+            .style(appearance::p_button),
+        ]
+        .spacing(appearance::SPACE_M)
+        .align_y(Alignment::Center);
+
+        let mut footer = column![].spacing(appearance::SPACE_XS).width(Fill);
+        if let Some(reason) = reason {
+            let reason_line: Element<'_, Message> = container(muted_text(reason))
+                .width(Fill)
+                .align_x(iced::alignment::Horizontal::Right)
+                .into();
+            footer = footer.push(reason_line);
+        }
+        footer = footer.push(buttons);
+
+        // Mirrors page()'s centering and padding so the footer lines up with
+        // the scrollable content above it.
+        container(
+            container(footer)
+                .width(Fill)
+                .max_width(appearance::CONTENT_MAX_WIDTH)
+                .padding(iced::Padding {
+                    top: appearance::SPACE_S,
+                    bottom: appearance::SPACE_L,
+                    right: appearance::SCROLLBAR_GUTTER,
+                    left: appearance::SPACE_XL,
+                }),
+        )
+        .width(Fill)
+        .center_x(Fill)
+        .into()
+    }
+
+    fn view_entitlements_section(&self) -> Element<'_, Message> {
+        let content = if !self.options.embedding.single_profile {
+            components::card(
+                text(t!("options_entitlements_requires_main_only"))
+                    .size(appearance::FONT_CAPTION)
+                    .style(|theme: &Theme| text::Style {
+                        color: Some(appearance::muted_text(theme)),
+                    })
+                    .width(Fill)
+                    .into(),
+            )
+        } else {
+            let ent_name = self
+                .options
+                .custom_entitlements
+                .as_ref()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str())
+                .map(str::to_string);
+
+            let title = ent_name
+                .clone()
+                .unwrap_or_else(|| t!("options_no_entitlements").to_string());
+
+            let mut actions = row![
+                button(text(t!("options_choose")))
+                    .on_press(Message::SetCustomEntitlements)
+                    .style(appearance::s_button),
+            ]
+            .spacing(appearance::SPACE_S)
+            .align_y(Alignment::Center);
+
+            if ent_name.is_some() {
+                actions = actions.push(
+                    button(text(t!("options_remove")))
+                        .on_press(Message::ClearCustomEntitlements)
+                        .style(appearance::s_button),
+                );
+            }
+
+            components::card(components::list_row(
+                None,
+                title,
+                None,
+                Some(actions.into()),
+            ))
+        };
+
+        components::section(t!("options_entitlements").to_string(), content)
+    }
+
+    fn view_tweaks_section(&self) -> Element<'_, Message> {
+        let mut rows: Vec<Element<'_, Message>> = Vec::new();
+        if let Some(tweaks) = self.options.tweaks.as_ref() {
+            for (i, tweak) in tweaks.iter().enumerate() {
+                rows.push(components::list_row(
+                    None,
+                    tweak
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("???")
+                        .to_string(),
+                    None,
+                    Some(
+                        button(appearance::icon(appearance::MINUS))
+                            .on_press(Message::RemoveTweak(i))
+                            .style(appearance::s_button)
+                            .padding(6)
+                            .into(),
+                    ),
+                ));
+            }
+        }
+
+        let mut card_content = column![].spacing(appearance::SPACE_M).width(Fill);
+        if rows.is_empty() {
+            let empty_note: Element<'_, Message> = text(t!("options_no_tweaks"))
+                .size(appearance::FONT_CAPTION)
+                .style(|theme: &Theme| text::Style {
+                    color: Some(appearance::muted_text(theme)),
+                })
+                .width(Fill)
+                .into();
+            card_content = card_content.push(empty_note);
+        } else {
+            card_content = card_content.push(components::list(rows));
+        }
+
+        card_content = card_content.push(
             row![
                 button(appearance::icon_text(
                     appearance::PLUS,
@@ -344,216 +886,95 @@ impl PackageScreen {
                 .on_press(Message::AddBundle)
                 .style(appearance::s_button),
             ]
-            .spacing(8),
-        ]
-        .spacing(8)
-        .width(Fill)
-        .into()
-    }
+            .spacing(appearance::SPACE_S),
+        );
 
-    fn view_options_column(&self) -> Element<'_, Message> {
-        column![
-            text(t!("options_general")).size(12),
-            checkbox(self.options.features.support_minimum_os_version)
-                .label(t!("options_support_versions"))
-                .on_toggle(Message::ToggleMinimumOsVersion),
-            checkbox(self.options.features.support_file_sharing)
-                .label(t!("options_file_sharing"))
-                .on_toggle(Message::ToggleFileSharing),
-            checkbox(self.options.features.support_ipad_fullscreen)
-                .label(t!("options_ipad_fullscreen"))
-                .on_toggle(Message::ToggleIpadFullscreen),
-            checkbox(self.options.features.support_game_mode)
-                .label(t!("options_game_mode"))
-                .on_toggle(Message::ToggleGameMode),
-            checkbox(self.options.features.support_pro_motion)
-                .label(t!("options_pro_motion"))
-                .on_toggle(Message::ToggleProMotion),
-            text(t!("options_advanced")).size(12),
-            checkbox(self.options.embedding.single_profile)
-                .label(t!("options_register_main_bundle"))
-                .on_toggle(Message::ToggleSingleProfile),
-            checkbox(self.options.features.support_liquid_glass)
-                .label(t!("options_liquid_glass"))
-                .on_toggle(Message::ToggleLiquidGlass),
-            checkbox(self.options.features.support_ellekit)
-                .label(t!("options_ellekit"))
-                .on_toggle(Message::ToggleElleKit),
-            checkbox(self.options.refresh)
-                .label(t!("options_auto_refresh"))
-                .on_toggle(Message::ToggleRefresh),
-            text(t!("options_mode")).size(12),
-            pick_list(
-                &[SignerInstallMode::Install, SignerInstallMode::Export][..],
-                Some(self.options.install_mode),
-                Message::UpdateInstallMode
-            )
-            .style(appearance::s_pick_list)
-            .placeholder(t!("options_mode_desc")),
-            text(t!("options_signing")).size(12),
-            pick_list(
-                &[SignerMode::Pem, SignerMode::Adhoc, SignerMode::None][..],
-                Some(self.options.mode),
-                Message::UpdateSignerMode
-            )
-            .style(appearance::s_pick_list)
-            .placeholder(t!("options_signing_desc")),
-        ]
-        .spacing(8)
-        .width(Fill)
-        .into()
-    }
-
-    fn view_buttons(&self, has_device: bool) -> Element<'_, Message> {
-        let (button_enabled, button_label) = match self.options.install_mode {
-            SignerInstallMode::Install => (has_device, t!("install")),
-            SignerInstallMode::Export => (true, t!("export")),
-        };
-
-        container(
-            row![
-                button(appearance::icon_text(
-                    appearance::CHEVRON_BACK,
-                    t!("back"),
-                    None
-                ))
-                .on_press(Message::Back)
-                .style(appearance::s_button)
-                .width(Fill),
-                button(appearance::icon_text(
-                    appearance::DOWNLOAD,
-                    button_label,
-                    None
-                ))
-                .on_press_maybe(button_enabled.then_some(Message::RequestInstallation))
-                .style(appearance::p_button)
-                .width(Fill),
-            ]
-            .spacing(appearance::THEME_PADDING),
+        components::section(
+            t!("options_tweaks").to_string(),
+            components::card(card_content.into()),
         )
-        .width(Fill)
+    }
+}
+
+/// Formats a byte count as KB or MB for the app summary card.
+fn format_size(bytes: u64) -> String {
+    if bytes >= 1_048_576 {
+        format!("{:.1} MB", bytes as f64 / 1_048_576.0)
+    } else if bytes >= 1024 {
+        format!("{:.0} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+/// Helper text under a checkbox: small, muted (70% text color).
+fn muted_text<'a, M: 'a>(content: impl Into<String>) -> Element<'a, M> {
+    text(content.into())
+        .size(appearance::THEME_FONT_SIZE_SMALL)
+        .style(|theme: &Theme| text::Style {
+            color: Some(theme.palette().text.scale_alpha(0.7)),
+        })
         .into()
-    }
+}
 
-    fn view_custom_entitlements(&self) -> Element<'_, Message> {
-        let enabled = self.options.embedding.single_profile;
-
-        let ent_name = self
-            .options
-            .custom_entitlements
-            .as_ref()
-            .and_then(|p| p.file_name())
-            .and_then(|n| n.to_str())
-            .unwrap_or("No entitlements file");
-
-        let label_color = if enabled {
-            iced::Color::WHITE
-        } else {
-            iced::Color::from_rgb(0.5, 0.5, 0.5)
-        };
-
-        row![
-            text(ent_name).size(12).width(Fill).color(label_color),
-            button(appearance::icon(appearance::PLUS))
-                .on_press_maybe(enabled.then_some(Message::SetCustomEntitlements))
-                .style(appearance::s_button),
-            button(appearance::icon(appearance::MINUS))
-                .on_press_maybe(
-                    (enabled && self.options.custom_entitlements.is_some())
-                        .then_some(Message::ClearCustomEntitlements)
-                )
-                .style(appearance::s_button)
-                .padding(6),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center)
+/// Error text in the palette danger color.
+fn error_text<'a, M: 'a>(content: impl Into<String>) -> Element<'a, M> {
+    text(content.into())
+        .size(appearance::THEME_FONT_SIZE_SMALL)
+        .style(|theme: &Theme| text::Style {
+            color: Some(theme.palette().danger),
+        })
         .into()
+}
+
+/// A feature checkbox with its helper text underneath.
+fn feature_toggle<'a>(
+    checked: bool,
+    label: impl Into<String>,
+    helper: impl Into<String>,
+    on_toggle: fn(bool) -> Message,
+) -> Element<'a, Message> {
+    column![
+        checkbox(checked).label(label.into()).on_toggle(on_toggle),
+        muted_text(helper),
+    ]
+    .spacing(2)
+    .into()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BundleIdError {
+    Empty,
+    InvalidChars,
+    NeedsDot,
+}
+
+/// Validates a bundle identifier: non-empty, only ASCII alphanumerics, '-' and '.',
+/// contains at least one '.', and has no leading/trailing '.' or "..".
+pub(crate) fn validate_bundle_id(id: &str) -> Result<(), BundleIdError> {
+    if id.is_empty() {
+        return Err(BundleIdError::Empty);
     }
-
-    fn view_custom_icon(&self) -> Element<'_, Message> {
-        let has_custom = self.custom_icon_path.is_some();
-
-        const ICON_SIZE: f32 = 56.0;
-
-        let loading_indicator = container(text("⏳"))
-            .width(ICON_SIZE)
-            .height(ICON_SIZE)
-            .align_x(Center)
-            .align_y(Center);
-
-        let preview: Element<'_, Message> = if let Some(handle) = &self.custom_icon_handle {
-            container(stack![
-                loading_indicator,
-                image(handle.clone()).width(ICON_SIZE).height(ICON_SIZE)
-            ])
-            .width(ICON_SIZE)
-            .height(ICON_SIZE)
-            .align_x(Center)
-            .align_y(Center)
-            .into()
-        } else if let Some(handle) = &self.package_icon_handle {
-            container(stack![
-                loading_indicator,
-                image(handle.clone()).width(ICON_SIZE).height(ICON_SIZE)
-            ])
-            .width(ICON_SIZE)
-            .height(ICON_SIZE)
-            .align_x(Center)
-            .align_y(Center)
-            .into()
-        } else {
-            container(text("No icon").size(11))
-                .width(ICON_SIZE)
-                .height(ICON_SIZE)
-                .align_x(Center)
-                .align_y(Center)
-                .into()
-        };
-
-        let on_press = if has_custom {
-            Message::ClearCustomIcon
-        } else {
-            Message::SetCustomIcon
-        };
-
-        button(preview)
-            .on_press(on_press)
-            .style(appearance::s_button)
-            .padding(0)
-            .into()
+    if !id
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+    {
+        return Err(BundleIdError::InvalidChars);
     }
+    if id.starts_with('.') || id.ends_with('.') || id.contains("..") {
+        return Err(BundleIdError::InvalidChars);
+    }
+    if !id.contains('.') {
+        return Err(BundleIdError::NeedsDot);
+    }
+    Ok(())
+}
 
-    fn view_tweaks(&self) -> Element<'_, Message> {
-        let tweaks = self.options.tweaks.as_ref();
-
-        if let Some(tweaks) = tweaks {
-            if tweaks.is_empty() {
-                return text("No tweaks added").size(12).into();
-            }
-
-            let mut tweak_list = column![].spacing(4);
-
-            for (i, tweak) in tweaks.iter().enumerate() {
-                let tweak_row = row![
-                    text(tweak.file_name().and_then(|n| n.to_str()).unwrap_or("???"))
-                        .size(12)
-                        .width(Fill)
-                        .wrapping(text::Wrapping::WordOrGlyph),
-                    button(appearance::icon(appearance::MINUS))
-                        .on_press(Message::RemoveTweak(i))
-                        .style(appearance::s_button)
-                        .padding(6)
-                ]
-                .spacing(8)
-                .align_y(Alignment::Start);
-
-                tweak_list = tweak_list.push(tweak_row);
-            }
-
-            scrollable(tweak_list).into()
-        } else {
-            text("No tweaks added").size(12).into()
-        }
+fn bundle_id_error_message(err: BundleIdError) -> String {
+    match err {
+        BundleIdError::Empty => t!("options_bundle_id_error_empty").to_string(),
+        BundleIdError::InvalidChars => t!("options_bundle_id_error_invalid_chars").to_string(),
+        BundleIdError::NeedsDot => t!("options_bundle_id_error_needs_dot").to_string(),
     }
 }
 
@@ -566,7 +987,7 @@ const IOS_ICON_CTRL_SHOULDER: f32 = 0.868_406_95;
 const IOS_ICON_CTRL_CURVE_OUTER: f32 = 0.372_823_83;
 const IOS_ICON_CTRL_CURVE_INNER: f32 = 0.169_059_56;
 
-fn icon_handle_from_bytes(data: &[u8]) -> Option<image::Handle> {
+pub(crate) fn icon_handle_from_bytes(data: &[u8]) -> Option<image::Handle> {
     icon_handle_from_image(::image::load_from_memory(data).ok()?)
 }
 
@@ -585,7 +1006,7 @@ fn icon_handle_from_image(image: ::image::DynamicImage) -> Option<image::Handle>
         Transform::identity(),
     );
 
-    for (pixel, coverage) in pixels.chunks_exact_mut(4).zip(mask.data()) {
+    for (pixel, coverage) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(mask.data()) {
         pixel[3] = ((u16::from(pixel[3]) * u16::from(*coverage) + 127) / 255) as u8;
     }
 
@@ -602,67 +1023,121 @@ fn ios_icon_mask(width: f32, height: f32) -> Option<Path> {
 
     let (x, y) = tl(IOS_ICON_EDGE, 0.0);
     path.move_to(x, y);
-
-    let (x, y) = tr(IOS_ICON_EDGE, 0.0);
-    path.line_to(x, y);
-    let (x1, y1) = tr(IOS_ICON_CTRL_EDGE, 0.0);
-    let (x2, y2) = tr(IOS_ICON_CTRL_SHOULDER, 0.0);
-    let (x, y) = tr(IOS_ICON_SHOULDER, IOS_ICON_KNEE);
-    path.cubic_to(x1, y1, x2, y2, x, y);
-    let (x1, y1) = tr(IOS_ICON_CTRL_CURVE_OUTER, IOS_ICON_CTRL_CURVE_INNER);
-    let (x2, y2) = tr(IOS_ICON_CTRL_CURVE_INNER, IOS_ICON_CTRL_CURVE_OUTER);
-    let (x, y) = tr(IOS_ICON_KNEE, IOS_ICON_SHOULDER);
-    path.cubic_to(x1, y1, x2, y2, x, y);
-    let (x1, y1) = tr(0.0, IOS_ICON_CTRL_SHOULDER);
-    let (x2, y2) = tr(0.0, IOS_ICON_CTRL_EDGE);
-    let (x, y) = tr(0.0, IOS_ICON_EDGE);
-    path.cubic_to(x1, y1, x2, y2, x, y);
-
-    let (x, y) = br(0.0, IOS_ICON_EDGE);
-    path.line_to(x, y);
-    let (x1, y1) = br(0.0, IOS_ICON_CTRL_EDGE);
-    let (x2, y2) = br(0.0, IOS_ICON_CTRL_SHOULDER);
-    let (x, y) = br(IOS_ICON_KNEE, IOS_ICON_SHOULDER);
-    path.cubic_to(x1, y1, x2, y2, x, y);
-    let (x1, y1) = br(IOS_ICON_CTRL_CURVE_INNER, IOS_ICON_CTRL_CURVE_OUTER);
-    let (x2, y2) = br(IOS_ICON_CTRL_CURVE_OUTER, IOS_ICON_CTRL_CURVE_INNER);
-    let (x, y) = br(IOS_ICON_SHOULDER, IOS_ICON_KNEE);
-    path.cubic_to(x1, y1, x2, y2, x, y);
-    let (x1, y1) = br(IOS_ICON_CTRL_SHOULDER, 0.0);
-    let (x2, y2) = br(IOS_ICON_CTRL_EDGE, 0.0);
-    let (x, y) = br(IOS_ICON_EDGE, 0.0);
-    path.cubic_to(x1, y1, x2, y2, x, y);
-
-    let (x, y) = bl(IOS_ICON_EDGE, 0.0);
-    path.line_to(x, y);
-    let (x1, y1) = bl(IOS_ICON_CTRL_EDGE, 0.0);
-    let (x2, y2) = bl(IOS_ICON_CTRL_SHOULDER, 0.0);
-    let (x, y) = bl(IOS_ICON_SHOULDER, IOS_ICON_KNEE);
-    path.cubic_to(x1, y1, x2, y2, x, y);
-    let (x1, y1) = bl(IOS_ICON_CTRL_CURVE_OUTER, IOS_ICON_CTRL_CURVE_INNER);
-    let (x2, y2) = bl(IOS_ICON_CTRL_CURVE_INNER, IOS_ICON_CTRL_CURVE_OUTER);
-    let (x, y) = bl(IOS_ICON_KNEE, IOS_ICON_SHOULDER);
-    path.cubic_to(x1, y1, x2, y2, x, y);
-    let (x1, y1) = bl(0.0, IOS_ICON_CTRL_SHOULDER);
-    let (x2, y2) = bl(0.0, IOS_ICON_CTRL_EDGE);
-    let (x, y) = bl(0.0, IOS_ICON_EDGE);
-    path.cubic_to(x1, y1, x2, y2, x, y);
-
-    let (x, y) = tl(0.0, IOS_ICON_EDGE);
-    path.line_to(x, y);
-    let (x1, y1) = tl(0.0, IOS_ICON_CTRL_EDGE);
-    let (x2, y2) = tl(0.0, IOS_ICON_CTRL_SHOULDER);
-    let (x, y) = tl(IOS_ICON_KNEE, IOS_ICON_SHOULDER);
-    path.cubic_to(x1, y1, x2, y2, x, y);
-    let (x1, y1) = tl(IOS_ICON_CTRL_CURVE_INNER, IOS_ICON_CTRL_CURVE_OUTER);
-    let (x2, y2) = tl(IOS_ICON_CTRL_CURVE_OUTER, IOS_ICON_CTRL_CURVE_INNER);
-    let (x, y) = tl(IOS_ICON_SHOULDER, IOS_ICON_KNEE);
-    path.cubic_to(x1, y1, x2, y2, x, y);
-    let (x1, y1) = tl(IOS_ICON_CTRL_SHOULDER, 0.0);
-    let (x2, y2) = tl(IOS_ICON_CTRL_EDGE, 0.0);
-    let (x, y) = tl(IOS_ICON_EDGE, 0.0);
-    path.cubic_to(x1, y1, x2, y2, x, y);
+    // Clockwise, the top-right and bottom-left corners are entered along a
+    // horizontal edge and the other two along a vertical one, so those swap axes.
+    ios_icon_corner(&mut path, tr, false);
+    ios_icon_corner(&mut path, br, true);
+    ios_icon_corner(&mut path, bl, false);
+    ios_icon_corner(&mut path, tl, true);
 
     path.close();
     path.finish()
+}
+
+/// Traces one continuous-curvature corner. `at(a, b)` maps a distance from the
+/// corner's vertical side (`a`) and horizontal side (`b`), in radius units.
+fn ios_icon_corner(path: &mut PathBuilder, at: impl Fn(f32, f32) -> (f32, f32), swap: bool) {
+    let p = |a: f32, b: f32| if swap { at(b, a) } else { at(a, b) };
+
+    let (x, y) = p(IOS_ICON_EDGE, 0.0);
+    path.line_to(x, y);
+    let (x1, y1) = p(IOS_ICON_CTRL_EDGE, 0.0);
+    let (x2, y2) = p(IOS_ICON_CTRL_SHOULDER, 0.0);
+    let (x, y) = p(IOS_ICON_SHOULDER, IOS_ICON_KNEE);
+    path.cubic_to(x1, y1, x2, y2, x, y);
+    let (x1, y1) = p(IOS_ICON_CTRL_CURVE_OUTER, IOS_ICON_CTRL_CURVE_INNER);
+    let (x2, y2) = p(IOS_ICON_CTRL_CURVE_INNER, IOS_ICON_CTRL_CURVE_OUTER);
+    let (x, y) = p(IOS_ICON_KNEE, IOS_ICON_SHOULDER);
+    path.cubic_to(x1, y1, x2, y2, x, y);
+    let (x1, y1) = p(0.0, IOS_ICON_CTRL_SHOULDER);
+    let (x2, y2) = p(0.0, IOS_ICON_CTRL_EDGE);
+    let (x, y) = p(0.0, IOS_ICON_EDGE);
+    path.cubic_to(x1, y1, x2, y2, x, y);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ios_icon_mask_is_symmetric() {
+        let size = 120;
+        let mut mask = Mask::new(size, size).unwrap();
+        let path = ios_icon_mask(size as f32, size as f32).unwrap();
+        mask.fill_path(&path, FillRule::Winding, true, Transform::identity());
+        let data = mask.data();
+        let at = |x: u32, y: u32| data[(y * size + x) as usize] as i16;
+        // Anti-aliased edge pixels differ slightly; a broken corner differs by up to 255.
+        for y in 0..size {
+            for x in 0..size {
+                let mx = size - 1 - x;
+                let my = size - 1 - y;
+                assert!((at(x, y) - at(mx, y)).abs() <= 48, "x-mirror at {x},{y}");
+                assert!((at(x, y) - at(x, my)).abs() <= 48, "y-mirror at {x},{y}");
+            }
+        }
+        assert_eq!(at(size / 2, size / 2), 255);
+        assert_eq!(at(0, 0), 0);
+    }
+
+    #[test]
+    fn validate_bundle_id_accepts_valid_ids() {
+        assert!(validate_bundle_id("com.example.app").is_ok());
+        assert!(validate_bundle_id("com.yourname.app").is_ok());
+        assert!(validate_bundle_id("a.b").is_ok());
+        assert!(validate_bundle_id("org.example.my-app").is_ok());
+        assert!(validate_bundle_id("com-example.app2").is_ok());
+        assert!(validate_bundle_id("1.2").is_ok());
+    }
+
+    #[test]
+    fn validate_bundle_id_rejects_empty() {
+        assert_eq!(validate_bundle_id(""), Err(BundleIdError::Empty));
+    }
+
+    #[test]
+    fn validate_bundle_id_rejects_invalid_characters() {
+        assert_eq!(
+            validate_bundle_id("com example.app"),
+            Err(BundleIdError::InvalidChars)
+        );
+        assert_eq!(
+            validate_bundle_id("com.example.app!"),
+            Err(BundleIdError::InvalidChars)
+        );
+        assert_eq!(
+            validate_bundle_id("com.example.app/"),
+            Err(BundleIdError::InvalidChars)
+        );
+        assert_eq!(
+            validate_bundle_id("com.exämple.app"),
+            Err(BundleIdError::InvalidChars)
+        );
+    }
+
+    #[test]
+    fn validate_bundle_id_rejects_invalid_dot_placement() {
+        assert_eq!(
+            validate_bundle_id(".com.example.app"),
+            Err(BundleIdError::InvalidChars)
+        );
+        assert_eq!(
+            validate_bundle_id("com.example.app."),
+            Err(BundleIdError::InvalidChars)
+        );
+        assert_eq!(
+            validate_bundle_id("com..example.app"),
+            Err(BundleIdError::InvalidChars)
+        );
+        assert_eq!(validate_bundle_id("."), Err(BundleIdError::InvalidChars));
+    }
+
+    #[test]
+    fn validate_bundle_id_rejects_missing_dot() {
+        assert_eq!(validate_bundle_id("example"), Err(BundleIdError::NeedsDot));
+        assert_eq!(
+            validate_bundle_id("com-example"),
+            Err(BundleIdError::NeedsDot)
+        );
+    }
 }

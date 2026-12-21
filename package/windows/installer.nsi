@@ -3,6 +3,7 @@
 ;===========================================================
 
 !define APPNAME "PlumeImpactor"
+!define DISPLAYNAME "Ympactor"
 !define APPEXE  "plumeimpactor.exe"
 !define COMPANY "Samara"
 
@@ -10,8 +11,8 @@
     !error "APPVERSION must be defined when building the installer"
 !endif
 
-Name "${APPNAME}"
-BrandingText "${APPNAME} Setup"
+Name "${DISPLAYNAME}"
+BrandingText "${DISPLAYNAME} Setup"
 
 OutFile "installer.exe"
 
@@ -63,7 +64,7 @@ Section "Install"
     WriteUninstaller "$INSTDIR\Uninstall.exe"
 
     ; 64-bit registry uninstall entry
-    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "DisplayName" "${APPNAME}"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "DisplayName" "${DISPLAYNAME}"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "DisplayVersion" "${APPVERSION}"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "Publisher" "${COMPANY}"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "InstallLocation" "$INSTDIR"

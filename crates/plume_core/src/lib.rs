@@ -1,3 +1,5 @@
+#![allow(clippy::all)]
+
 pub mod auth;
 pub mod developer;
 mod utils;

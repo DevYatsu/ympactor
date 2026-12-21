@@ -8,6 +8,8 @@ pub(crate) fn load_fonts() -> Vec<std::borrow::Cow<'static, [u8]>> {
     vec![
         include_bytes!("./plume_icons.ttf").as_slice().into(),
         include_bytes!("./Hack-Regular.ttf").as_slice().into(),
+        include_bytes!("./Inter-Regular.ttf").as_slice().into(),
+        include_bytes!("./Inter-SemiBold.ttf").as_slice().into(),
     ]
 }
 
@@ -21,22 +23,24 @@ pub(crate) const MINUS: &str = "\u{e806}";
 pub(crate) const SHARE: &str = "\u{e807}";
 pub(crate) const FILE: &str = "\u{f15b}";
 
+pub(crate) fn icon_font() -> Font {
+    Font {
+        family: font::Family::Name("plume_icons"),
+        weight: font::Weight::Normal,
+        stretch: font::Stretch::Normal,
+        style: font::Style::Normal,
+    }
+}
+
 pub(crate) fn icon_text<M: 'static>(
     icon: &'static str,
     label: std::borrow::Cow<'_, str>,
     color: Option<Color>,
 ) -> Element<'static, M> {
-    let icon_font = Font {
-        family: iced::font::Family::Name("plume_icons".into()),
-        weight: iced::font::Weight::Normal,
-        stretch: iced::font::Stretch::Normal,
-        style: iced::font::Style::Normal,
-    };
-
     let mut row = Row::new().spacing(10).align_y(Center);
 
     let mut icon_text_widget = Text::new(icon)
-        .font(icon_font)
+        .font(icon_font())
         .width(Fixed(THEME_ICON_SIZE));
     if let Some(c) = color {
         icon_text_widget = icon_text_widget.color(c);
@@ -54,15 +58,8 @@ pub(crate) fn icon_text<M: 'static>(
 }
 
 pub(crate) fn icon(icon: &'static str) -> Text<'static> {
-    let icon_font = Font {
-        family: font::Family::Name("plume_icons".into()),
-        weight: font::Weight::Normal,
-        stretch: font::Stretch::Normal,
-        style: font::Style::Normal,
-    };
-
     Text::new(icon)
-        .font(icon_font)
+        .font(icon_font())
         .align_x(Center)
         .width(Fixed(THEME_ICON_SIZE))
 }

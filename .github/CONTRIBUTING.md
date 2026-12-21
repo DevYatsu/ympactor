@@ -1,6 +1,6 @@
 # Contributing
 
-Impactor is a sideloading app meant to be used on stock versions, to keep compatibility we have to utililize stock features to keep it working. As such, we have specific contribution rules in place to maintain this and Impactors integrity.
+Ympactor is a sideloading app meant to be used on stock versions, to keep compatibility we have to utililize stock features to keep it working. As such, we have specific contribution rules in place to maintain this and Ympactors integrity.
 
 ## Rules
 
@@ -12,12 +12,12 @@ Impactor is a sideloading app meant to be used on stock versions, to keep compat
 - **No usage of any exploits of any kind**.
 - **No contributions related to retrieving any signing certificates owned by companies**.
 - **Modifying any hardcoded links should be discussed before changing**.
-- **If you're planning on making a large contribution, please [make an issue](https://github.com/khcrysalis/Impactor/issues) beforehand**.
+- **If you're planning on making a large contribution, please [make an issue](https://github.com/DevYatsu/ympactor/issues) beforehand**.
 - **Your contributions should be licensed appropriately**. 
 - **Typo contributions are okay**, just make sure they are appropriate.
 - **Code cleaning contributions are okay**.
 
-## Contributing to Impactor
+## Contributing to Ympactor
 
 The project is seperated in multiple modules, all serve single or multiple uses depending on their importance.
 

@@ -1,6 +1,6 @@
 [package]
 name = "plume_store"
-description = "Data storage layer for Plume Impactor tools."
+description = "Data storage layer for Plume Ympactor tools."
 edition.workspace = true
 version.workspace = true
 authors.workspace = true
@@ -8,7 +8,9 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-tokio.workspace = true
+# "fs" is required by store.rs; without it plume_store does not compile standalone
+# (cargo test -p plume_store), hidden today by feature unification in the GUI build.
+tokio = { workspace = true, features = ["fs"] }
 chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true

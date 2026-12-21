@@ -1,13 +1,14 @@
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use plume_core::{
     AnisetteConfiguration, CertificateIdentity, MobileProvision, developer::DeveloperSession,
 };
-use plume_store::{AccountStore, RefreshDevice};
+use plume_store::{AccountStore, RefreshDevice, refresh_backoff};
 use plume_utils::{Bundle, Device, Signer, SignerMode, SignerOptions};
 
 use crate::defaults::get_data_path;
@@ -32,7 +33,11 @@ pub struct RefreshDaemon {
     store_path: std::path::PathBuf,
     connected_devices: ConnectedDevices,
     active_tasks: Arc<Mutex<HashSet<String>>>,
-    check_interval: Duration,
+    tick_interval: Duration,
+    full_check_interval: Duration,
+    last_full_check: Mutex<Instant>,
+    seen_udids: Mutex<HashSet<String>>,
+    expiry_warnings: Mutex<HashMap<(String, PathBuf), DateTime<Utc>>>,
 }
 
 impl RefreshDaemon {
@@ -41,7 +46,12 @@ impl RefreshDaemon {
             store_path: get_data_path().join("accounts.json"),
             connected_devices: Arc::new(Mutex::new(HashMap::new())),
             active_tasks: Arc::new(Mutex::new(HashSet::new())),
-            check_interval: Duration::from_secs(60 * 3), // Check every 3 minutes
+            tick_interval: Duration::from_secs(5),
+            full_check_interval: Duration::from_secs(60 * 3), // Full check every 3 minutes
+            // Run a full check on the first tick, like the old 3-minute loop did.
+            last_full_check: Mutex::new(Instant::now() - Duration::from_secs(60 * 3)),
+            seen_udids: Mutex::new(HashSet::new()),
+            expiry_warnings: Mutex::new(HashMap::new()),
         }
     }
 
@@ -57,66 +67,224 @@ impl RefreshDaemon {
                 .unwrap();
 
             loop {
-                if let Err(e) = rt.block_on(self.check_and_refresh()) {
+                if let Err(e) = rt.block_on(self.tick()) {
                     log::error!("Refresh daemon error: {}", e);
                     notify_rust::Notification::new()
-                        .summary("Impactor")
+                        .summary("Ympactor")
                         .body(&format!("Failed to refresh: {}", e))
                         .show()
                         .ok();
                 }
 
-                thread::sleep(self.check_interval);
+                thread::sleep(self.tick_interval);
             }
         })
     }
 
+    /// One daemon tick. Wakes every few seconds; runs a full check when 3 minutes
+    /// have passed since the last one, or when a newly connected device has an
+    /// app due for refresh.
+    async fn tick(&self) -> Result<(), String> {
+        let connected: HashSet<String> = self
+            .connected_devices
+            .lock()
+            .map(|devices| devices.keys().cloned().collect())
+            .unwrap_or_default();
+
+        let newly_connected: HashSet<String> = {
+            let mut seen = self
+                .seen_udids
+                .lock()
+                .map_err(|_| "Failed to lock seen devices".to_string())?;
+            let new: HashSet<String> = connected.difference(&seen).cloned().collect();
+            *seen = connected;
+            new
+        };
+
+        let mut device_became_due = false;
+        if !newly_connected.is_empty() {
+            let store = AccountStore::load(&Some(self.store_path.clone()))
+                .await
+                .map_err(|e| format!("Failed to load account store: {}", e))?;
+            let now = Utc::now();
+            device_became_due = newly_connected.iter().any(|udid| {
+                store
+                    .get_refresh_device(udid)
+                    .is_some_and(|device| device.apps.iter().any(|app| is_due(app, now)))
+            });
+        }
+
+        let full_check_due = {
+            let mut last = self
+                .last_full_check
+                .lock()
+                .map_err(|_| "Failed to lock check timer".to_string())?;
+            if last.elapsed() >= self.full_check_interval || device_became_due {
+                *last = Instant::now();
+                true
+            } else {
+                false
+            }
+        };
+
+        if full_check_due {
+            self.check_and_refresh().await?;
+        }
+
+        Ok(())
+    }
+
     async fn check_and_refresh(&self) -> Result<(), String> {
-        let store = AccountStore::load(&Some(self.store_path.clone()))
+        let mut store = AccountStore::load(&Some(self.store_path.clone()))
             .await
             .map_err(|e| format!("Failed to load account store: {}", e))?;
 
+        // Older versions kept refreshes after their account was removed.
+        let orphaned: Vec<String> = store
+            .refreshes()
+            .iter()
+            .filter(|(_, device)| store.get_account(&device.account).is_none())
+            .map(|(udid, _)| udid.clone())
+            .collect();
+        for udid in orphaned {
+            log::info!("Dropping refreshes for {udid}: their account was removed");
+            store
+                .remove_refresh_device(&udid)
+                .await
+                .map_err(|e| format!("Failed to update account store: {}", e))?;
+        }
+
         let now = Utc::now();
+        let connected: HashSet<String> = self
+            .connected_devices
+            .lock()
+            .map(|devices| devices.keys().cloned().collect())
+            .unwrap_or_default();
 
         for (udid, refresh_device) in store.refreshes() {
+            // Warn once a day when an enabled app is about to expire while its
+            // device is disconnected, so the user can connect it in time.
+            if !connected.contains(udid) {
+                self.maybe_warn_expiry(udid, refresh_device, now);
+            }
+
             for app in &refresh_device.apps {
-                if app.scheduled_refresh <= now {
-                    // We check for active tasks here to prevent the background loop
-                    // from even starting a wait if a manual refresh is already running.
-                    if self.is_busy(udid) {
-                        log::info!(
-                            "Device {} is already being processed. Skipping this app for now.",
-                            udid
-                        );
-                        continue;
-                    }
+                if !is_due(app, now) {
+                    continue;
+                }
 
-                    log::info!("App at {:?} needs refresh for device {}", app.path, udid);
+                // We check for active tasks here to prevent the background loop
+                // from even starting a wait if a manual refresh is already running.
+                if self.is_busy(udid) {
+                    log::info!(
+                        "Device {} is already being processed. Skipping this app for now.",
+                        udid
+                    );
+                    continue;
+                }
 
-                    let device = self
-                        .connected_devices
-                        .lock()
-                        .ok()
-                        .and_then(|devices| devices.get(udid).cloned());
+                log::info!("App at {:?} needs refresh for device {}", app.path, udid);
 
-                    let Some(device) = device else {
-                        log::debug!(
-                            "App at {:?} is due for refresh on {}, but no matching connected device was found. Retrying in {} seconds.",
-                            app.path,
-                            udid,
-                            self.check_interval.as_secs()
-                        );
-                        continue;
-                    };
+                let device = self
+                    .connected_devices
+                    .lock()
+                    .ok()
+                    .and_then(|devices| devices.get(udid).cloned());
 
-                    if let Err(e) = self.refresh_app(&store, refresh_device, app, &device).await {
-                        log::error!("Error refreshing app: {}", e);
-                    }
+                let Some(device) = device else {
+                    log::debug!(
+                        "App at {:?} is due for refresh on {}, but no matching connected device was found. Retrying on the next check.",
+                        app.path,
+                        udid,
+                    );
+                    continue;
+                };
+
+                if let Err(e) = self.refresh_app(&store, refresh_device, app, &device).await {
+                    log::error!("Error refreshing app: {}", e);
+                    self.record_refresh_failure(refresh_device, app, &e).await;
                 }
             }
         }
 
         Ok(())
+    }
+
+    /// Sends at most one expiry warning per app per 24 hours.
+    fn maybe_warn_expiry(&self, udid: &str, refresh_device: &RefreshDevice, now: DateTime<Utc>) {
+        let Ok(mut warnings) = self.expiry_warnings.lock() else {
+            return;
+        };
+        for app in &refresh_device.apps {
+            if !app.enabled {
+                continue;
+            }
+            let Some(expires_at) = app.expires_at else {
+                continue;
+            };
+            // Only apps expiring within the next 24 hours.
+            if expires_at <= now || expires_at > now + chrono::Duration::hours(24) {
+                continue;
+            }
+            let key = (udid.to_string(), app.path.clone());
+            if warnings
+                .get(&key)
+                .is_some_and(|last| now - *last < chrono::Duration::hours(24))
+            {
+                continue;
+            }
+            warnings.insert(key, now);
+            notify_rust::Notification::new()
+                .summary("Ympactor")
+                .body(&format!(
+                    "Connect {} to refresh {} before it expires",
+                    refresh_device.name,
+                    app.name.as_deref().unwrap_or("your app")
+                ))
+                .show()
+                .ok();
+        }
+    }
+
+    /// Records a failed refresh attempt with backoff. Reloads the store from disk
+    /// first so the write is never based on a stale copy.
+    async fn record_refresh_failure(
+        &self,
+        refresh_device: &RefreshDevice,
+        app: &plume_store::RefreshApp,
+        error: &str,
+    ) {
+        let Ok(mut store) = AccountStore::load(&Some(self.store_path.clone())).await else {
+            log::error!("Failed to reload account store after a refresh failure");
+            return;
+        };
+        let now = Utc::now();
+        let mut failure_count = 0;
+        let updated = store
+            .update_refresh_app_sync(&refresh_device.udid, &app.path, |a| {
+                a.last_error = Some(error.to_string());
+                a.failure_count += 1;
+                failure_count = a.failure_count;
+                a.next_attempt = Some(now + refresh_backoff(a.failure_count));
+            })
+            .unwrap_or(false);
+        if !updated {
+            log::warn!("Refresh app at {:?} not found in store", app.path);
+            return;
+        }
+        if failure_count == 1 {
+            // Only the first failure of a streak notifies; retries stay quiet.
+            notify_rust::Notification::new()
+                .summary("Ympactor")
+                .body(&format!(
+                    "Failed to refresh {} for {}: {}",
+                    app.name.as_deref().unwrap_or("???"),
+                    refresh_device.name,
+                    error
+                ))
+                .show()
+                .ok();
+        }
     }
 
     fn is_busy(&self, udid: &str) -> bool {
@@ -157,15 +325,18 @@ impl RefreshDaemon {
 
         log::info!("Starting refresh for app at {:?}", app.path);
 
-        notify_rust::Notification::new()
-            .summary("Impactor")
-            .body(&format!(
-                "Started refreshing {} for {}",
-                app.name.as_deref().unwrap_or("???"),
-                &refresh_device.name
-            ))
-            .show()
-            .ok();
+        if app.failure_count == 0 {
+            // Quiet on retries: a failing app should not spam notifications.
+            notify_rust::Notification::new()
+                .summary("Ympactor")
+                .body(&format!(
+                    "Started refreshing {} for {}",
+                    app.name.as_deref().unwrap_or("???"),
+                    refresh_device.name
+                ))
+                .show()
+                .ok();
+        }
 
         let account = store
             .get_account(&refresh_device.account)
@@ -236,17 +407,16 @@ impl RefreshDaemon {
                 .await?;
         }
 
-        self.update_refresh_schedule(store, refresh_device, app)
-            .await?;
+        self.update_refresh_schedule(refresh_device, app).await?;
 
         log::info!("Successfully refreshed app at {:?}", app.path);
 
         notify_rust::Notification::new()
-            .summary("Impactor")
+            .summary("Ympactor")
             .body(&format!(
                 "Successfully refreshed {} for {}",
                 app.name.as_deref().unwrap_or("???"),
-                &refresh_device.name
+                refresh_device.name
             ))
             .show()
             .ok();
@@ -348,7 +518,6 @@ impl RefreshDaemon {
 
     async fn update_refresh_schedule(
         &self,
-        store: &AccountStore,
         refresh_device: &RefreshDevice,
         app: &plume_store::RefreshApp,
     ) -> Result<(), String> {
@@ -360,28 +529,46 @@ impl RefreshDaemon {
         let provision = MobileProvision::load_with_path(&embedded_prov_path)
             .map_err(|e| format!("Failed to load mobile provision: {}", e))?;
 
-        let expiration_date = provision.expiration_date().clone();
-        let scheduled_refresh = expiration_date
+        let expiration_date = *provision.expiration_date();
+        let expires_at = expiration_date
             .to_xml_format()
             .parse::<chrono::DateTime<chrono::Utc>>()
             .unwrap_or_else(|_| Utc::now() + chrono::Duration::days(4));
-        let scheduled_refresh = scheduled_refresh - chrono::Duration::days(3);
+        let scheduled_refresh = expires_at - chrono::Duration::days(3);
 
-        let mut store = store.clone();
-        let mut updated_device = refresh_device.clone();
+        // Reload from disk: the store loaded at the start of the cycle is stale
+        // by now, and saving it would overwrite the schedules of other apps
+        // refreshed in the same cycle.
+        let mut store = AccountStore::load(&Some(self.store_path.clone()))
+            .await
+            .map_err(|e| format!("Failed to load account store: {}", e))?;
 
-        if let Some(existing_app) = updated_device.apps.iter_mut().find(|a| a.path == app.path) {
-            existing_app.scheduled_refresh = scheduled_refresh;
-        }
-
-        store
-            .add_or_update_refresh_device_sync(updated_device)
+        let now = Utc::now();
+        let updated = store
+            .update_refresh_app_sync(&refresh_device.udid, &app.path, |a| {
+                a.scheduled_refresh = scheduled_refresh;
+                a.expires_at = Some(expires_at);
+                a.last_refreshed = Some(now);
+                a.last_error = None;
+                a.failure_count = 0;
+                a.next_attempt = None;
+            })
             .map_err(|e| format!("Failed to update refresh schedule: {}", e))?;
+
+        if !updated {
+            return Err("Refresh app not found in store".to_string());
+        }
 
         log::info!("Next refresh scheduled for: {}", scheduled_refresh);
 
         Ok(())
     }
+}
+
+/// An app is due when it is enabled, its scheduled refresh time has passed,
+/// and any backoff from a previous failure has elapsed.
+fn is_due(app: &plume_store::RefreshApp, now: DateTime<Utc>) -> bool {
+    app.enabled && app.scheduled_refresh <= now && app.next_attempt.is_none_or(|t| t <= now)
 }
 
 pub fn spawn_refresh_daemon() -> (thread::JoinHandle<()>, ConnectedDevices) {
