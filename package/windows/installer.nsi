@@ -3,6 +3,7 @@
 ;
 ; Silent install: Ympactor-setup.exe /S [/DESKTOP=0|1] [/PATH=0|1] [/IPA=0|1] [/D=C:\folder]
 ; Without these options it keeps the choices of the previous install.
+; The app updates itself with /S /UPDATE: that waits for it to quit, then starts it again.
 ;===========================================================
 
 ; Internal name, also of the registry key by which updates find older versions.
@@ -39,6 +40,7 @@ InstallDirRegKey HKLM "${UNINSTALL_KEY}" "InstallLocation"
 Var DesktopShortcut
 Var AddToPath
 Var AssociateIpa
+Var IsUpdate
 Var StartMenuFolder
 Var DesktopCheckbox
 Var PathCheckbox
@@ -85,7 +87,14 @@ Page custom OptionsPage OptionsPageLeave
 ;-----------------------------------------------------------
 ; Shared by the installer and the uninstaller
 ;-----------------------------------------------------------
+; Through Explorer, because the installer runs as administrator: an app started from it
+; would too, and Windows then blocks files dropped on it.
+!macro StartApp
+    Exec '"$WINDIR\explorer.exe" "$INSTDIR\${APPEXE}"'
+!macroend
+
 !macro QuitIfRunning FILE
+    StrCpy $1 0
     ; A program that is running cannot be opened for writing.
     ${Do}
         ${IfNot} ${FileExists} "${FILE}"
@@ -96,6 +105,14 @@ Page custom OptionsPage OptionsPageLeave
         ${IfNot} ${Errors}
             FileClose $0
             ${ExitDo}
+        ${EndIf}
+        ${If} $IsUpdate == 1
+            ${If} $1 < 60
+                IntOp $1 $1 + 1
+                Sleep 500
+                ${Continue}
+            ${EndIf}
+            !insertmacro StartApp
         ${EndIf}
         ${If} ${Cmd} `MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${DISPLAYNAME} is running. Quit it from its icon in the notification area, then try again." /SD IDCANCEL IDCANCEL`
             SetErrorLevel 2
@@ -184,6 +201,11 @@ Function .onInit
     !insertmacro ReadOption $DesktopShortcut "DesktopShortcut" "/DESKTOP=" 1
     !insertmacro ReadOption $AddToPath "AddToPath" "/PATH=" 0
     !insertmacro ReadOption $AssociateIpa "AssociateIpa" "/IPA=" 0
+    ClearErrors
+    ${GetOptions} $R0 "/UPDATE" $0
+    ${IfNot} ${Errors}
+        StrCpy $IsUpdate 1
+    ${EndIf}
 FunctionEnd
 
 Function OptionsPage
@@ -221,10 +243,8 @@ Function OptionsPageLeave
     ${NSD_GetState} $IpaCheckbox $AssociateIpa
 FunctionEnd
 
-; Through Explorer, because the installer runs as administrator: an app started from it
-; would too, and Windows then blocks files dropped on it.
 Function RunApp
-    Exec '"$WINDIR\explorer.exe" "$INSTDIR\${APPEXE}"'
+    !insertmacro StartApp
 FunctionEnd
 
 Section "Install"
@@ -313,6 +333,10 @@ Section "Install"
         !insertmacro AssociateExtension ".tipa"
     ${EndIf}
     !insertmacro RefreshFileIcons
+
+    ${If} $IsUpdate == 1
+        !insertmacro StartApp
+    ${EndIf}
 SectionEnd
 
 ;-----------------------------------------------------------

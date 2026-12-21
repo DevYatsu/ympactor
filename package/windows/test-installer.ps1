@@ -45,6 +45,16 @@ Check ((Run $Setup '/S') -eq 2) 'refuses to update a running app'
 $lock.Close()
 Check (Test-Path $desktopLink) 'a refused update changes nothing'
 
+$lock = [IO.File]::Open("$first\plumeimpactor.exe", 'Open', 'Read', 'Read')
+$update = Start-Process $Setup -ArgumentList '/S /UPDATE' -PassThru
+$null = $update.Handle # Without it, the exit code is not available later.
+Start-Sleep 5
+Check (-not $update.HasExited) 'an update from the app waits until it has quit'
+$lock.Close()
+Check ($update.WaitForExit(60000) -and $update.ExitCode -eq 0) 'and then continues'
+Check (Test-Path $desktopLink) 'and keeps the shortcuts'
+Start-Sleep 5 # The app it started again has to be gone before the next step.
+
 # As if the user had chosen another Start menu folder in the wizard.
 Set-ItemProperty (UninstallKey).PSPath StartMenuFolder 'My Tools'
 Rename-Item "$programs\Ympactor" 'My Tools'
