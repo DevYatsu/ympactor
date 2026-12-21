@@ -994,6 +994,9 @@ impl Impactor {
                         settings::Message::ToggleAutoStart(enabled) => {
                             if let Err(err) = crate::startup::set_auto_start_enabled(enabled) {
                                 log::error!("Failed to update auto-start: {err}");
+                                return Task::done(Message::ShowBanner(components::Banner::error(
+                                    t!("apps_auto_start_error", error = err).to_string(),
+                                )));
                             }
                             Task::none()
                         }
