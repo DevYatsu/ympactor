@@ -9,21 +9,22 @@ use reqwest::header::{HeaderMap, HeaderValue};
 use crate::Error;
 use sha2::Sha256;
 
-use crate::auth::account::{check_error, parse_response};
+use crate::auth::account::{check_error, field, parse_response};
 use crate::auth::{
     Account, AppToken, AuthTokenRequest, AuthTokenRequestBody, GSA_ENDPOINT, RequestHeader,
+    header_value,
 };
 
 impl Account {
     pub async fn get_app_token(&self, app_name: &str) -> Result<AppToken, Error> {
-        let spd = self.spd.as_ref().unwrap();
-        let dsid = spd.get("adsid").unwrap().as_string().unwrap();
-        let auth_token = spd.get("GsIdmsToken").unwrap().as_string().unwrap();
+        let spd = self.spd.as_ref().ok_or(Error::Parse)?;
+        let dsid = field(spd, "adsid", |v| v.as_string())?;
+        let auth_token = field(spd, "GsIdmsToken", |v| v.as_string())?;
 
-        let valid_anisette = self.get_anisette().await;
+        let valid_anisette = self.get_anisette().await?;
 
-        let sk = spd.get("sk").unwrap().as_data().unwrap();
-        let c = spd.get("c").unwrap().as_data().unwrap();
+        let sk = field(spd, "sk", |v| v.as_data())?;
+        let c = field(spd, "c", |v| v.as_data())?;
 
         let checksum = Self::create_checksum(&sk.to_vec(), dsid, app_name);
 
@@ -35,11 +36,11 @@ impl Account {
         gsa_headers.insert("Accept", HeaderValue::from_str("*/*").unwrap());
         gsa_headers.insert(
             "User-Agent",
-            HeaderValue::from_str(&valid_anisette.user_agent).unwrap(),
+            header_value(&valid_anisette.user_agent)?,
         );
         gsa_headers.insert(
             "X-MMe-Client-Info",
-            HeaderValue::from_str(&valid_anisette.get_header("x-mme-client-info")?).unwrap(),
+            header_value(&valid_anisette.get_header("x-mme-client-info")?)?,
         );
 
         let header = RequestHeader {

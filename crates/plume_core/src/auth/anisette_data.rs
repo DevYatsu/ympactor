@@ -32,13 +32,16 @@ impl AnisetteData {
     }
 
     pub fn needs_refresh(&self) -> bool {
-        let elapsed = self.generated_at.elapsed().unwrap();
-        elapsed.as_secs() > 60
+        // An error means the clock moved backwards; the data can't be trusted either.
+        self.generated_at
+            .elapsed()
+            .map_or(true, |elapsed| elapsed.as_secs() > 60)
     }
 
     pub fn is_valid(&self) -> bool {
-        let elapsed = self.generated_at.elapsed().unwrap();
-        elapsed.as_secs() < 90
+        self.generated_at
+            .elapsed()
+            .is_ok_and(|elapsed| elapsed.as_secs() < 90)
     }
 
     pub async fn refresh(&self) -> Result<Self, crate::Error> {
@@ -52,7 +55,8 @@ impl AnisetteData {
         app_info: bool,
     ) -> HashMap<String, String> {
         if !self.is_valid() {
-            panic!("Invalid data!")
+            // Can happen when a request is slow; Apple rejects stale data with a normal error.
+            log::warn!("Generating headers from stale anisette data");
         }
 
         let mut headers = self.base_headers.clone();
@@ -61,12 +65,13 @@ impl AnisetteData {
         if client_info {
             let client_info = match old_client_info {
                 Some(v) => {
-                    let temp = v.as_str();
-
-                    temp.replace(
-                        temp.split('<').nth(3).unwrap().split('>').nth(0).unwrap(),
-                        "com.apple.AuthKit/1 (com.apple.akd/1.0)",
-                    )
+                    let agent = v.split('<').nth(3).and_then(|s| s.split('>').next());
+                    match agent {
+                        Some(agent) if !agent.is_empty() => {
+                            v.replace(agent, "com.apple.AuthKit/1 (com.apple.akd/1.0)")
+                        }
+                        _ => v,
+                    }
                 }
                 None => {
                     return headers;
