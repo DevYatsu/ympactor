@@ -112,6 +112,7 @@ jobs:
           mkdir dist\nsis
           copy package\windows\* dist\nsis\
           copy dist\Ympactor-windows-${{ matrix.arch }}-portable.exe dist\nsis\plumeimpactor.exe
+          copy dist\plumesign-windows-${{ matrix.arch }}.exe dist\nsis\plumesign.exe
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"$').Matches.Groups[1].Value
           makensis /DAPPVERSION=$version dist\nsis\installer.nsi
           move dist\nsis\installer.exe dist\Ympactor-windows-${{ matrix.arch }}-setup.exe

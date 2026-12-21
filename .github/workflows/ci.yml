@@ -39,3 +39,23 @@ jobs:
       # only builds on macOS, where plumeimpactor pulls it in.
       - name: Test
         run: cargo test --workspace --exclude omnisette --exclude plume_gestalt --locked
+
+  windows-installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install NSIS
+        run: choco install nsis.portable
+
+      # The installer only copies the programs, so any two stand in for them here.
+      - name: Build installer
+        run: |
+          mkdir dist\nsis
+          copy package\windows\* dist\nsis\
+          copy $env:SystemRoot\System32\where.exe dist\nsis\plumeimpactor.exe
+          copy $env:SystemRoot\System32\where.exe dist\nsis\plumesign.exe
+          makensis /WX /DAPPVERSION=1.0.0 dist\nsis\installer.nsi
+
+      - name: Test installer
+        run: package\windows\test-installer.ps1 -Setup (Resolve-Path dist\nsis\installer.exe)

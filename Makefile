@@ -146,6 +146,7 @@ windows:
 	@cp target/$(PROFILE)/plumeimpactor.exe dist/Ympactor-$(SUFFIX)-portable.exe
 ifeq ($(NSIS),1)
 	@cp target/$(PROFILE)/plumeimpactor.exe dist/nsis/
+	@cp target/$(PROFILE)/plumesign.exe dist/nsis/
 	@cp -r package/windows/* dist/nsis/
 	@VERSION=$$(awk '/\[workspace.package\]/,/^$$/' Cargo.toml | sed -nE 's/version *= *"([^"]*)".*/\1/p'); \
 		makensis -DAPPVERSION=$$VERSION dist/nsis/installer.nsi
