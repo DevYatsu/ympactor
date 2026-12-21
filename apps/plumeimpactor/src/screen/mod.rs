@@ -237,6 +237,15 @@ impl Impactor {
         })
     }
 
+    /// The devices of the picker, with a unique label for each.
+    fn labeled_devices(&self) -> Vec<(String, &Device)> {
+        let devices: Vec<&Device> = self.devices.iter().filter(|d| !d.is_mac).collect();
+        plume_utils::device_labels(&devices)
+            .into_iter()
+            .zip(devices)
+            .collect()
+    }
+
     /// Tells the refresh daemon how to reach a device, which can be connected over USB and
     /// Wi-Fi at the same time. USB is preferred.
     fn sync_daemon_device(&self, udid: &str) {
@@ -355,10 +364,10 @@ impl Impactor {
         match message {
             Message::ComboBoxSelected(value) => {
                 self.selected_device = self
-                    .devices
-                    .iter()
-                    .find(|d| d.to_string() == value)
-                    .cloned();
+                    .labeled_devices()
+                    .into_iter()
+                    .find(|(label, _)| *label == value)
+                    .map(|(_, device)| device.clone());
 
                 if let ImpactorScreen::Utilities(_) = self.current_screen {
                     let rppairing_enabled = match &self.current_screen {
@@ -1662,13 +1671,15 @@ impl Impactor {
         ]
         .spacing(appearance::SPACE_XS);
 
-        let device_names: Vec<String> = self
-            .devices
-            .iter()
-            .filter(|d| !d.is_mac)
-            .map(|d| d.to_string())
-            .collect();
-        let selected_device_name = self.selected_device.as_ref().map(|d| d.to_string());
+        let labeled_devices = self.labeled_devices();
+        let selected_device_name = self.selected_device.as_ref().and_then(|selected| {
+            labeled_devices
+                .iter()
+                .find(|(_, device)| device.device_id == selected.device_id)
+                .map(|(label, _)| label.clone())
+        });
+        let device_names: Vec<String> =
+            labeled_devices.into_iter().map(|(label, _)| label).collect();
         let placeholder_str = selected_device_name
             .clone()
             .unwrap_or_else(|| t!("topbar_no_device").to_string());

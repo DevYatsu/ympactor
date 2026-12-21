@@ -8,7 +8,7 @@ use idevice::{
     installation_proxy::InstallationProxyClient,
     usbmuxd::{UsbmuxdAddr, UsbmuxdConnection},
 };
-use plume_utils::{Device, Package, get_device_for_id};
+use plume_utils::{Device, Package, device_labels, get_device_for_id};
 
 #[derive(Debug, Args)]
 #[command(arg_required_else_help = true)]
@@ -136,7 +136,7 @@ pub async fn select_device(device_udid: Option<String>) -> Result<Device> {
 
     let devices = futures::future::join_all(device_futures).await;
 
-    let device_names: Vec<String> = devices.iter().map(|d| d.to_string()).collect();
+    let device_names = device_labels(&devices.iter().collect::<Vec<_>>());
 
     let selection = Select::new()
         .with_prompt("Select a device to register and install to")

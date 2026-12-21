@@ -360,6 +360,22 @@ fn get_app_name_from_info(info: &Value) -> Option<String> {
         .map(|value| value.to_string())
 }
 
+/// One label per device, with the end of the UDID added where labels would be identical.
+pub fn device_labels(devices: &[&Device]) -> Vec<String> {
+    let names: Vec<String> = devices.iter().map(|d| d.to_string()).collect();
+    names
+        .iter()
+        .zip(devices)
+        .map(|(name, device)| {
+            if names.iter().filter(|other| *other == name).count() == 1 {
+                return name.clone();
+            }
+            let start = device.udid.char_indices().rev().nth(5).map_or(0, |(i, _)| i);
+            format!("{name} ({})", &device.udid[start..])
+        })
+        .collect()
+}
+
 impl fmt::Display for Device {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
@@ -456,4 +472,29 @@ pub async fn install_app_mac(_app_path: &PathBuf) -> Result<(), Error> {
     Err(Error::Other(
         "Installing to this computer requires an Apple silicon Mac".to_string(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_devices_with_the_same_name_get_a_udid_suffix() {
+        let device = |name: &str, udid: &str| Device {
+            name: name.to_string(),
+            udid: udid.to_string(),
+            device_id: 0,
+            usbmuxd_device: None,
+            is_mac: false,
+        };
+        let (a, b, c) = (
+            device("iPhone", "00008110-AAAAAA"),
+            device("iPhone", "00008110-BBBBBB"),
+            device("iPad", "short"),
+        );
+        assert_eq!(
+            device_labels(&[&a, &b, &c]),
+            ["[LOCAL] iPhone (AAAAAA)", "[LOCAL] iPhone (BBBBBB)", "[LOCAL] iPad"]
+        );
+    }
 }
