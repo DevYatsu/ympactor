@@ -133,10 +133,9 @@ jobs:
           - target: x86_64-apple-darwin
             arch: intel
             suffix: x86_64
-            runner: macos-13
+            runner: macos-latest
 
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@stable
@@ -159,7 +158,6 @@ jobs:
   build-macos-universal:
     runs-on: macos-latest
     needs: [build-macos-slices]
-    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
