@@ -17,6 +17,7 @@ mod macos_app;
 mod refresh;
 mod relaunch;
 mod screen;
+mod self_update;
 mod signing_assets;
 mod sources;
 mod startup;
@@ -44,7 +45,7 @@ fn main() -> iced::Result {
     }
 
     #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-    let _single_instance = match SingleInstance::new(&crate::relaunch::single_instance_key()) {
+    match SingleInstance::new(&crate::relaunch::single_instance_key()) {
         Ok(instance) => {
             if !instance.is_single() {
                 if let Err(err) =
@@ -55,13 +56,12 @@ fn main() -> iced::Result {
                 log::info!("Another instance is already running; exiting.");
                 return Ok(());
             }
-            Some(instance)
+            crate::relaunch::hold(instance);
         }
         Err(err) => {
             log::warn!("Failed to acquire single-instance lock: {err}");
-            None
         }
-    };
+    }
 
     // For tray on linux.
     #[cfg(target_os = "linux")]

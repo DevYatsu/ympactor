@@ -84,6 +84,8 @@ The only supported way to install Ympactor is from the [GitHub Releases page](ht
 - **Linux:** download the .AppImage asset for your architecture and run it.
 - **Windows:** download the `-setup.exe` asset for your architecture and run it. It can add a desktop shortcut, put `plumesign` on the PATH, and open `.ipa` files with Ympactor. For a silent install, run it with `/S`, and optionally `/DESKTOP=0`, `/PATH=1`, `/IPA=1` and, last, `/D=C:\folder`.
 
+Ympactor looks for a new version when it starts and once a day, and downloads it in the background. Choose **Restart and update** in Settings › About, or in the tray menu, to install it. Copies built from source only link to the new version.
+
 ## How it works
 
 How it works is that we try to replicate what [Xcode](https://developer.apple.com/xcode/) would do but in our own application, by using your Apple Account (which serves the purpose of being a "Developer") so we can request certificates, provisioning profiles, and register your device from Apple themselves. 

@@ -32,6 +32,7 @@ fn load_icon() -> Icon {
 pub enum TrayAction {
     Show,
     Quit,
+    InstallUpdate,
     RefreshAll,
     RefreshApp { udid: String, app_path: String },
     ForgetApp { udid: String, app_path: String },
@@ -43,6 +44,8 @@ pub(crate) struct ImpactorTray {
     show_item_id: MenuId,
     quit_item_id: MenuId,
     action_map: HashMap<MenuId, TrayAction>,
+    /// The version that is downloaded and waits for a restart.
+    ready_update: Option<String>,
 }
 
 impl ImpactorTray {
@@ -70,7 +73,13 @@ impl ImpactorTray {
             show_item_id,
             quit_item_id,
             action_map,
+            ready_update: None,
         }
+    }
+
+    /// Shown the next time the menu is updated.
+    pub(crate) fn set_ready_update(&mut self, version: Option<String>) {
+        self.ready_update = version;
     }
 
     pub(crate) fn update_refresh_apps(&mut self, store: &plume_store::AccountStore) {
@@ -81,6 +90,12 @@ impl ImpactorTray {
         action_map.insert(show_item.id().clone(), TrayAction::Show);
 
         let _ = new_menu.append(&show_item);
+        if let Some(version) = &self.ready_update {
+            let update_item =
+                MenuItem::new(&t!("update_restart_to", version = version), true, None);
+            action_map.insert(update_item.id().clone(), TrayAction::InstallUpdate);
+            let _ = new_menu.append(&update_item);
+        }
         let _ = new_menu.append(&PredefinedMenuItem::separator());
 
         let has_apps = store.refreshes().values().any(|d| !d.apps.is_empty());

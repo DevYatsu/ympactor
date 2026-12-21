@@ -10,6 +10,7 @@ use crate::appearance;
 use crate::screen::components;
 use crate::screen::sensitive_text::{Mask, sensitive_text};
 use crate::signing_assets::{Removal, SigningAssets};
+use crate::updates::Release;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Team {
@@ -24,13 +25,17 @@ impl std::fmt::Display for Team {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub enum UpdateStatus {
     #[default]
     Unknown,
     Checking,
     UpToDate,
-    Available(crate::updates::Release),
+    Available(Release),
+    Downloading(Release),
+    /// Downloaded; installed when the user restarts the app.
+    Ready(Release),
+    Installing(Release),
 }
 
 #[derive(Debug, Clone)]
@@ -47,6 +52,8 @@ pub enum Message {
     ResetAnisetteData,
     OpenLink(std::borrow::Cow<'static, str>),
     CheckForUpdates,
+    DownloadUpdate(Release),
+    InstallUpdate,
     LoadAssets,
     AssetsLoaded(Result<SigningAssets, String>),
     RemoveAsset(Removal),
@@ -412,29 +419,52 @@ impl SettingsScreen {
     fn view_about_section<'a>(&'a self, updates: &'a UpdateStatus) -> Element<'a, Message> {
         let version = env!("CARGO_PKG_VERSION");
 
+        let status = match updates {
+            UpdateStatus::Available(release) => {
+                Some(t!("update_available", version = release.version))
+            }
+            UpdateStatus::Downloading(release) => {
+                Some(t!("update_downloading", version = release.version))
+            }
+            UpdateStatus::Ready(release) => Some(t!("update_ready", version = release.version)),
+            UpdateStatus::Installing(_) => Some(t!("update_installing")),
+            UpdateStatus::UpToDate => Some(t!("update_none")),
+            UpdateStatus::Unknown | UpdateStatus::Checking => None,
+        };
+
+        let action = match updates {
+            UpdateStatus::Available(release) => button(text(t!("update_download")))
+                .on_press(if release.download.is_some() {
+                    Message::DownloadUpdate(release.clone())
+                } else {
+                    Message::OpenLink(release.url.clone().into())
+                })
+                .style(appearance::p_button),
+            UpdateStatus::Downloading(_) => {
+                button(text(t!("update_download"))).style(appearance::p_button)
+            }
+            UpdateStatus::Ready(_) => button(text(t!("update_restart")))
+                .on_press(Message::InstallUpdate)
+                .style(appearance::p_button),
+            UpdateStatus::Installing(_) => {
+                button(text(t!("update_restart"))).style(appearance::p_button)
+            }
+            UpdateStatus::Checking => {
+                button(text(t!("update_check"))).style(appearance::s_button)
+            }
+            UpdateStatus::Unknown | UpdateStatus::UpToDate => button(text(t!("update_check")))
+                .on_press(Message::CheckForUpdates)
+                .style(appearance::s_button),
+        };
+
         let version_row = components::list_row(
             None,
             t!("settings_version").to_string(),
-            Some(match updates {
-                UpdateStatus::Available(release) => format!(
-                    "{version} · {}",
-                    t!("update_available", version = release.version.clone())
-                ),
-                UpdateStatus::UpToDate => format!("{version} · {}", t!("update_none")),
-                UpdateStatus::Unknown | UpdateStatus::Checking => version.to_string(),
+            Some(match status {
+                Some(status) => format!("{version} · {status}"),
+                None => version.to_string(),
             }),
-            Some(match updates {
-                UpdateStatus::Available(release) => button(text(t!("update_download")))
-                    .on_press(Message::OpenLink(release.url.clone().into()))
-                    .style(appearance::p_button)
-                    .into(),
-                _ => button(text(t!("update_check")))
-                    .on_press_maybe(
-                        (*updates != UpdateStatus::Checking).then_some(Message::CheckForUpdates),
-                    )
-                    .style(appearance::s_button)
-                    .into(),
-            }),
+            Some(action.into()),
         );
 
         let github_btn = button(text(t!("settings_github_link")))

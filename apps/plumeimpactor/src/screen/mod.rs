@@ -30,6 +30,7 @@ use plume_store::AccountStore;
 use plume_utils::{Device, PlistInfoTrait, SignerOptions};
 use rust_i18n::t;
 
+use self::settings::UpdateStatus;
 use crate::subscriptions;
 use crate::tray::ImpactorTray;
 use crate::{appearance, defaults};
@@ -124,6 +125,17 @@ pub enum Message {
         is_manual: bool,
         result: Result<Option<crate::updates::Release>, String>,
     },
+    DownloadUpdate {
+        release: crate::updates::Release,
+        is_manual: bool,
+    },
+    UpdateDownloaded {
+        release: crate::updates::Release,
+        is_manual: bool,
+        result: Result<(), String>,
+    },
+    InstallUpdate,
+    UpdateInstalled(Result<crate::self_update::Installation, String>),
 
     // Login sheet
     Login(login::Message),
@@ -206,7 +218,7 @@ pub struct Impactor {
     pending_confirm: Option<PendingConfirm>,
     exporting_p12: bool,
     theme: appearance::PlumeTheme,
-    updates: settings::UpdateStatus,
+    updates: UpdateStatus,
     last_update_check: std::time::Instant,
 }
 
@@ -279,7 +291,7 @@ impl Impactor {
                 pending_confirm: None,
                 exporting_p12: false,
                 theme: appearance::PlumeTheme::default(),
-                updates: settings::UpdateStatus::default(),
+                updates: UpdateStatus::default(),
                 last_update_check: std::time::Instant::now(),
             },
             Task::batch([
@@ -444,6 +456,19 @@ impl Impactor {
         })
     }
 
+    /// Also offers a downloaded update in the tray menu, which works without a window.
+    fn set_update_status(&mut self, status: UpdateStatus) -> Task<Message> {
+        self.updates = status;
+        let version = match &self.updates {
+            UpdateStatus::Ready(release) => Some(release.version.clone()),
+            _ => None,
+        };
+        if let Some(tray) = &mut self.tray {
+            tray.set_ready_update(version);
+        }
+        Task::done(Message::UpdateTrayMenu)
+    }
+
     pub fn theme(&self) -> Theme {
         self.theme.to_iced_theme()
     }
@@ -455,32 +480,132 @@ impl Impactor {
                 Task::none()
             }
             Message::UpdateChecked { is_manual, result } => match result {
+                _ if matches!(self.updates, UpdateStatus::Installing(_)) => Task::none(),
                 Ok(Some(release)) => {
-                    let status = settings::UpdateStatus::Available(release.clone());
-                    let is_news = self.updates != status;
-                    self.updates = status;
-                    if is_manual || !is_news {
+                    // Already on its way since an earlier check.
+                    if let UpdateStatus::Downloading(known) | UpdateStatus::Ready(known) =
+                        &self.updates
+                        && *known == release
+                    {
                         return Task::none();
                     }
-                    Task::done(Message::ShowBanner(components::Banner::info(
-                        t!("update_banner", version = release.version).to_string(),
-                    )))
+                    if release.download.is_some() {
+                        return Task::done(Message::DownloadUpdate { release, is_manual });
+                    }
+                    let status = UpdateStatus::Available(release.clone());
+                    let is_news = self.updates != status;
+                    let tray_task = self.set_update_status(status);
+                    if is_manual || !is_news {
+                        return tray_task;
+                    }
+                    let banner = t!("update_banner", version = release.version).to_string();
+                    tray_task.chain(Task::done(Message::ShowBanner(components::Banner::info(
+                        banner,
+                    ))))
                 }
-                Ok(None) => {
-                    self.updates = settings::UpdateStatus::UpToDate;
-                    Task::none()
-                }
+                Ok(None) => self.set_update_status(UpdateStatus::UpToDate),
                 Err(e) => {
                     log::warn!("Failed to check for updates: {e}");
                     if !is_manual {
                         return Task::none();
                     }
-                    self.updates = settings::UpdateStatus::Unknown;
+                    self.updates = UpdateStatus::Unknown;
                     Task::done(Message::ShowBanner(components::Banner::error(
                         t!("update_failed", error = e).to_string(),
                     )))
                 }
             },
+            Message::DownloadUpdate { release, is_manual } => {
+                let tray_task = self.set_update_status(UpdateStatus::Downloading(release.clone()));
+                let wanted = release.clone();
+                let download = subscriptions::run_in_background(
+                    move || crate::updates::download(wanted),
+                    move |result| Message::UpdateDownloaded {
+                        release,
+                        is_manual,
+                        result: result.map(drop),
+                    },
+                );
+                Task::batch([tray_task, download])
+            }
+            Message::UpdateDownloaded {
+                release,
+                is_manual,
+                result,
+            } => {
+                // A newer release may have replaced it in the meantime.
+                if self.updates != UpdateStatus::Downloading(release.clone()) {
+                    return Task::none();
+                }
+                match result {
+                    Ok(()) => {
+                        let version = release.version.clone();
+                        let tray_task = self.set_update_status(UpdateStatus::Ready(release));
+                        let message = t!("update_ready_banner", version = version).to_string();
+                        if self.main_window.is_none() {
+                            // Sending blocks on some platforms.
+                            std::thread::spawn(move || {
+                                notify_rust::Notification::new()
+                                    .summary(crate::APP_DISPLAY_NAME)
+                                    .body(&message)
+                                    .show()
+                                    .ok();
+                            });
+                            return tray_task;
+                        }
+                        let banner = Message::ShowBanner(components::Banner::info(message));
+                        Task::batch([tray_task, Task::done(banner)])
+                    }
+                    Err(e) => {
+                        log::warn!("Failed to download the update: {e}");
+                        self.updates = UpdateStatus::Available(release);
+                        if !is_manual {
+                            return Task::none();
+                        }
+                        Task::done(Message::ShowBanner(components::Banner::error(
+                            t!("update_install_failed", error = e).to_string(),
+                        )))
+                    }
+                }
+            }
+            Message::InstallUpdate => {
+                let UpdateStatus::Ready(release) = &self.updates else {
+                    return Task::none();
+                };
+                if self.install_running() || crate::refresh::is_refreshing() {
+                    return Task::batch([
+                        Task::done(Message::ShowWindow),
+                        Task::done(Message::ShowBanner(components::Banner::info(
+                            t!("install_busy").to_string(),
+                        ))),
+                    ]);
+                }
+                let release = release.clone();
+                self.updates = UpdateStatus::Installing(release.clone());
+                subscriptions::run_in_background(
+                    move || crate::updates::install(release),
+                    Message::UpdateInstalled,
+                )
+            }
+            Message::UpdateInstalled(result) => {
+                let result = result.and_then(|installation| {
+                    crate::relaunch::release();
+                    installation.launch().map_err(|e| e.to_string())
+                });
+                let Err(e) = result else {
+                    return Task::done(Message::Quit);
+                };
+                log::error!("Failed to install the update: {e}");
+                if let UpdateStatus::Installing(release) = &self.updates {
+                    self.updates = UpdateStatus::Ready(release.clone());
+                }
+                Task::batch([
+                    Task::done(Message::ShowWindow),
+                    Task::done(Message::ShowBanner(components::Banner::error(
+                        t!("update_install_failed", error = e).to_string(),
+                    ))),
+                ])
+            }
             Message::ComboBoxSelected(value) => {
                 self.selected_device = self
                     .labeled_devices()
@@ -653,6 +778,9 @@ impl Impactor {
                         match action {
                             crate::tray::TrayAction::Show => Task::done(Message::ShowWindow),
                             crate::tray::TrayAction::Quit => Task::done(Message::Quit),
+                            crate::tray::TrayAction::InstallUpdate => {
+                                Task::done(Message::InstallUpdate)
+                            }
                             crate::tray::TrayAction::RefreshAll => {
                                 Task::done(Message::RefreshAllNow)
                             }
@@ -1347,9 +1475,16 @@ impl Impactor {
                             Task::none()
                         }
                         settings::Message::CheckForUpdates => {
-                            self.updates = settings::UpdateStatus::Checking;
+                            self.updates = UpdateStatus::Checking;
                             Self::check_for_updates(true)
                         }
+                        settings::Message::DownloadUpdate(release) => {
+                            Task::done(Message::DownloadUpdate {
+                                release,
+                                is_manual: true,
+                            })
+                        }
+                        settings::Message::InstallUpdate => Task::done(Message::InstallUpdate),
                         settings::Message::LoadAssets => {
                             let Some(account) = self
                                 .account_store
@@ -2107,7 +2242,11 @@ impl Impactor {
                 appearance::GEAR,
                 t!("nav_settings").to_string(),
                 settings_selected,
-                matches!(self.updates, settings::UpdateStatus::Available(_)).then_some(1),
+                matches!(
+                    self.updates,
+                    UpdateStatus::Available(_) | UpdateStatus::Ready(_)
+                )
+                .then_some(1),
                 nav_msg(ImpactorScreenType::Settings),
             ),
         ]

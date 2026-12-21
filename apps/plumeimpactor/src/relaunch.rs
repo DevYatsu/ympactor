@@ -18,6 +18,20 @@ const RELAUNCH_PORT_FILE: &str = "relaunch.port";
 #[cfg(target_os = "macos")]
 const SINGLE_INSTANCE_FILE: &str = "single-instance.lock";
 
+/// Held while this is the only instance of the app.
+static INSTANCE: std::sync::Mutex<Option<single_instance::SingleInstance>> =
+    std::sync::Mutex::new(None);
+
+pub(crate) fn hold(instance: single_instance::SingleInstance) {
+    *INSTANCE.lock().unwrap() = Some(instance);
+}
+
+/// Lets another instance take over. On Linux a program started from this one would
+/// otherwise inherit the lock, and mistake itself for the running instance.
+pub(crate) fn release() {
+    INSTANCE.lock().unwrap().take();
+}
+
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 fn relaunch_port_path() -> std::path::PathBuf {
     crate::defaults::get_data_path().join(RELAUNCH_PORT_FILE)

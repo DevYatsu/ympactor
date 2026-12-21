@@ -125,7 +125,7 @@ pub async fn download(
     result
 }
 
-async fn download_to(
+pub async fn download_to(
     download: &Download,
     path: &std::path::Path,
     mut on_progress: impl FnMut(Option<u8>) -> bool,
@@ -160,7 +160,7 @@ async fn download_to(
     verify_hash(&hasher.finalize(), download.sha256.as_deref())
 }
 
-fn verify_hash(actual: &[u8], expected: Option<&str>) -> Result<(), String> {
+pub fn verify_hash(actual: &[u8], expected: Option<&str>) -> Result<(), String> {
     let actual: String = actual.iter().map(|byte| format!("{byte:02x}")).collect();
     match expected {
         Some(expected) if !expected.eq_ignore_ascii_case(&actual) => {
