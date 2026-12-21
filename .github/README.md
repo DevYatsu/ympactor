@@ -80,7 +80,7 @@ This is a fork of [Impactor](https://github.com/claration/Impactor) by CLARATION
 
 The only supported way to install Ympactor is from the [GitHub Releases page](https://github.com/DevYatsu/ympactor/releases). Download the asset for your OS and open it:
 
-- **macOS:** download the .dmg asset, open it, and drag Ympactor into Applications. If Gatekeeper blocks it the first time, right-click the app and choose Open.
+- **macOS:** download the .dmg asset, open it, and drag Ympactor into Applications. If macOS blocks it the first time, open System Settings › Privacy & Security and choose Open Anyway.
 - **Linux:** download the .AppImage asset for your architecture and run it.
 - **Windows:** download the `-setup.exe` asset for your architecture and run it. It can add a desktop shortcut, put `plumesign` on the PATH, and open `.ipa` files with Ympactor. For a silent install, run it with `/S`, and optionally `/DESKTOP=0`, `/PATH=1`, `/IPA=1` and, last, `/D=C:\folder`.
 
