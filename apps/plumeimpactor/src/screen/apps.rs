@@ -1,0 +1,631 @@
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+
+use chrono::{DateTime, Utc};
+use iced::widget::{button, column, container, image, row, text};
+use iced::{Alignment, Element, Length, Task, Theme};
+use plume_store::{AccountStore, RefreshApp, RefreshDevice};
+use rust_i18n::t;
+
+use crate::appearance;
+use crate::screen::components;
+
+/// Status of a refresh app, computed from its fields at a given moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppStatus {
+    Paused,
+    Expired,
+    RefreshFailed,
+    ExpiresSoon,
+    Active,
+}
+
+/// Compute an app's status. Priority: Paused > Expired > RefreshFailed > ExpiresSoon > Active.
+pub fn app_status(app: &RefreshApp, now: DateTime<Utc>) -> AppStatus {
+    if !app.enabled {
+        return AppStatus::Paused;
+    }
+    if let Some(expires_at) = app.expires_at {
+        if expires_at < now {
+            return AppStatus::Expired;
+        }
+    }
+    if app.failure_count > 0 {
+        return AppStatus::RefreshFailed;
+    }
+    if let Some(expires_at) = app.expires_at {
+        if expires_at <= now + chrono::Duration::hours(48) {
+            return AppStatus::ExpiresSoon;
+        }
+    }
+    AppStatus::Active
+}
+
+/// Format a duration as a compact string like "3d 4h" or "2h 15m".
+/// Zero and sub-minute durations return "0m".
+pub fn format_duration(d: chrono::Duration) -> String {
+    let total_seconds = d.num_seconds();
+    let negative = total_seconds < 0;
+    let abs = total_seconds.abs();
+    let days = abs / 86_400;
+    let hours = (abs % 86_400) / 3_600;
+    let minutes = (abs % 3_600) / 60;
+
+    let mut parts: Vec<String> = Vec::new();
+    if days > 0 {
+        parts.push(format!("{}d", days));
+    }
+    if hours > 0 {
+        parts.push(format!("{}h", hours));
+    }
+    // Minutes only when there are no days, to keep strings compact.
+    if days == 0 && minutes > 0 {
+        parts.push(format!("{}m", minutes));
+    }
+    if parts.is_empty() {
+        parts.push("0m".to_string());
+    }
+
+    let s = parts.join(" ");
+    if negative {
+        format!("-{}", s)
+    } else {
+        s
+    }
+}
+
+/// Count of enabled apps needing attention: expired, refresh failed, or expiring within 24h.
+/// Used for the sidebar nav badge.
+pub fn attention_count(store: &AccountStore, now: DateTime<Utc>) -> u32 {
+    store
+        .refreshes()
+        .values()
+        .flat_map(|d| d.apps.iter())
+        .filter(|app| {
+            if !app.enabled {
+                return false;
+            }
+            match app_status(app, now) {
+                AppStatus::Expired | AppStatus::RefreshFailed => true,
+                AppStatus::ExpiresSoon => app
+                    .expires_at
+                    .map(|e| e <= now + chrono::Duration::hours(24))
+                    .unwrap_or(false),
+                _ => false,
+            }
+        })
+        .count() as u32
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    /// Periodic tick: the root reloads the store from disk.
+    Tick,
+    /// Toggle the "show error" expansion for an app (local state only).
+    ToggleError(String),
+    /// Ask the root to refresh this app now.
+    RefreshNow { udid: String, app_path: String },
+    /// Ask the root to forget this app (triggers confirmation).
+    Forget { udid: String, app_path: String },
+    /// Ask the root to toggle the enabled state (needs store access).
+    ToggleEnabled {
+        udid: String,
+        app_path: String,
+        enabled: bool,
+    },
+    /// Ask the root to enable launch at login.
+    EnableAutoStart,
+    /// Navigate to the Install screen.
+    NavigateToInstall,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct AppsScreen {
+    /// Keys ("udid|path") of apps whose last error is expanded.
+    expanded_errors: HashSet<String>,
+    /// Decoded, rounded icon handles per app bundle path; `None` means the
+    /// icon is missing or undecodable, so the row shows a placeholder.
+    icon_handles: HashMap<PathBuf, Option<image::Handle>>,
+}
+
+impl AppsScreen {
+    pub fn new(store: Option<&AccountStore>) -> Self {
+        let mut screen = Self::default();
+        screen.refresh_icons(store);
+        screen
+    }
+
+    /// Decodes icons for app bundle paths not yet cached and prunes entries of
+    /// apps that no longer exist. Called when the screen is created and when
+    /// the root reloads the store; decoding a few PNGs synchronously is fine.
+    pub fn refresh_icons(&mut self, store: Option<&AccountStore>) {
+        let Some(store) = store else { return };
+        let paths: HashSet<PathBuf> = store
+            .refreshes()
+            .values()
+            .flat_map(|d| d.apps.iter().map(|a| a.path.clone()))
+            .collect();
+        self.icon_handles.retain(|path, _| paths.contains(path));
+        for path in paths {
+            if !self.icon_handles.contains_key(&path) {
+                let handle = plume_utils::bundle_icon_png(&path)
+                    .and_then(|bytes| super::package::icon_handle_from_bytes(&bytes));
+                self.icon_handles.insert(path, handle);
+            }
+        }
+    }
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::ToggleError(key) => {
+                if !self.expanded_errors.remove(&key) {
+                    self.expanded_errors.insert(key);
+                }
+                Task::none()
+            }
+            // All other messages are intercepted by the root handler in mod.rs.
+            _ => Task::none(),
+        }
+    }
+
+    pub fn view(
+        &self,
+        store: Option<&AccountStore>,
+        connected_udids: &[String],
+    ) -> Element<'_, Message> {
+        let now = Utc::now();
+
+        let total_apps: usize = store
+            .map(|s| s.refreshes().values().map(|d| d.apps.len()).sum())
+            .unwrap_or(0);
+
+        if total_apps == 0 {
+            return components::page_empty(
+                t!("apps_title").to_string(),
+                None,
+                self.empty_view(),
+            );
+        }
+
+        let subtitle = Some(t!("apps_subtitle_count", count = total_apps).to_string());
+
+        let mut body: Vec<Element<'_, Message>> = Vec::new();
+
+        // Launch-at-login nudge: shown when at least one app is enabled and auto-start is off.
+        let has_enabled = store
+            .map(|s| {
+                s.refreshes()
+                    .values()
+                    .any(|d| d.apps.iter().any(|a| a.enabled))
+            })
+            .unwrap_or(false);
+        if has_enabled && !crate::startup::auto_start_enabled() {
+            body.push(self.auto_start_card());
+        }
+
+        // Free account limit warning: more than 3 enabled apps on one device.
+        if let Some(store) = store {
+            let any_over_limit = store
+                .refreshes()
+                .values()
+                .any(|d| d.apps.iter().filter(|a| a.enabled).count() > 3);
+            if any_over_limit {
+                body.push(self.free_limit_warning());
+            }
+        }
+
+        // One section per device, connected first then by name.
+        if let Some(store) = store {
+            let mut devices: Vec<&RefreshDevice> = store.refreshes().values().collect();
+            devices.sort_by(|a, b| {
+                let a_conn = connected_udids.contains(&a.udid);
+                let b_conn = connected_udids.contains(&b.udid);
+                b_conn.cmp(&a_conn).then(a.name.cmp(&b.name))
+            });
+            for device in devices {
+                if device.apps.is_empty() {
+                    continue;
+                }
+                body.push(self.device_section(device, connected_udids, now));
+            }
+        }
+
+        components::page(
+            t!("apps_title").to_string(),
+            subtitle,
+            Vec::new(),
+            column(body).spacing(appearance::SPACE_L).into(),
+        )
+    }
+
+    fn empty_view(&self) -> Element<'_, Message> {
+        let install_btn = button(text(t!("apps_install_an_app")))
+            .on_press(Message::NavigateToInstall)
+            .style(appearance::p_button);
+
+        components::empty_state(
+            appearance::STAR,
+            t!("apps_empty_title").to_string(),
+            t!("apps_empty_body").to_string(),
+            Some(install_btn.into()),
+        )
+    }
+
+    fn auto_start_card(&self) -> Element<'_, Message> {
+        let enable_btn = button(text(t!("apps_enable_launch_at_login")))
+            .on_press(Message::EnableAutoStart)
+            .style(appearance::p_button);
+
+        components::card(
+            row![
+                // Fill lets the button keep its natural width; the prompt wraps instead.
+                text(t!("apps_launch_at_login_prompt")).width(Length::Fill),
+                enable_btn,
+            ]
+            .spacing(appearance::SPACE_M)
+            .align_y(Alignment::Center)
+            .into(),
+        )
+    }
+
+    fn free_limit_warning(&self) -> Element<'_, Message> {
+        components::card(
+            text(t!("apps_free_limit_warning"))
+                .style(|theme: &Theme| text::Style {
+                    color: Some(theme.palette().warning),
+                })
+                .into(),
+        )
+    }
+
+    fn device_section(
+        &self,
+        device: &RefreshDevice,
+        connected_udids: &[String],
+        now: DateTime<Utc>,
+    ) -> Element<'_, Message> {
+        let connected = connected_udids.contains(&device.udid);
+
+        let pill = components::status_pill(
+            if connected {
+                components::StatusKind::Ok
+            } else {
+                components::StatusKind::Neutral
+            },
+            if connected {
+                t!("apps_connected").to_string()
+            } else {
+                t!("apps_not_connected").to_string()
+            },
+        );
+
+        let header = row![
+            text(device.name.clone())
+                .font(appearance::bold_font())
+                .size(appearance::FONT_SUBHEAD),
+            pill,
+        ]
+        .spacing(appearance::SPACE_S)
+        .align_y(Alignment::Center);
+
+        let rows: Vec<Element<'_, Message>> = device
+            .apps
+            .iter()
+            .map(|app| self.app_row(&device.udid, app, connected, now))
+            .collect();
+
+        column![
+            header,
+            components::card(components::list(rows)),
+        ]
+        .spacing(appearance::SPACE_S)
+        .into()
+    }
+
+    fn app_row(
+        &self,
+        udid: &str,
+        app: &RefreshApp,
+        connected: bool,
+        now: DateTime<Utc>,
+    ) -> Element<'_, Message> {
+        let app_key = format!("{}|{}", udid, app.path.display());
+        let status = app_status(app, now);
+        let is_expanded = self.expanded_errors.contains(&app_key);
+
+        let title = app
+            .name
+            .clone()
+            .or_else(|| app.bundle_id.clone())
+            .unwrap_or_else(|| t!("apps_app_fallback").to_string());
+
+        // App icon on the left, 40x40 like the install screen's icon. A rounded
+        // placeholder with the app's first letter keeps rows aligned when the
+        // bundle has no decodable icon.
+        const ROW_ICON_SIZE: f32 = 40.0;
+        let first_letter = title.chars().next().unwrap_or('?').to_uppercase().to_string();
+        let icon: Element<'_, Message> = match self.icon_handles.get(&app.path) {
+            Some(Some(handle)) => container(
+                image(handle.clone())
+                    .width(ROW_ICON_SIZE)
+                    .height(ROW_ICON_SIZE),
+            )
+            .width(ROW_ICON_SIZE)
+            .height(ROW_ICON_SIZE)
+            .into(),
+            _ => container(
+                text(first_letter)
+                    .size(appearance::FONT_SUBHEAD)
+                    .style(|theme: &Theme| text::Style {
+                        color: Some(appearance::muted_text(theme)),
+                    }),
+            )
+            .width(ROW_ICON_SIZE)
+            .height(ROW_ICON_SIZE)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center)
+            .style(|theme: &Theme| container::Style {
+                border: iced::Border {
+                    width: 1.0,
+                    color: appearance::border_color(theme),
+                    radius: appearance::RADIUS_M.into(),
+                },
+                ..Default::default()
+            })
+            .into(),
+        };
+
+        // Info line: bundle id (mono) is shown separately; here expiry / next refresh / paused.
+        let mut info_parts: Vec<String> = Vec::new();
+        if let Some(expires_at) = app.expires_at {
+            let diff = expires_at - now;
+            if diff.num_seconds() >= 0 {
+                info_parts.push(
+                    t!("apps_expires_in", time = format_duration(diff)).to_string(),
+                );
+            } else {
+                info_parts.push(
+                    t!("apps_expired_ago", time = format_duration(-diff)).to_string(),
+                );
+            }
+        }
+        if !app.enabled {
+            info_parts.push(t!("apps_refreshing_paused").to_string());
+        } else {
+            // A failed refresh waits for its backoff, otherwise for its schedule.
+            let next = app
+                .next_attempt
+                .map_or(app.scheduled_refresh, |t| t.max(app.scheduled_refresh));
+            let diff = next - now;
+            if diff.num_seconds() > 0 {
+                info_parts.push(
+                    t!("apps_next_refresh_in", time = format_duration(diff)).to_string(),
+                );
+            } else if connected {
+                info_parts.push(t!("apps_refresh_due").to_string());
+            } else {
+                info_parts.push(t!("apps_refresh_when_connected").to_string());
+            }
+        }
+        let info_line = if info_parts.is_empty() {
+            None
+        } else {
+            Some(info_parts.join(" · "))
+        };
+
+        let (kind, label) = match status {
+            AppStatus::Paused => (
+                components::StatusKind::Neutral,
+                t!("apps_status_paused").to_string(),
+            ),
+            AppStatus::Expired => (
+                components::StatusKind::Danger,
+                t!("apps_status_expired").to_string(),
+            ),
+            AppStatus::RefreshFailed => (
+                components::StatusKind::Danger,
+                t!("apps_status_refresh_failed").to_string(),
+            ),
+            AppStatus::ExpiresSoon => (
+                components::StatusKind::Warning,
+                t!("apps_status_expires_soon").to_string(),
+            ),
+            AppStatus::Active => (
+                components::StatusKind::Ok,
+                t!("apps_status_active").to_string(),
+            ),
+        };
+        let pill = components::status_pill(kind, label);
+
+        let app_path = app.path.display().to_string();
+        let refresh_btn = button(text(t!("apps_refresh_now")))
+            .on_press_maybe(if connected {
+                Some(Message::RefreshNow {
+                    udid: udid.to_string(),
+                    app_path: app_path.clone(),
+                })
+            } else {
+                None
+            })
+            .style(appearance::s_button);
+
+        let toggle_btn = button(text(if app.enabled {
+            t!("apps_pause").to_string()
+        } else {
+            t!("apps_resume").to_string()
+        }))
+        .on_press(Message::ToggleEnabled {
+            udid: udid.to_string(),
+            app_path: app_path.clone(),
+            enabled: !app.enabled,
+        })
+        .style(appearance::s_button);
+
+        let remove_btn = button(text(t!("apps_remove")))
+            .on_press(Message::Forget {
+                udid: udid.to_string(),
+                app_path: app_path.clone(),
+            })
+            .style(appearance::d_button);
+
+        let actions = row![refresh_btn, toggle_btn, remove_btn]
+            .spacing(appearance::SPACE_S)
+            .align_y(Alignment::Center);
+
+        let mut title_col = column![text(title).size(appearance::FONT_BODY)]
+            .spacing(appearance::SPACE_XS);
+        if let Some(bundle_id) = &app.bundle_id {
+            title_col = title_col.push(
+                text(bundle_id.clone())
+                    .font(appearance::mono_font())
+                    .size(appearance::FONT_CAPTION)
+                    .style(|theme: &Theme| text::Style {
+                        color: Some(appearance::muted_text(theme)),
+                    }),
+            );
+        }
+        if let Some(info) = info_line {
+            title_col = title_col.push(
+                text(info)
+                    .size(appearance::FONT_CAPTION)
+                    .style(|theme: &Theme| text::Style {
+                        color: Some(appearance::muted_text(theme)),
+                    }),
+            );
+        }
+
+        // Two lines: details and status on top, actions below, so the buttons never
+        // run past the card edge on narrow windows.
+        let main_row = row![icon, title_col.width(Length::Fill), pill]
+            .spacing(appearance::SPACE_M)
+            .align_y(Alignment::Center);
+
+        let mut actions_row = row![].spacing(appearance::SPACE_S).align_y(Alignment::Center);
+        let mut error_text = None;
+
+        if let Some(error) = &app.last_error {
+            let toggle_label = if is_expanded {
+                t!("apps_hide_error").to_string()
+            } else {
+                t!("apps_show_error").to_string()
+            };
+            let toggle_btn = button(text(toggle_label))
+                .on_press(Message::ToggleError(app_key.clone()))
+                .style(iced::widget::button::text);
+            actions_row = actions_row.push(toggle_btn);
+
+            if is_expanded {
+                error_text = Some(components::copyable_error(
+                    error.clone(),
+                    appearance::FONT_CAPTION,
+                ));
+            }
+        }
+        actions_row = actions_row
+            .push(container(text("")).width(Length::Fill))
+            .push(actions);
+
+        let mut col = column![main_row].spacing(appearance::SPACE_S);
+        if let Some(error_text) = error_text {
+            col = col.push(error_text);
+        }
+        col.push(actions_row)
+            .padding(iced::Padding::ZERO.vertical(appearance::SPACE_M))
+            .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn make_app(
+        enabled: bool,
+        expires_at: Option<DateTime<Utc>>,
+        failure_count: u32,
+    ) -> RefreshApp {
+        RefreshApp {
+            path: PathBuf::from("/tmp/test.app"),
+            name: Some("Test App".to_string()),
+            bundle_id: Some("com.test.app".to_string()),
+            scheduled_refresh: Utc::now(),
+            expires_at,
+            last_refreshed: None,
+            last_error: None,
+            failure_count,
+            next_attempt: None,
+            enabled,
+        }
+    }
+
+    #[test]
+    fn format_duration_days_hours() {
+        assert_eq!(format_duration(chrono::Duration::days(3) + chrono::Duration::hours(4)), "3d 4h");
+        assert_eq!(format_duration(chrono::Duration::hours(2) + chrono::Duration::minutes(15)), "2h 15m");
+        assert_eq!(format_duration(chrono::Duration::minutes(45)), "45m");
+        assert_eq!(format_duration(chrono::Duration::seconds(30)), "0m");
+        assert_eq!(format_duration(chrono::Duration::zero()), "0m");
+    }
+
+    #[test]
+    fn format_duration_negative() {
+        assert_eq!(format_duration(-chrono::Duration::hours(2)), "-2h");
+        assert_eq!(format_duration(-(chrono::Duration::days(1) + chrono::Duration::hours(5))), "-1d 5h");
+    }
+
+    #[test]
+    fn status_paused_when_disabled() {
+        let now = Utc::now();
+        let app = make_app(false, Some(now + chrono::Duration::days(3)), 0);
+        assert_eq!(app_status(&app, now), AppStatus::Paused);
+    }
+
+    #[test]
+    fn status_expired() {
+        let now = Utc::now();
+        let app = make_app(true, Some(now - chrono::Duration::hours(2)), 0);
+        assert_eq!(app_status(&app, now), AppStatus::Expired);
+    }
+
+    #[test]
+    fn status_refresh_failed() {
+        let now = Utc::now();
+        let app = make_app(true, Some(now + chrono::Duration::days(3)), 2);
+        assert_eq!(app_status(&app, now), AppStatus::RefreshFailed);
+    }
+
+    #[test]
+    fn status_expires_soon() {
+        let now = Utc::now();
+        let app = make_app(true, Some(now + chrono::Duration::hours(24)), 0);
+        assert_eq!(app_status(&app, now), AppStatus::ExpiresSoon);
+    }
+
+    #[test]
+    fn status_active() {
+        let now = Utc::now();
+        let app = make_app(true, Some(now + chrono::Duration::days(5)), 0);
+        assert_eq!(app_status(&app, now), AppStatus::Active);
+    }
+
+    #[test]
+    fn status_priority_paused_over_expired() {
+        let now = Utc::now();
+        let app = make_app(false, Some(now - chrono::Duration::hours(2)), 3);
+        assert_eq!(app_status(&app, now), AppStatus::Paused);
+    }
+
+    #[test]
+    fn status_priority_expired_over_failed() {
+        let now = Utc::now();
+        let app = make_app(true, Some(now - chrono::Duration::hours(2)), 3);
+        assert_eq!(app_status(&app, now), AppStatus::Expired);
+    }
+
+    #[test]
+    fn status_no_expiry_is_active() {
+        let now = Utc::now();
+        let app = make_app(true, None, 0);
+        assert_eq!(app_status(&app, now), AppStatus::Active);
+    }
+}

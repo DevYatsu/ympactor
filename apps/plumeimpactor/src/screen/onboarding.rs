@@ -1,4 +1,4 @@
-use iced::widget::{button, column, container, row, scrollable, text};
+use iced::widget::{button, column, container, row, text};
 use iced::{Alignment, Element, Fill, Task};
 use plume_utils::Device;
 use rust_i18n::t;
@@ -138,58 +138,69 @@ impl OnboardingScreen {
             Step::Device => Some(3),
         };
 
-        let mut content = column![].spacing(appearance::THEME_PADDING);
+        let step_content = match self.step {
+            Step::Welcome => self.view_welcome(),
+            Step::SignIn => self.view_signin(),
+            Step::Team => self.view_team(),
+            Step::Device => self.view_device(device),
+        };
+
+        let mut card_content = column![].spacing(appearance::SPACE_L);
 
         if let Some(n) = step_indicator {
-            content = content.push(
-                text(t!(
-                    "onboarding_step_indicator",
-                    current = n,
-                    total = 3
-                ))
-                .size(appearance::THEME_FONT_SIZE_SMALL)
-                .style(|theme: &iced::Theme| text::Style {
-                    color: Some(theme.palette().text.scale_alpha(0.6)),
-                }),
+            card_content = card_content.push(
+                container(
+                    text(t!(
+                        "onboarding_step_indicator",
+                        current = n,
+                        total = 3
+                    ))
+                    .size(appearance::FONT_CAPTION)
+                    .style(|theme: &iced::Theme| text::Style {
+                        color: Some(appearance::muted_text(theme)),
+                    }),
+                )
+                .width(Fill)
+                .align_x(Alignment::Center),
             );
         }
 
-        match self.step {
-            Step::Welcome => content = content.push(self.view_welcome()),
-            Step::SignIn => content = content.push(self.view_signin()),
-            Step::Team => content = content.push(self.view_team()),
-            Step::Device => content = content.push(self.view_device(device)),
-        }
+        card_content = card_content.push(step_content);
 
-        // iced's scrollbar floats over the content; keep a gutter so it never covers buttons.
-        scrollable(
-            container(content)
-                .width(Fill)
-                .padding(iced::Padding { right: appearance::SCROLLBAR_GUTTER, ..iced::Padding::ZERO }),
+        let card = components::card(card_content.into());
+
+        // Center the card both horizontally and vertically in the full-window layout.
+        // The max_width caps the card at ~440px for readability.
+        container(
+            container(card)
+                .max_width(440.0)
+                .width(Fill),
         )
+        .width(Fill)
         .height(Fill)
+        .center(Fill)
         .into()
     }
 
     fn view_welcome(&self) -> Element<'_, Message> {
         let heading = text(t!("onboarding_app_name"))
             .font(appearance::bold_font())
-            .size(appearance::THEME_FONT_SIZE_HEADING + 6.0);
+            .size(appearance::FONT_TITLE);
 
         let paragraphs = column![
             text(t!("onboarding_welcome_what")),
             text(t!("onboarding_welcome_why")),
             text(t!("onboarding_welcome_expiry")),
         ]
-        .spacing(appearance::THEME_PADDING);
+        .spacing(appearance::SPACE_M);
 
         let get_started = button(text(t!("onboarding_get_started")))
             .on_press(Message::GetStarted)
             .style(appearance::p_button);
 
         column![heading, paragraphs, get_started]
-            .spacing(appearance::THEME_PADDING * 2.0)
-            .align_x(Alignment::Start)
+            .spacing(appearance::SPACE_L)
+            .align_x(Alignment::Center)
             .into()
     }
 
@@ -197,32 +208,7 @@ impl OnboardingScreen {
         // Back lives in the form's button row so it lines up with Next.
         let back_label = (!self.login_form.is_logging_in())
             .then(|| t!("onboarding_back").to_string());
-        let form = self.login_form.view(back_label).map(Message::Login);
-
-        // Settings is unreachable until onboarding ends, so offer the anisette reset here too.
-        // Hidden while the failure card is showing (the card has its own reset button).
-        let mut content = column![form].spacing(appearance::THEME_PADDING * 2.0);
-
-        if !self.login_form.has_failure() {
-            let trouble = row![
-                text(t!("onboarding_signin_trouble"))
-                    .size(appearance::THEME_FONT_SIZE_SMALL)
-                    .style(|theme: &iced::Theme| text::Style {
-                        color: Some(theme.palette().text.scale_alpha(0.7)),
-                    }),
-                button(text(t!("settings_reset_adi")).size(appearance::THEME_FONT_SIZE_SMALL))
-                    .on_press_maybe(
-                        (!self.login_form.is_logging_in()).then_some(Message::ResetAnisette),
-                    )
-                    .style(appearance::s_button)
-                    .padding([2, 8]),
-            ]
-            .spacing(appearance::THEME_PADDING)
-            .align_y(Alignment::Center);
-            content = content.push(trouble);
-        }
-
-        content.into()
+        self.login_form.view(back_label).map(Message::Login)
     }
 
     fn view_team(&self) -> Element<'_, Message> {
@@ -238,15 +224,15 @@ impl OnboardingScreen {
             return column![
                 components::copyable_error(
                     error.clone(),
-                    appearance::THEME_FONT_SIZE,
+                    appearance::FONT_BODY,
                 ),
                 retry,
             ]
-            .spacing(appearance::THEME_PADDING)
+            .spacing(appearance::SPACE_M)
             .into();
         }
 
-        let mut team_buttons = column![].spacing(4);
+        let mut team_buttons = column![].spacing(appearance::SPACE_S);
         for team in &self.teams {
             let is_selected = self.selected_team_id.as_ref() == Some(&team.id);
             let style = if is_selected {
@@ -263,9 +249,9 @@ impl OnboardingScreen {
         }
 
         let helper = text(t!("onboarding_team_helper"))
-            .size(appearance::THEME_FONT_SIZE_SMALL)
+            .size(appearance::FONT_CAPTION)
             .style(|theme: &iced::Theme| text::Style {
-                color: Some(theme.palette().text.scale_alpha(0.7)),
+                color: Some(appearance::muted_text(theme)),
             });
 
         let continue_button = button(text(t!("onboarding_continue")))
@@ -277,25 +263,28 @@ impl OnboardingScreen {
             helper,
             continue_button,
         ]
-        .spacing(appearance::THEME_PADDING)
-        .align_x(Alignment::Start)
+        .spacing(appearance::SPACE_M)
+        .align_x(Alignment::Center)
         .into()
     }
 
     fn view_device(&self, device: Option<&Device>) -> Element<'_, Message> {
         let heading = text(t!("onboarding_connect_device_heading"))
             .font(appearance::bold_font())
-            .size(appearance::THEME_FONT_SIZE_HEADING);
+            .size(appearance::FONT_SUBHEAD);
 
         let checklist = column![
             text(t!("onboarding_device_checklist_1")),
             text(t!("onboarding_device_checklist_2")),
             text(t!("onboarding_device_checklist_3")),
         ]
-        .spacing(4);
+        .spacing(appearance::SPACE_S);
 
         let status_line = match device {
-            None => text(t!("onboarding_waiting_device")),
+            None => text(t!("onboarding_waiting_device"))
+                .style(|theme: &iced::Theme| text::Style {
+                    color: Some(appearance::muted_text(theme)),
+                }),
             Some(d) => text(t!("onboarding_found_device", name = d.name.clone())),
         };
 
@@ -317,13 +306,13 @@ impl OnboardingScreen {
             );
         }
 
-        let mut status_extra = column![].spacing(4);
+        let mut status_extra = column![].spacing(appearance::SPACE_S);
         if let Some(ref result) = self.pair_result {
             match result {
                 Ok(()) => {
                     status_extra = status_extra.push(
-                        text(t!("onboarding_pair_success")).style(|_theme| text::Style {
-                            color: Some(iced::Color::from_rgb(0.2, 0.8, 0.4)),
+                        text(t!("onboarding_pair_success")).style(|theme: &iced::Theme| text::Style {
+                            color: Some(theme.palette().success),
                         }),
                     );
                 }
@@ -331,7 +320,7 @@ impl OnboardingScreen {
                     status_extra = status_extra.push(
                         components::copyable_error(
                             t!("onboarding_pair_error", error = e.clone()).to_string(),
-                            appearance::THEME_FONT_SIZE,
+                            appearance::FONT_BODY,
                         ),
                     );
                 }
@@ -342,14 +331,16 @@ impl OnboardingScreen {
             button(text(t!("onboarding_skip_for_now")))
                 .on_press(Message::Finish)
                 .style(appearance::s_button),
+            container(text("")).width(Fill),
             button(text(t!("onboarding_finish")))
                 .on_press(Message::Finish)
                 .style(appearance::p_button),
         ]
-        .spacing(appearance::THEME_PADDING);
+        .spacing(appearance::SPACE_S)
+        .align_y(Alignment::Center);
 
         let mut content = column![heading, checklist, status_line]
-            .spacing(appearance::THEME_PADDING);
+            .spacing(appearance::SPACE_M);
 
         if let Some(tb) = trust_button {
             content = content.push(tb);
@@ -357,6 +348,6 @@ impl OnboardingScreen {
         content = content.push(status_extra);
         content = content.push(buttons);
 
-        content.align_x(Alignment::Start).into()
+        content.align_x(Alignment::Center).into()
     }
 }

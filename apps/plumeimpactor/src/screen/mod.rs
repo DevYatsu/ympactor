@@ -1,3 +1,4 @@
+pub(crate) mod apps;
 pub(crate) mod components;
 pub(crate) mod general;
 pub(crate) mod install_error;
@@ -7,6 +8,7 @@ pub(crate) mod onboarding;
 mod package;
 mod progress;
 mod selectable_text;
+mod sensitive_text;
 pub(crate) mod settings;
 mod utilties;
 
@@ -14,11 +16,11 @@ use std::collections::VecDeque;
 
 use iced::Length::Fill;
 use iced::widget::operation::{focus_next,focus_previous};
-use iced::widget::{button, column, container, pick_list, row, stack, text};
+use iced::widget::{column, container, mouse_area, pick_list, row, stack, text};
 use iced::event::{self, Event, Status};
 use iced::keyboard::{self, Key, key};
 use iced::window;
-use iced::{Element, Subscription, Task};
+use iced::{Element, Subscription, Task, Theme};
 
 use plume_store::AccountStore;
 use plume_utils::{Device, SignerOptions};
@@ -28,12 +30,16 @@ use crate::subscriptions;
 use crate::tray::ImpactorTray;
 use crate::{appearance, defaults};
 
+// On macOS the titlebar is transparent and the traffic lights float over the
+// top-left corner, so the sidebar starts below them. Onboarding keeps its own
+// spacer instead (see view_top_bar's replacement in `view`).
 #[cfg(target_os = "macos")]
-const TITLEBAR_BUTTONS_INSET: f32 = 72.0;
+const SIDEBAR_TOP_INSET: f32 = 28.0;
 #[cfg(not(target_os = "macos"))]
-const TITLEBAR_BUTTONS_INSET: f32 = 0.0;
+const SIDEBAR_TOP_INSET: f32 = appearance::SPACE_L;
 
-// On macOS the top bar sits in the titlebar row; a small top padding centres it on the traffic lights.
+// Onboarding keeps the old full-window layout; on macOS its content still
+// starts below the traffic lights.
 #[cfg(target_os = "macos")]
 const WINDOW_TOP_PADDING: f32 = 2.0;
 #[cfg(not(target_os = "macos"))]
@@ -105,9 +111,14 @@ pub enum Message {
 
     // Keyboard
     EscapePressed,
+    /// Cmd/Ctrl+O: open an IPA through the main screen's file dialog flow.
+    OpenFileShortcut,
+    /// Double-click on the macOS title strip, like a native titlebar.
+    ToggleMaximize(window::Id),
 
     // Screen-specific messages
     MainScreen(general::Message),
+    AppsScreen(apps::Message),
     UtilitiesScreen(utilties::Message),
     SettingsScreen(settings::Message),
     InstallerScreen(package::Message),
@@ -130,6 +141,8 @@ pub enum PendingConfirm {
 pub struct Impactor {
     current_screen: ImpactorScreen,
     installer_screen: Option<package::PackageScreen>,
+    /// The progress screen of an install that keeps running while another screen is shown.
+    background_install: Option<progress::ProgressScreen>,
     devices: Vec<Device>,
     selected_device: Option<Device>,
     tray: Option<ImpactorTray>,
@@ -148,6 +161,7 @@ pub struct Impactor {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ImpactorScreenType {
     Main,
+    Apps,
     Utilities,
     Settings,
     Installer,
@@ -156,6 +170,7 @@ pub enum ImpactorScreenType {
 
 enum ImpactorScreen {
     Main(general::GeneralScreen),
+    Apps(apps::AppsScreen),
     Utilities(utilties::UtilitiesScreen),
     Settings(settings::SettingsScreen),
     Installer(package::PackageScreen),
@@ -193,6 +208,7 @@ impl Impactor {
             Self {
                 current_screen,
                 installer_screen: None,
+                background_install: None,
                 devices: Vec::new(),
                 selected_device: None,
                 tray: Some(tray),
@@ -417,7 +433,6 @@ impl Impactor {
                 if matches!(self.current_screen, ImpactorScreen::Onboarding(_)) {
                     return Task::none();
                 }
-
                 self.navigate_to_screen(screen_type.clone());
 
                 if screen_type == ImpactorScreenType::Utilities {
@@ -456,6 +471,7 @@ impl Impactor {
             Message::NextScreen => {
                 let next_screen = match self.current_screen {
                     ImpactorScreen::Main(_) => ImpactorScreenType::Installer,
+                    ImpactorScreen::Apps(_) => return Task::none(),
                     ImpactorScreen::Utilities(_) => return Task::none(),
                     ImpactorScreen::Installer(_) => ImpactorScreenType::Progress,
                     ImpactorScreen::Settings(_) => return Task::none(),
@@ -468,6 +484,10 @@ impl Impactor {
             }
             Message::PreviousScreen => match &self.current_screen {
                 ImpactorScreen::Main(_) => Task::none(),
+                ImpactorScreen::Apps(_) => {
+                    self.navigate_to_screen(ImpactorScreenType::Main);
+                    Task::none()
+                }
                 ImpactorScreen::Utilities(_) => {
                     self.navigate_to_screen(ImpactorScreenType::Main);
                     Task::none()
@@ -476,6 +496,7 @@ impl Impactor {
                     self.navigate_to_screen(ImpactorScreenType::Main);
                     Task::none()
                 }
+                ImpactorScreen::Progress(p) if p.is_installing => Task::none(),
                 ImpactorScreen::Progress(_) => {
                     if let Some(installer) = self.installer_screen.take() {
                         self.current_screen = ImpactorScreen::Installer(installer);
@@ -804,12 +825,27 @@ impl Impactor {
                 if matches!(
                     self.current_screen,
                     ImpactorScreen::Settings(_)
+                        | ImpactorScreen::Apps(_)
                         | ImpactorScreen::Utilities(_)
                         | ImpactorScreen::Installer(_)
                 ) {
                     return Task::done(Message::PreviousScreen);
                 }
                 Task::none()
+            }
+            Message::ToggleMaximize(id) => window::toggle_maximize(id),
+            Message::OpenFileShortcut => {
+                if matches!(self.current_screen, ImpactorScreen::Onboarding(_)) {
+                    return Task::none();
+                }
+                if self.install_running() {
+                    self.navigate_to_screen(ImpactorScreenType::Main);
+                    return Task::none();
+                }
+                // Route through a fresh main screen so the picked file starts the
+                // install flow, exactly like the drop zone's button does.
+                self.navigate_to_screen(ImpactorScreenType::Main);
+                Task::done(Message::MainScreen(general::Message::OpenFileDialog))
             }
             Message::MainScreen(msg) => {
                 if let ImpactorScreen::Main(ref mut screen) = self.current_screen {
@@ -837,6 +873,63 @@ impl Impactor {
                     task
                 } else {
                     Task::none()
+                }
+            }
+            Message::AppsScreen(msg) => {
+                if !matches!(self.current_screen, ImpactorScreen::Apps(_)) {
+                    return Task::none();
+                }
+                match msg {
+                    apps::Message::Tick => {
+                        // The daemon may have updated accounts.json on disk; reload.
+                        self.account_store = Some(Self::init_account_store_sync());
+                        if let ImpactorScreen::Apps(ref mut screen) = self.current_screen {
+                            let _ = screen.update(msg);
+                            screen.refresh_icons(self.account_store.as_ref());
+                        }
+                        Task::none()
+                    }
+                    apps::Message::RefreshNow { udid, app_path } => {
+                        Task::done(Message::RefreshAppNow { udid, app_path })
+                    }
+                    apps::Message::Forget { udid, app_path } => {
+                        Task::done(Message::ForgetApp { udid, app_path })
+                    }
+                    apps::Message::ToggleEnabled {
+                        udid,
+                        app_path,
+                        enabled,
+                    } => {
+                        // Reload first: the refresh daemon writes schedules to disk, and saving
+                        // an older in-memory copy would overwrite them.
+                        let mut store = Self::init_account_store_sync();
+                        let path = std::path::PathBuf::from(&app_path);
+                        if let Err(e) = store.update_refresh_app_sync(&udid, &path, |app| {
+                            app.enabled = enabled;
+                        }) {
+                            log::error!("Failed to toggle app enabled: {:?}", e);
+                        }
+                        self.account_store = Some(store);
+                        Task::done(Message::UpdateTrayMenu)
+                    }
+                    apps::Message::EnableAutoStart => {
+                        match crate::startup::set_auto_start_enabled(true) {
+                            Ok(()) => Task::done(Message::AppsScreen(apps::Message::Tick)),
+                            Err(err) => Task::done(Message::ShowBanner(components::Banner::error(
+                                t!("apps_auto_start_error", error = err).to_string(),
+                            ))),
+                        }
+                    }
+                    apps::Message::NavigateToInstall => {
+                        Task::done(Message::NavigateToScreen(ImpactorScreenType::Main))
+                    }
+                    other => {
+                        if let ImpactorScreen::Apps(ref mut screen) = self.current_screen {
+                            screen.update(other).map(Message::AppsScreen)
+                        } else {
+                            Task::none()
+                        }
+                    }
                 }
             }
             Message::UtilitiesScreen(msg) => {
@@ -1021,6 +1114,9 @@ impl Impactor {
                             }
                             Task::none()
                         }
+                        progress::Message::ViewApps => {
+                            Task::done(Message::NavigateToScreen(ImpactorScreenType::Apps))
+                        }
                         progress::Message::InstallAnother | progress::Message::Done => {
                             self.navigate_to_screen(ImpactorScreenType::Main);
                             Task::none()
@@ -1039,6 +1135,39 @@ impl Impactor {
                             Task::done(Message::UpdateTrayMenu)
                         }
                         _ => screen.update(msg).map(Message::ProgressScreen),
+                    }
+                } else if let Some(screen) = self.background_install.as_mut() {
+                    // The user is on another screen: keep the parked install up to date and
+                    // tell them when it ends; its result shows when they return to Install.
+                    match msg {
+                        progress::Message::Event(subscriptions::InstallEvent::Failed(err)) => {
+                            let app = screen.app_name().to_string();
+                            let _ = screen.update(progress::Message::Event(
+                                subscriptions::InstallEvent::Failed(err),
+                            ));
+                            Task::done(Message::ShowBanner(components::Banner::error(
+                                t!("install_background_failed", app = app).to_string(),
+                            )))
+                        }
+                        progress::Message::Event(_) => {
+                            screen.update(msg).map(Message::ProgressScreen)
+                        }
+                        progress::Message::InstallationFinished => {
+                            let app = screen.app_name().to_string();
+                            Task::batch([
+                                Task::done(Message::UpdateTrayMenu),
+                                Task::done(Message::ShowBanner(components::Banner::success(
+                                    t!("install_background_done", app = app).to_string(),
+                                ))),
+                            ])
+                        }
+                        progress::Message::ExportCancelled => {
+                            self.background_install = None;
+                            Task::done(Message::ShowBanner(components::Banner::info(
+                                t!("progress_export_cancelled").to_string(),
+                            )))
+                        }
+                        _ => Task::none(),
                     }
                 } else {
                     Task::none()
@@ -1106,7 +1235,7 @@ impl Impactor {
                                                 )
                                                 .to_string();
                                                 notify_rust::Notification::new()
-                                                    .summary("Impactor")
+                                                    .summary("Ympactor")
                                                     .body(&body)
                                                     .show()
                                                     .ok();
@@ -1149,7 +1278,23 @@ impl Impactor {
                     match pending {
                         PendingConfirm::RemoveAccount(email) => {
                             if let Some(store) = &mut self.account_store {
+                                // Collect the account's refresh app directories before
+                                // accounts_remove_sync drops its refresh entries.
+                                let refresh_store = defaults::get_data_path().join("refresh_store");
+                                let app_dirs: Vec<_> = store
+                                    .refreshes()
+                                    .values()
+                                    .filter(|device| device.account == email)
+                                    .flat_map(|device| {
+                                        device.apps.iter().map(|app| app.path.clone())
+                                    })
+                                    .filter(|path| path.starts_with(&refresh_store))
+                                    .collect();
                                 let _ = store.accounts_remove_sync(&email);
+                                for dir in app_dirs {
+                                    // Ignore errors: the store entries are already gone.
+                                    let _ = std::fs::remove_dir_all(dir);
+                                }
                             }
                             self.ensure_selected_account();
                             if self.needs_onboarding() {
@@ -1257,14 +1402,16 @@ impl Impactor {
             Subscription::none()
         };
 
-        let progress_subscription =
-            if let ImpactorScreen::Progress(ref progress) = self.current_screen {
-                subscriptions::installation_progress_listener(progress.progress_rx.clone()).map(
-                    |event| Message::ProgressScreen(progress::Message::Event(event)),
-                )
-            } else {
-                Subscription::none()
-            };
+        let active_progress = match &self.current_screen {
+            ImpactorScreen::Progress(progress) => Some(progress),
+            _ => self.background_install.as_ref(),
+        };
+        let progress_subscription = if let Some(progress) = active_progress {
+            subscriptions::installation_progress_listener(progress.progress_rx.clone())
+                .map(|event| Message::ProgressScreen(progress::Message::Event(event)))
+        } else {
+            Subscription::none()
+        };
 
         let tab_subscription = event::listen_with(|event, status, _window| match (event, status) {
             (
@@ -1283,6 +1430,40 @@ impl Impactor {
                 _,
             ) => Some(Message::EscapePressed),
             _ => None,
+        });
+
+        // Cmd (macOS) / Ctrl (other platforms) shortcuts: 1-4 switch screens,
+        // O opens an IPA, comma opens Settings. The guards (onboarding, running
+        // install) live in `update`, not here.
+        let shortcut_subscription = event::listen_with(|event, _status, _window| {
+            let Event::Keyboard(keyboard::Event::KeyPressed {
+                key, modifiers, ..
+            }) = event
+            else {
+                return None;
+            };
+            if !modifiers.command() {
+                return None;
+            }
+            match key.as_ref() {
+                Key::Character("1") => {
+                    Some(Message::NavigateToScreen(ImpactorScreenType::Main))
+                }
+                Key::Character("2") => {
+                    Some(Message::NavigateToScreen(ImpactorScreenType::Apps))
+                }
+                Key::Character("3") => {
+                    Some(Message::NavigateToScreen(ImpactorScreenType::Utilities))
+                }
+                Key::Character("4") => {
+                    Some(Message::NavigateToScreen(ImpactorScreenType::Settings))
+                }
+                Key::Character("o") | Key::Character("O") => Some(Message::OpenFileShortcut),
+                Key::Character(",") => {
+                    Some(Message::NavigateToScreen(ImpactorScreenType::Settings))
+                }
+                _ => None,
+            }
         });
 
         let tray_menu_refresh_subscription = subscriptions::tray_menu_refresh_subscription();
@@ -1306,35 +1487,62 @@ impl Impactor {
             relaunch_subscription,
             close_subscription,
             tab_subscription,
+            shortcut_subscription,
         ])
     }
 
-    pub fn view(&self, _window_id: window::Id) -> Element<'_, Message> {
+    pub fn view(&self, window_id: window::Id) -> Element<'_, Message> {
         let has_device = self.selected_device.is_some();
-        let screen_content = self.view_current_screen(has_device);
-        let top_bar = self.view_top_bar();
-
-        // The macOS titlebar is transparent and drawn over the content, so the top bar
-        // shares that row and starts after the traffic-light buttons.
-        let top_bar = container(top_bar)
-            .padding(iced::Padding {
-                left: TITLEBAR_BUTTONS_INSET,
-                ..iced::Padding::ZERO
-            })
-            .into();
-        let mut column_children = vec![top_bar];
-        if let Some(banner) = &self.banner {
-            column_children.push(components::banner_view(banner, Message::DismissBanner));
-        }
-        column_children.push(screen_content);
 
         let base: Element<'_, Message> =
-            container(column(column_children).spacing(appearance::THEME_PADDING))
+            if matches!(self.current_screen, ImpactorScreen::Onboarding(_)) {
+                // Onboarding keeps its full-window layout without the sidebar; the
+                // spacer keeps its content below the macOS traffic lights.
+                let screen_content = self.view_current_screen(has_device);
+                container(
+                    column!(
+                        container(text("")).width(Fill).height(28.0),
+                        screen_content,
+                    )
+                    .spacing(appearance::THEME_PADDING),
+                )
                 .padding(iced::Padding {
                     top: WINDOW_TOP_PADDING,
                     ..iced::Padding::new(appearance::THEME_PADDING)
                 })
-                .into();
+                .into()
+            } else {
+                let sidebar = self.view_sidebar();
+
+                // The banner sits at the top of the content area, not over the sidebar.
+                let mut content_children = Vec::new();
+                if let Some(banner) = &self.banner {
+                    content_children
+                        .push(components::banner_view(banner, Message::DismissBanner));
+                }
+                content_children.push(self.view_current_screen(has_device));
+
+                let content =
+                    container(column(content_children).spacing(appearance::THEME_PADDING))
+                        .width(Fill)
+                        .height(Fill);
+
+                row![sidebar, content].width(Fill).height(Fill).into()
+            };
+
+        // The transparent titlebar keeps native dragging but loses
+        // double-click-to-zoom, so a strip over the titlebar area restores it.
+        #[cfg(target_os = "macos")]
+        let base: Element<'_, Message> = stack![
+            base,
+            mouse_area(container(text("")).width(Fill).height(SIDEBAR_TOP_INSET))
+                .on_double_click(Message::ToggleMaximize(window_id)),
+        ]
+        .width(Fill)
+        .height(Fill)
+        .into();
+        #[cfg(not(target_os = "macos"))]
+        let _ = window_id;
 
         // Overlay priority: certificate reset dialog on top, then pending_confirm, then login sheet.
         let mut overlays: Vec<Element<'_, Message>> = Vec::new();
@@ -1371,6 +1579,13 @@ impl Impactor {
                     .map(Message::MainScreen)
             }
             ImpactorScreen::Utilities(screen) => screen.view().map(Message::UtilitiesScreen),
+            ImpactorScreen::Apps(screen) => {
+                let connected_udids: Vec<String> =
+                    self.devices.iter().map(|d| d.udid.clone()).collect();
+                screen
+                    .view(self.account_store.as_ref(), &connected_udids)
+                    .map(Message::AppsScreen)
+            }
             ImpactorScreen::Settings(screen) => screen
                 .view(&self.account_store, &self.selected_locale, self.exporting_p12)
                 .map(Message::SettingsScreen),
@@ -1384,56 +1599,64 @@ impl Impactor {
         }
     }
 
-    fn view_top_bar(&self) -> Element<'_, Message> {
-        if matches!(self.current_screen, ImpactorScreen::Onboarding(_)) {
-            // Empty spacer keeps onboarding content below the macOS traffic lights.
-            return container(text("")).width(Fill).height(28).into();
-        }
+    fn view_sidebar(&self) -> Element<'_, Message> {
+        let nav_msg = |screen: ImpactorScreenType| Some(Message::NavigateToScreen(screen));
 
-        let current_is_home = matches!(
+        let install_label = match &self.background_install {
+            Some(p) if p.is_installing => {
+                t!("nav_install_running", percent = p.percent()).to_string()
+            }
+            Some(_) => t!("nav_install_finished").to_string(),
+            None => t!("nav_install").to_string(),
+        };
+
+        // The install flow (installer and progress screens) counts as "Install".
+        let install_selected = matches!(
             self.current_screen,
             ImpactorScreen::Main(_) | ImpactorScreen::Installer(_) | ImpactorScreen::Progress(_)
         );
-        let current_is_utilities = matches!(self.current_screen, ImpactorScreen::Utilities(_));
-        let current_is_settings = matches!(self.current_screen, ImpactorScreen::Settings(_));
+        let apps_selected = matches!(self.current_screen, ImpactorScreen::Apps(_));
+        let devices_selected = matches!(self.current_screen, ImpactorScreen::Utilities(_));
+        let settings_selected = matches!(self.current_screen, ImpactorScreen::Settings(_));
 
-        let nav_disabled = matches!(&self.current_screen, ImpactorScreen::Progress(p) if p.is_installing);
-
-        let home_btn = button(text(t!("nav_home")))
-            .style(if current_is_home {
-                appearance::p_button
-            } else {
-                appearance::s_button
-            });
-        let home_btn = if nav_disabled {
-            home_btn.on_press_maybe(None)
-        } else {
-            home_btn.on_press(Message::NavigateToScreen(ImpactorScreenType::Main))
-        };
-
-        let tools_btn = button(text(t!("nav_device_tools")))
-            .style(if current_is_utilities {
-                appearance::p_button
-            } else {
-                appearance::s_button
-            });
-        let tools_btn = if nav_disabled {
-            tools_btn.on_press_maybe(None)
-        } else {
-            tools_btn.on_press(Message::NavigateToScreen(ImpactorScreenType::Utilities))
-        };
-
-        let settings_btn = button(text(t!("nav_settings")))
-            .style(if current_is_settings {
-                appearance::p_button
-            } else {
-                appearance::s_button
-            });
-        let settings_btn = if nav_disabled {
-            settings_btn.on_press_maybe(None)
-        } else {
-            settings_btn.on_press(Message::NavigateToScreen(ImpactorScreenType::Settings))
-        };
+        let nav = column![
+            components::nav_item(
+                appearance::DOWNLOAD,
+                install_label,
+                install_selected,
+                None,
+                nav_msg(ImpactorScreenType::Main),
+            ),
+            components::nav_item(
+                appearance::STAR,
+                t!("nav_my_apps").to_string(),
+                apps_selected,
+                self.account_store.as_ref().and_then(|store| {
+                    let count = apps::attention_count(store, chrono::Utc::now());
+                    if count > 0 {
+                        Some(count)
+                    } else {
+                        None
+                    }
+                }),
+                nav_msg(ImpactorScreenType::Apps),
+            ),
+            components::nav_item(
+                appearance::WRENCH,
+                t!("nav_device_tools").to_string(),
+                devices_selected,
+                None,
+                nav_msg(ImpactorScreenType::Utilities),
+            ),
+            components::nav_item(
+                appearance::GEAR,
+                t!("nav_settings").to_string(),
+                settings_selected,
+                None,
+                nav_msg(ImpactorScreenType::Settings),
+            ),
+        ]
+        .spacing(appearance::SPACE_XS);
 
         let device_names: Vec<String> = self
             .devices
@@ -1445,27 +1668,63 @@ impl Impactor {
         let placeholder_str = selected_device_name
             .clone()
             .unwrap_or_else(|| t!("topbar_no_device").to_string());
-
-        container(
-            row![
-                home_btn,
-                tools_btn,
-                settings_btn,
-                container(text("")).width(Fill),
-                pick_list(
-                    device_names,
-                    selected_device_name.clone(),
-                    Message::ComboBoxSelected
-                )
-                .style(appearance::s_pick_list)
-                .placeholder(placeholder_str)
-                .width(170),
-            ]
-            .spacing(appearance::THEME_PADDING)
-            .align_y(iced::Alignment::Center),
+        let device_picker = pick_list(
+            device_names,
+            selected_device_name,
+            Message::ComboBoxSelected,
         )
-        .width(Fill)
-        .into()
+        .style(appearance::s_pick_list)
+        .placeholder(placeholder_str)
+        .width(Fill);
+
+        let account_email = self
+            .account_store
+            .as_ref()
+            .and_then(|s| s.selected_account())
+            .map(|a| a.email().clone());
+        let account_row: Element<'_, Message> = match account_email {
+            Some(email) => container(
+                sensitive_text::sensitive_text(email, sensitive_text::Mask::Email)
+                    .size(appearance::FONT_CAPTION)
+                    // No wrapping: long emails are clipped at the sidebar edge.
+                    .no_wrap()
+                    .style(|theme: &Theme| text::Style {
+                        color: Some(appearance::muted_text(theme)),
+                    }),
+            )
+            .center_x(Fill)
+            .clip(true)
+            .into(),
+            None => container(text("")).into(),
+        };
+
+        let content = column![
+            container(
+                text("Ympactor")
+                    .font(appearance::bold_font())
+                    .size(appearance::FONT_SUBHEAD),
+            )
+            .center_x(Fill),
+            nav,
+            // Spacer pushes the device picker and account row to the bottom.
+            container(text("")).width(Fill).height(Fill),
+            device_picker,
+            account_row,
+        ]
+        .spacing(appearance::SPACE_M)
+        .padding(iced::Padding {
+            top: SIDEBAR_TOP_INSET,
+            ..iced::Padding::new(appearance::SPACE_M)
+        });
+
+        container(content)
+            .width(appearance::SIDEBAR_WIDTH)
+            .height(Fill)
+            .style(|theme: &Theme| container::Style {
+                background: Some(iced::Background::Color(appearance::surface_sidebar(theme))),
+                ..Default::default()
+            })
+            .into()
     }
 
     fn view_certificate_reset_prompt(&self) -> Element<'_, Message> {
@@ -1528,10 +1787,36 @@ impl Impactor {
     }
 
     fn navigate_to_screen(&mut self, screen_type: ImpactorScreenType) {
-        // Leaving the install flow through the top nav abandons the staged package.
-        if matches!(
+        let leaving_flow = matches!(
             screen_type,
-            ImpactorScreenType::Main | ImpactorScreenType::Utilities | ImpactorScreenType::Settings
+            ImpactorScreenType::Apps | ImpactorScreenType::Utilities | ImpactorScreenType::Settings
+        );
+        if leaving_flow && matches!(&self.current_screen, ImpactorScreen::Progress(p) if p.is_installing) {
+            let placeholder = ImpactorScreen::Apps(apps::AppsScreen::new(self.account_store.as_ref()));
+            if let ImpactorScreen::Progress(p) = std::mem::replace(&mut self.current_screen, placeholder) {
+                self.background_install = Some(p);
+            }
+        }
+
+        if screen_type == ImpactorScreenType::Main {
+            // Already looking at the running install: nothing to do.
+            if matches!(&self.current_screen, ImpactorScreen::Progress(p) if p.is_installing) {
+                return;
+            }
+            if let Some(p) = self.background_install.take() {
+                self.current_screen = ImpactorScreen::Progress(p);
+                return;
+            }
+        }
+
+        // Leaving the install flow through the sidebar nav abandons the staged package,
+        // unless an install still uses it (or its Retry may).
+        if self.background_install.is_none() && matches!(
+            screen_type,
+            ImpactorScreenType::Main
+                | ImpactorScreenType::Apps
+                | ImpactorScreenType::Utilities
+                | ImpactorScreenType::Settings
         ) {
             if let ImpactorScreen::Installer(installer) = &self.current_screen {
                 Self::cleanup_package_stage(installer);
@@ -1544,6 +1829,12 @@ impl Impactor {
         match screen_type {
             ImpactorScreenType::Main => {
                 self.current_screen = ImpactorScreen::Main(general::GeneralScreen::new());
+            }
+            ImpactorScreenType::Apps => {
+                // Reload from disk: the daemon may have updated accounts.json.
+                self.account_store = Some(Self::init_account_store_sync());
+                self.current_screen =
+                    ImpactorScreen::Apps(apps::AppsScreen::new(self.account_store.as_ref()));
             }
             ImpactorScreenType::Utilities => {
                 self.current_screen = ImpactorScreen::Utilities(utilties::UtilitiesScreen::new(
@@ -1570,6 +1861,11 @@ impl Impactor {
             }
             _ => {}
         }
+    }
+
+    fn install_running(&self) -> bool {
+        matches!(&self.current_screen, ImpactorScreen::Progress(p) if p.is_installing)
+            || self.background_install.as_ref().is_some_and(|p| p.is_installing)
     }
 
     fn cleanup_package_stage(installer: &package::PackageScreen) {

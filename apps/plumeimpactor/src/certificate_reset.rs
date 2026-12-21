@@ -2,7 +2,7 @@ use std::sync::{Mutex, OnceLock, mpsc};
 
 use rust_i18n::t;
 
-pub(crate) const WARNING: &str = "Impactor needs to reset your certificate. This breaks existing SideStore and AltStore installs.";
+pub(crate) const WARNING: &str = "Ympactor needs to reset your certificate. This breaks existing SideStore and AltStore installs.";
 
 #[derive(Debug, Clone)]
 pub struct ConfirmationRequest {

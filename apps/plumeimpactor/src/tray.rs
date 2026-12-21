@@ -9,7 +9,7 @@ pub(crate) fn build_tray_icon(menu: &Menu) -> TrayIcon {
     let icon = load_icon();
     TrayIconBuilder::new()
         .with_menu(Box::new(menu.clone()))
-        .with_tooltip(crate::APP_NAME)
+        .with_tooltip(crate::APP_DISPLAY_NAME)
         .with_icon(icon)
         .with_icon_as_template(true)
         .build()
@@ -49,7 +49,7 @@ impl ImpactorTray {
         let tray_menu = Menu::new();
         let show_item = MenuItem::new(t!("tray_open").to_string(), true, None);
         let quit_item = MenuItem::new(
-            t!("tray_quit", app = crate::APP_NAME).to_string(),
+            t!("tray_quit", app = crate::APP_DISPLAY_NAME).to_string(),
             true,
             None,
         );
@@ -145,7 +145,7 @@ impl ImpactorTray {
         }
 
         let quit_item = MenuItem::new(
-            t!("tray_quit", app = crate::APP_NAME).to_string(),
+            t!("tray_quit", app = crate::APP_DISPLAY_NAME).to_string(),
             true,
             None,
         );

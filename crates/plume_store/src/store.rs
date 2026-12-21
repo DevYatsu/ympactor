@@ -1,11 +1,11 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use plume_core::Error;
 
-use crate::{GsaAccount, RefreshDevice};
+use crate::{GsaAccount, RefreshApp, RefreshDevice};
 
 #[derive(Debug, Serialize, Deserialize, Default, Clone)]
 pub struct AccountStore {
@@ -227,5 +227,50 @@ impl AccountStore {
     pub fn remove_refresh_device_sync(&mut self, udid: &str) -> Result<(), Error> {
         self.refreshes.remove(udid);
         self.save_sync()
+    }
+
+    /// Mutates one refresh app, identified by device UDID and app path, and saves.
+    /// Returns false when no such app is stored.
+    pub async fn update_refresh_app(
+        &mut self,
+        udid: &str,
+        path: &Path,
+        f: impl FnOnce(&mut RefreshApp),
+    ) -> Result<bool, Error> {
+        let updated = self.update_refresh_app_mut(udid, path, f);
+        if updated {
+            self.save().await?;
+        }
+        Ok(updated)
+    }
+
+    pub fn update_refresh_app_sync(
+        &mut self,
+        udid: &str,
+        path: &Path,
+        f: impl FnOnce(&mut RefreshApp),
+    ) -> Result<bool, Error> {
+        let updated = self.update_refresh_app_mut(udid, path, f);
+        if updated {
+            self.save_sync()?;
+        }
+        Ok(updated)
+    }
+
+    fn update_refresh_app_mut(
+        &mut self,
+        udid: &str,
+        path: &Path,
+        f: impl FnOnce(&mut RefreshApp),
+    ) -> bool {
+        let Some(app) = self
+            .refreshes
+            .get_mut(udid)
+            .and_then(|device| device.apps.iter_mut().find(|a| a.path == path))
+        else {
+            return false;
+        };
+        f(app);
+        true
     }
 }

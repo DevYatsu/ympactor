@@ -33,7 +33,7 @@ FLATPAK_SHARED_MODULES_COMMIT ?= d1a2cf59d137b47abc07297ecd35a5af9b5e16f4
 FLATPAK_BUILDER_DIR ?= ./.flatpak-out/
 FLATPAK_BUILDER_MANIFEST ?= $(ID).json
 FLATPAK_BUNDLE_REPO ?= ~/.local/share/flatpak/repo
-FLATPAK_BUNDLE_FILENAME ?= Impactor-$(SUFFIX).flatpak
+FLATPAK_BUNDLE_FILENAME ?= Ympactor-$(SUFFIX).flatpak
 FLATPAK_BUNDLE_NAME ?= $(ID)
 
 clean:
@@ -54,14 +54,14 @@ else
 	lipo -create -output dist/$${name}-$(SUFFIX) $(BIN1) $(BIN2)
 endif
 ifeq ($(BUNDLE),1)
-	@cp -R package/macos/Impactor.app dist/Impactor.app
+	@cp -R package/macos/Ympactor.app dist/Ympactor.app
 	@vtool -arch x86_64 -arch arm64 -set-build-version 1 10.12 26.0 -output dist/plumeimpactor-$(SUFFIX) dist/plumeimpactor-$(SUFFIX)
-	@cp dist/plumeimpactor-$(SUFFIX) dist/Impactor.app/Contents/MacOS/Impactor
-	@chmod +x dist/Impactor.app/Contents/MacOS/Impactor
-	@strip dist/Impactor.app/Contents/MacOS/Impactor
+	@cp dist/plumeimpactor-$(SUFFIX) dist/Ympactor.app/Contents/MacOS/Impactor
+	@chmod +x dist/Ympactor.app/Contents/MacOS/Impactor
+	@strip dist/Ympactor.app/Contents/MacOS/Impactor
 	@VERSION=$$(awk '/\[workspace.package\]/,/^$$/' Cargo.toml | sed -nE 's/version *= *"([^"]*)".*/\1/p'); \
-		/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $$VERSION" ./dist/Impactor.app/Contents/Info.plist; \
-		/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $$VERSION" ./dist/Impactor.app/Contents/Info.plist
+		/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $$VERSION" ./dist/Ympactor.app/Contents/Info.plist; \
+		/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $$VERSION" ./dist/Ympactor.app/Contents/Info.plist
 endif
 
 linux:
@@ -88,9 +88,9 @@ endif
 endif
 	@cargo build --bins --workspace --$(PROFILE)
 	@mkdir -p dist
-	@cp target/$(PROFILE)/plumeimpactor ./dist/Impactor-$(SUFFIX)
+	@cp target/$(PROFILE)/plumeimpactor ./dist/Ympactor-$(SUFFIX)
 	@cp target/$(PROFILE)/plumesign ./dist/plumesign-$(SUFFIX)
-	@strip dist/Impactor-$(SUFFIX)
+	@strip dist/Ympactor-$(SUFFIX)
 ifeq ($(APPIMAGE),1)
 	@wget https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-$(ARCH).AppImage -O /tmp/linuxdeploy.appimage
 	@chmod +x /tmp/linuxdeploy.appimage
@@ -134,7 +134,7 @@ ifeq ($(APPIMAGE),1)
 			$$lib_args \
 			--output appimage
 	@rm /tmp/linuxdeploy.appimage
-	@mv Plume_Impactor-$(ARCH).AppImage dist/Impactor-$(SUFFIX).appimage
+	@mv Plume_Ympactor-$(ARCH).AppImage dist/Ympactor-$(SUFFIX).appimage
 	@rm -rf $(APPIMAGE_APPDIR)
 endif
 
@@ -143,13 +143,13 @@ windows:
 	@mkdir -p dist
 	@mkdir -p dist/nsis
 	@cp target/$(PROFILE)/plumesign.exe dist/plumesign-$(SUFFIX).exe
-	@cp target/$(PROFILE)/plumeimpactor.exe dist/Impactor-$(SUFFIX)-portable.exe
+	@cp target/$(PROFILE)/plumeimpactor.exe dist/Ympactor-$(SUFFIX)-portable.exe
 ifeq ($(NSIS),1)
 	@cp target/$(PROFILE)/plumeimpactor.exe dist/nsis/
 	@cp -r package/windows/* dist/nsis/
 	@VERSION=$$(awk '/\[workspace.package\]/,/^$$/' Cargo.toml | sed -nE 's/version *= *"([^"]*)".*/\1/p'); \
 		makensis -DAPPVERSION=$$VERSION dist/nsis/installer.nsi
-	@mv dist/nsis/installer.exe dist/Impactor-$(SUFFIX)-setup.exe
+	@mv dist/nsis/installer.exe dist/Ympactor-$(SUFFIX)-setup.exe
 endif
 
 install:
@@ -168,5 +168,5 @@ endif
 	@install -Dm644 package/linux/icons/hicolor/512x512/apps/$(ID).png $(PREFIX)/share/icons/hicolor/512x512/apps/$(ID).png
 endif
 ifeq ($(OS),darwin)
-	@cp -r ./dist/Impactor.app $(PREFIX)/Impactor.app
+	@cp -r ./dist/Ympactor.app $(PREFIX)/Ympactor.app
 endif

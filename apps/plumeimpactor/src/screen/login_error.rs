@@ -220,7 +220,7 @@ pub(crate) fn troubleshooting(kind: LoginErrorKind, error: &str) -> Troubleshoot
             offer_reset_anisette: true,
             link: Some((
                 t!("login_trouble_unknown_link").to_string(),
-                "https://github.com/claration/Impactor/issues",
+                "https://github.com/DevYatsu/ympactor/issues",
             )),
             link_step: Some(2),
         },

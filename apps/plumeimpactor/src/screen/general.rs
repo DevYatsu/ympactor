@@ -1,15 +1,15 @@
 use iced::widget::{button, column, container, image, row, text};
-use iced::{Center, Color, Element, Fill, Task, Theme};
+use iced::{Center, Element, Fill, Task, Theme};
 use plume_utils::Package;
 use rust_i18n::t;
 
+use super::components;
 use crate::appearance;
 use std::sync::OnceLock;
 
 const INSTALL_IMAGE: &[u8] = include_bytes!("./general.png");
 const INSTALL_IMAGE_HEIGHT: f32 = 100.0;
-const GITHUB_URL: &str = "https://github.com/claration/Impactor";
-const DONATE_URL: &str = "https://github.com/sponsors/claration";
+const GITHUB_URL: &str = "https://github.com/DevYatsu/ympactor";
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -22,7 +22,6 @@ pub enum Message {
     #[allow(dead_code)]
     NavigateToUtilities,
     OpenGitHub,
-    OpenDonate,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -108,10 +107,6 @@ impl GeneralScreen {
                 let _ = open::that(GITHUB_URL);
                 Task::none()
             }
-            Message::OpenDonate => {
-                let _ = open::that(DONATE_URL);
-                Task::none()
-            }
             _ => Task::none(),
         }
     }
@@ -119,7 +114,9 @@ impl GeneralScreen {
     pub fn view(
         &self,
         device_name: Option<String>,
-        account_email: Option<String>,
+        // The sidebar already shows the signed-in email; kept in the signature
+        // because mod.rs passes it.
+        _account_email: Option<String>,
     ) -> Element<'_, Message> {
         static INSTALL_IMAGE_HANDLE: OnceLock<image::Handle> = OnceLock::new();
         let image_handle =
@@ -141,7 +138,7 @@ impl GeneralScreen {
                     } else {
                         palette.text.scale_alpha(0.25)
                     },
-                    radius: (appearance::THEME_CORNER_RADIUS * 2.0).into(),
+                    radius: appearance::RADIUS_L.into(),
                 },
                 ..Default::default()
             }
@@ -153,18 +150,20 @@ impl GeneralScreen {
             t!("drag_and_drop")
         };
 
+        // The drop zone fills the content area; its contents are centered on
+        // both axes so the call to action sits in the middle of the screen.
         let drop_zone = container(
             column![
                 image(image_handle.clone()).height(INSTALL_IMAGE_HEIGHT),
                 text(headline)
-                    .size(appearance::THEME_FONT_SIZE + 7.0)
+                    .size(appearance::FONT_TITLE)
                     .style(|theme: &Theme| text::Style {
                         color: Some(theme.palette().text),
                     }),
                 text(t!("home_drop_hint"))
-                    .size(appearance::THEME_FONT_SIZE_SMALL)
+                    .size(appearance::FONT_CAPTION)
                     .style(|theme: &Theme| text::Style {
-                        color: Some(theme.palette().text.scale_alpha(0.7)),
+                        color: Some(appearance::muted_text(theme)),
                     }),
                 button(appearance::icon_text(
                     appearance::DOWNLOAD,
@@ -174,80 +173,66 @@ impl GeneralScreen {
                 .on_press(Message::OpenFileDialog)
                 .style(appearance::p_button),
             ]
-            .spacing(10)
+            .spacing(appearance::SPACE_M)
             .align_x(Center)
-            .padding(20),
+            .padding(appearance::SPACE_L),
         )
         .width(Fill)
         .height(Fill)
+        .center(Fill)
         .style(drop_zone_style);
 
-        let error_line: Option<Element<'_, Message>> = self.error.as_ref().map(|err| {
-            text(format!("! {}", err))
-                .size(appearance::THEME_FONT_SIZE_SMALL)
-                .style(|_theme: &Theme| text::Style {
-                    color: Some(Color::from_rgb(0xe7 as f32 / 255.0, 0x8a as f32 / 255.0, 0x8a as f32 / 255.0)),
-                })
-                .into()
-        });
+        let error_line: Option<Element<'_, Message>> = self
+            .error
+            .as_ref()
+            .map(|err| components::copyable_error(err.clone(), appearance::FONT_CAPTION));
 
         let readiness_text = match device_name {
             Some(name) => t!("home_ready", device = name).to_string(),
             None => t!("home_no_device").to_string(),
         };
-        let readiness_line: Element<'_, Message> = text(readiness_text)
-            .size(appearance::THEME_FONT_SIZE_SMALL)
-            .style(|theme: &Theme| text::Style {
-                color: Some(theme.palette().text.scale_alpha(0.7)),
-            })
-            .into();
-
-        let signed_in = account_email
-            .map(|email| t!("home_signed_in", email = email).to_string())
-            .unwrap_or_default();
-
-        let footer_links = row![
-            text(signed_in)
-                .size(appearance::THEME_FONT_SIZE_SMALL)
-                .width(Fill)
+        let readiness_line: Element<'_, Message> = container(
+            text(readiness_text)
+                .size(appearance::FONT_CAPTION)
                 .style(|theme: &Theme| text::Style {
-                    color: Some(theme.palette().text.scale_alpha(0.7)),
+                    color: Some(appearance::muted_text(theme)),
                 }),
-            button(
-                text(t!("star_us"))
-                    .size(appearance::THEME_FONT_SIZE_SMALL)
-                    .style(|theme: &Theme| text::Style {
-                        color: Some(theme.palette().text.scale_alpha(0.7)),
-                    }),
-            )
-            .on_press(Message::OpenGitHub)
-            .style(iced::widget::button::text),
-            button(
-                text(t!("donate"))
-                    .size(appearance::THEME_FONT_SIZE_SMALL)
-                    .style(|theme: &Theme| text::Style {
-                        color: Some(theme.palette().text.scale_alpha(0.7)),
-                    }),
-            )
-            .on_press(Message::OpenDonate)
-            .style(iced::widget::button::text),
-        ]
-        .spacing(appearance::THEME_PADDING)
-        .align_y(iced::Alignment::Center);
+        )
+        .width(Fill)
+        .align_x(Center)
+        .into();
 
-        let mut content = column![
-            drop_zone,
-        ]
-        .spacing(appearance::THEME_PADDING);
+        let footer_links: Element<'_, Message> = container(
+            row![
+                button(
+                    text(t!("star_us"))
+                        .size(appearance::FONT_CAPTION)
+                        .style(|theme: &Theme| text::Style {
+                            color: Some(appearance::muted_text(theme)),
+                        }),
+                )
+                .on_press(Message::OpenGitHub)
+                .style(iced::widget::button::text),
+            ]
+            .spacing(appearance::SPACE_M)
+            .align_y(iced::Alignment::Center),
+        )
+        .width(Fill)
+        .align_x(Center)
+        .into();
+
+        let mut content = column![drop_zone].spacing(appearance::SPACE_M);
 
         if let Some(err) = error_line {
             content = content.push(err);
         }
 
-        content = content
-            .push(readiness_line)
-            .push(container(footer_links).width(Fill));
+        content = content.push(readiness_line).push(footer_links);
 
-        content.into()
+        container(content)
+            .width(Fill)
+            .height(Fill)
+            .padding(appearance::SPACE_XL)
+            .into()
     }
 }

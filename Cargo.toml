@@ -14,10 +14,10 @@ default-members = ["apps/plumeimpactor"]
 
 [workspace.package]
 edition = "2024"
-version = "2.7.3"
+version = "1.0.0"
 authors = ["C <claration@riseup.net>"]
 license = "MIT"
-repository = "https://github.com/claration/Impactor"
+repository = "https://github.com/DevYatsu/ympactor"
 
 # We use `opt-level = "s"` as it significantly reduces binary size.
 # We could then use the `#[optimize(speed)]` attribute for spot optimizations.

@@ -35,11 +35,11 @@ pub(crate) fn default_window_settings() -> window::Settings {
     let platform_specific = window::settings::PlatformSpecific::default();
 
     window::Settings {
-        size: iced::Size::new(600.0, 500.0),
+        size: iced::Size::new(1120.0, 780.0),
         position: window::Position::Centered,
         exit_on_close_request: false,
         resizable: true,
-        min_size: Some(iced::Size::new(560.0, 460.0)),
+        min_size: Some(iced::Size::new(780.0, 540.0)),
         icon: Some(load_window_icon()),
         platform_specific: platform_specific,
         ..Default::default()

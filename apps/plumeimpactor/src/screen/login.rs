@@ -243,7 +243,7 @@ impl LoginForm {
     pub fn view(&self, cancel_label: Option<String>) -> Element<'_, Message> {
         let title = text(t!("login_title"))
             .font(appearance::bold_font())
-            .size(appearance::THEME_FONT_SIZE_HEADING);
+            .size(appearance::FONT_SUBHEAD);
 
         let body: Element<'_, Message> = if self.show_two_factor {
             self.view_two_factor()
@@ -251,10 +251,12 @@ impl LoginForm {
             self.view_login()
         };
 
+        // Button row: cancel/back on the left, primary action on the right.
         let mut buttons = row![
             container(text("")).width(Fill),
         ]
-        .spacing(appearance::THEME_PADDING);
+        .spacing(appearance::SPACE_S)
+        .align_y(Alignment::Center);
 
         if let Some(cancel_label) = cancel_label {
             let cancel_msg = if self.show_two_factor {
@@ -290,8 +292,7 @@ impl LoginForm {
             body,
             buttons,
         ]
-        .spacing(appearance::THEME_PADDING)
-        .align_x(Alignment::Start);
+        .spacing(appearance::SPACE_L);
 
         container(content).into()
     }
@@ -299,14 +300,14 @@ impl LoginForm {
     fn view_login(&self) -> Element<'_, Message> {
         let email_input = text_input("name@example.com", &self.email)
             .on_input(Message::EmailChanged)
-            .padding(8)
+            .padding(appearance::SPACE_S)
             .width(Fill);
 
         let password_placeholder = t!("login_password_placeholder").to_string();
         let mut password_input = text_input(&password_placeholder, &self.password)
             .on_input(Message::PasswordChanged)
             .secure(!self.show_password)
-            .padding(8)
+            .padding(appearance::SPACE_S)
             .width(Fill);
         if !self.is_logging_in {
             password_input = password_input.on_submit(Message::LoginSubmit);
@@ -326,13 +327,13 @@ impl LoginForm {
             password_input,
             show_password_checkbox,
         ]
-        .spacing(4);
+        .spacing(appearance::SPACE_XS);
 
         if let Some(error) = &self.login_error {
             password_field_content = password_field_content.push(
                 components::copyable_error(
                     error.clone(),
-                    appearance::THEME_FONT_SIZE,
+                    appearance::FONT_BODY,
                 ),
             );
         }
@@ -344,12 +345,15 @@ impl LoginForm {
         );
 
         let mut content = column![
-            text(t!("login_only_set_to_fruit")).size(appearance::THEME_FONT_SIZE),
+            text(t!("login_only_set_to_fruit"))
+                .size(appearance::FONT_CAPTION)
+                .style(|theme: &Theme| text::Style {
+                    color: Some(appearance::muted_text(theme)),
+                }),
             email_field,
             password_field,
         ]
-        .spacing(appearance::THEME_PADDING)
-        .align_x(Alignment::Start);
+        .spacing(appearance::SPACE_M);
 
         if let Some(raw) = &self.failure {
             content = content.push(self.view_failure(raw));
@@ -362,7 +366,7 @@ impl LoginForm {
         let code_placeholder = t!("login_verification_code_placeholder").to_string();
         let mut code_input = text_input(&code_placeholder, &self.two_factor_code)
             .on_input(Message::TwoFactorCodeChanged)
-            .padding(8)
+            .padding(appearance::SPACE_S)
             .width(Fill);
         if !self.is_logging_in {
             code_input = code_input.on_submit(Message::TwoFactorSubmit);
@@ -375,17 +379,17 @@ impl LoginForm {
         };
 
         let latest_hint = text(t!("login_two_fa_latest_hint"))
-            .size(appearance::THEME_FONT_SIZE_SMALL)
-            .style(|theme: &iced::Theme| text::Style {
-                color: Some(theme.palette().text.scale_alpha(0.7)),
+            .size(appearance::FONT_CAPTION)
+            .style(|theme: &Theme| text::Style {
+                color: Some(appearance::muted_text(theme)),
             });
-        let mut code_field_content = column![code_input, latest_hint].spacing(4);
+        let mut code_field_content = column![code_input, latest_hint].spacing(appearance::SPACE_XS);
 
         if let Some(error) = &self.two_factor_error {
             code_field_content = code_field_content.push(
                 components::copyable_error(
                     error.clone(),
-                    appearance::THEME_FONT_SIZE,
+                    appearance::FONT_BODY,
                 ),
             );
         }
@@ -396,24 +400,29 @@ impl LoginForm {
             code_field_content.into(),
         );
 
-        let mut content = column![code_field].spacing(appearance::THEME_PADDING);
+        let mut content = column![code_field].spacing(appearance::SPACE_M);
 
         if !self.trusted_phones.is_empty() {
-            content = content.push(text(t!("login_no_code")).size(appearance::THEME_FONT_SIZE_SMALL));
+            content = content.push(
+                text(t!("login_no_code"))
+                    .size(appearance::FONT_CAPTION)
+                    .style(|theme: &Theme| text::Style {
+                        color: Some(appearance::muted_text(theme)),
+                    }),
+            );
             for (id, last_two) in &self.trusted_phones {
                 let label = if last_two.is_empty() {
                     t!("login_send_sms").to_string()
                 } else {
                     format!("{} \u{2022}\u{2022}{}", t!("login_send_sms"), last_two)
                 };
-                let sms_button = button(text(label).size(appearance::THEME_FONT_SIZE_SMALL))
+                let sms_button = button(text(label).size(appearance::FONT_CAPTION))
                     .on_press_maybe(if self.is_logging_in {
                         None
                     } else {
                         Some(Message::SendCodeViaSms(*id))
                     })
-                    .style(appearance::s_button)
-                    .padding(6);
+                    .style(appearance::s_button);
                 content = content.push(sms_button);
             }
         }
@@ -432,46 +441,47 @@ impl LoginForm {
         } else {
             Some(Message::TwoFactorSubmit)
         })
-        .style(appearance::p_button)
-        .padding(8);
+        .style(appearance::p_button);
 
         let buttons = row![
             container(text("")).width(Fill),
             verify_button,
         ]
-        .spacing(appearance::THEME_PADDING);
+        .spacing(appearance::SPACE_S)
+        .align_y(Alignment::Center);
 
         content = content.push(buttons);
 
-        content.align_x(Alignment::Start).into()
+        content.into()
     }
 
     fn view_failure(&self, raw: &str) -> Element<'_, Message> {
         let kind = login_error::classify(raw);
         let troubleshooting = login_error::troubleshooting(kind, raw);
 
-        let error_red = Color::from_rgb(0.9, 0.35, 0.35);
-
         let title = text(troubleshooting.title)
             .font(appearance::bold_font())
-            .size(appearance::THEME_FONT_SIZE + 1.0)
-            .color(error_red);
+            .size(appearance::FONT_BODY)
+            .style(|theme: &Theme| text::Style {
+                color: Some(theme.palette().danger),
+            });
 
-        let summary = text(troubleshooting.summary);
+        let summary = text(troubleshooting.summary)
+            .size(appearance::FONT_BODY);
 
         let things_to_try = text(t!("login_trouble_things_to_try"))
             .font(appearance::bold_font())
-            .size(appearance::THEME_FONT_SIZE_SMALL);
+            .size(appearance::FONT_CAPTION);
 
-        let mut steps_column = column![].spacing(4);
+        let mut steps_column = column![].spacing(appearance::SPACE_XS);
         for (i, step) in troubleshooting.steps.iter().enumerate() {
             let number = text(format!("{}.", i + 1))
-                .size(appearance::THEME_FONT_SIZE)
+                .size(appearance::FONT_BODY)
                 .width(18)
                 .style(|theme: &Theme| text::Style {
-                    color: Some(theme.palette().text.scale_alpha(0.5)),
+                    color: Some(appearance::muted_text(theme)),
                 });
-            let mut step_body = column![text(step.clone())].spacing(2).width(Fill);
+            let mut step_body = column![text(step.clone()).size(appearance::FONT_BODY)].spacing(appearance::SPACE_XS).width(Fill);
             // The link sits under the step that mentions it, so "check the status page"
             // is directly followed by the page itself.
             if troubleshooting.link_step == Some(i) {
@@ -479,7 +489,7 @@ impl LoginForm {
                     step_body = step_body.push(link_button(label.clone(), url));
                 }
             }
-            steps_column = steps_column.push(row![number, step_body].spacing(4));
+            steps_column = steps_column.push(row![number, step_body].spacing(appearance::SPACE_S));
         }
 
         let try_again_button = button(text(t!("login_trouble_try_again")))
@@ -490,7 +500,7 @@ impl LoginForm {
             })
             .style(appearance::p_button);
 
-        let mut actions = row![try_again_button].spacing(appearance::THEME_PADDING);
+        let mut actions = row![try_again_button].spacing(appearance::SPACE_S);
 
         if troubleshooting.offer_reset_anisette {
             actions = actions.push(
@@ -514,7 +524,7 @@ impl LoginForm {
         } else {
             t!("login_trouble_show_details")
         };
-        let details_toggle = button(text(details_label).size(appearance::THEME_FONT_SIZE_SMALL))
+        let details_toggle = button(text(details_label).size(appearance::FONT_CAPTION))
             .on_press(Message::ToggleDetails)
             .style(|_theme: &Theme, _status| iced::widget::button::Style {
                 background: None,
@@ -533,12 +543,11 @@ impl LoginForm {
             actions,
             details_toggle,
         ]
-        .spacing(appearance::THEME_PADDING)
-        .align_x(Alignment::Start);
+        .spacing(appearance::SPACE_M);
 
         if self.show_details {
             let details_text = selectable_text::selectable_text(raw)
-                .size(appearance::THEME_FONT_SIZE_SMALL)
+                .size(appearance::FONT_CAPTION)
                 .color(Color {
                     r: 0.7,
                     g: 0.7,
@@ -548,20 +557,16 @@ impl LoginForm {
             card_content = card_content.push(details_text);
         }
 
+        // Error card: danger-tinted background at low alpha, danger border, RADIUS_L corners.
         container(card_content)
-            .padding(appearance::THEME_PADDING * 1.5)
+            .padding(appearance::SPACE_L)
             .width(Fill)
-            .style(move |_theme: &Theme| container::Style {
-                background: Some(iced::Background::Color(Color {
-                    r: error_red.r,
-                    g: error_red.g,
-                    b: error_red.b,
-                    a: 0.08,
-                })),
+            .style(|theme: &Theme| container::Style {
+                background: Some(iced::Background::Color(theme.palette().danger.scale_alpha(0.08))),
                 border: iced::Border {
                     width: 1.0,
-                    color: error_red,
-                    radius: appearance::THEME_CORNER_RADIUS.into(),
+                    color: theme.palette().danger.scale_alpha(0.4),
+                    radius: appearance::RADIUS_L.into(),
                 },
                 ..Default::default()
             })
@@ -644,7 +649,7 @@ impl LoginForm {
 
 /// Underlined-looking text link in the theme's primary color that opens `url` in the browser.
 fn link_button<'a>(label: String, url: &'static str) -> Element<'a, Message> {
-    button(text(format!("{label} \u{2197}")).size(appearance::THEME_FONT_SIZE_SMALL))
+    button(text(format!("{label} \u{2197}")).size(appearance::FONT_CAPTION))
         .on_press(Message::OpenLink(url))
         .padding(0)
         .style(|theme: &Theme, status| iced::widget::button::Style {

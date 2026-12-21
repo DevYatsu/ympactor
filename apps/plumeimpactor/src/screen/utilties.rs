@@ -1,10 +1,11 @@
-use iced::widget::{button, column, container, row, rule, scrollable, text, toggler};
-use iced::{Center, Color, Element, Task};
+use iced::widget::{button, column, container, row, text, toggler};
+use iced::{Alignment, Element, Fill, Task};
 use rust_i18n::t;
 
 use crate::appearance;
 use crate::defaults::get_data_path;
 use crate::screen::components;
+use crate::screen::sensitive_text::{sensitive_text, Mask};
 use plume_utils::{Device, SignerAppReal};
 use std::collections::HashMap;
 
@@ -26,14 +27,6 @@ impl StatusMessage {
         Self {
             text: text.into(),
             is_error: true,
-        }
-    }
-
-    fn color(&self) -> Color {
-        if self.is_error {
-            Color::from_rgb(0.9, 0.2, 0.2)
-        } else {
-            Color::from_rgb(0.2, 0.8, 0.4)
         }
     }
 }
@@ -261,42 +254,54 @@ impl UtilitiesScreen {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        let mut content = column![].spacing(appearance::THEME_PADDING * 2.0);
+        // Every tool below needs a device, so show only the centered empty state.
+        if self.device.is_none() {
+            return components::page_empty(
+                t!("nav_device_tools").to_string(),
+                None,
+                self.view_device_card(),
+            );
+        }
 
-        // Device card section
-        content = content.push(self.view_device_card());
+        let mut body = column![].spacing(appearance::SPACE_L);
+
+        // Device card at the top, or a centered empty state when no device is connected.
+        body = body.push(self.view_device_card());
 
         // Trust section (only when device present and not mac)
         if let Some(ref device) = self.device {
             if !device.is_mac {
-                content = content.push(self.view_trust_section());
+                body = body.push(self.view_trust_section());
             }
         }
 
         // Pairing files section
-        content = content.push(self.view_pairing_files_section());
+        body = body.push(self.view_pairing_files_section());
 
         // Remote pairing toggle
-        content = content.push(self.view_remote_pairing_toggle());
+        body = body.push(self.view_remote_pairing_section());
 
         // Status message
         if let Some(ref status) = self.status_message {
-            content = content.push(if status.is_error {
-                components::copyable_error(
-                    status.text.clone(),
-                    appearance::THEME_FONT_SIZE,
-                )
+            let msg: Element<'_, Message> = if status.is_error {
+                components::copyable_error(status.text.clone(), appearance::FONT_BODY)
             } else {
                 text(&status.text)
-                    .size(appearance::THEME_FONT_SIZE)
-                    .color(status.color())
+                    .size(appearance::FONT_BODY)
+                    .style(|theme: &iced::Theme| text::Style {
+                        color: Some(theme.palette().success),
+                    })
                     .into()
-            });
+            };
+            body = body.push(msg);
         }
 
-        container(scrollable(content))
-            .padding(appearance::THEME_PADDING)
-            .into()
+        components::page(
+            t!("nav_device_tools").to_string(),
+            None,
+            Vec::new(),
+            body.into(),
+        )
     }
 
     fn view_device_card(&self) -> Element<'_, Message> {
@@ -304,66 +309,83 @@ impl UtilitiesScreen {
             Some(device) => {
                 let name = text(&device.name)
                     .font(appearance::bold_font())
-                    .size(appearance::THEME_FONT_SIZE_HEADING);
+                    .size(appearance::FONT_SUBHEAD);
+
+                // Connection type from the usbmuxd device.
+                let conn_label = match &device.usbmuxd_device {
+                    Some(d) => match &d.connection_type {
+                        idevice::usbmuxd::Connection::Usb => t!("devices_connection_usb").to_string(),
+                        idevice::usbmuxd::Connection::Network(_) => {
+                            t!("devices_connection_wifi").to_string()
+                        }
+                        idevice::usbmuxd::Connection::Unknown(_) => {
+                            t!("devices_connection_unknown").to_string()
+                        }
+                    },
+                    None => t!("devices_connection_local").to_string(),
+                };
+
+                let status_pill = components::status_pill(
+                    components::StatusKind::Ok,
+                    t!("devices_status_connected").to_string(),
+                );
 
                 let copy_btn = button(text(t!("utilities_copy")))
                     .on_press(Message::CopyUdid(device.udid.clone()))
-                    .style(appearance::s_button)
-                    .padding([2, 6]);
+                    .style(appearance::s_button);
+
+                // Hidden until clicked; the Copy button still copies the real UDID.
+                let udid_text = sensitive_text(device.udid.clone(), Mask::Full)
+                    .font(appearance::mono_font())
+                    .size(appearance::FONT_CAPTION);
+
+                let header = row![
+                    name,
+                    container(text("")).width(Fill),
+                    status_pill,
+                ]
+                .spacing(appearance::SPACE_S)
+                .align_y(Alignment::Center);
+
+                let conn_row = components::list_row(
+                    None,
+                    t!("devices_connection").to_string(),
+                    Some(conn_label),
+                    None,
+                );
 
                 let udid_row = row![
-                    text(t!("utilities_device_udid", udid = device.udid.clone()))
-                        .font(appearance::mono_font())
-                        .size(appearance::THEME_FONT_SIZE_SMALL),
+                    text(t!("devices_udid"))
+                        .size(appearance::FONT_BODY),
+                    container(text("")).width(Fill),
+                    udid_text,
                     copy_btn,
                 ]
-                .spacing(4)
-                .align_y(iced::Alignment::Center);
+                .spacing(appearance::SPACE_S)
+                .align_y(Alignment::Center);
 
-                // Connection type from Display impl
-                let conn_type = match &device.usbmuxd_device {
-                    Some(d) => match &d.connection_type {
-                        idevice::usbmuxd::Connection::Usb => "USB",
-                        idevice::usbmuxd::Connection::Network(_) => "WiFi",
-                        idevice::usbmuxd::Connection::Unknown(_) => "Unknown",
-                    },
-                    None => "LOCAL",
-                };
-                let conn_text = text(conn_type)
-                    .size(appearance::THEME_FONT_SIZE_SMALL)
-                    .style(|theme: &iced::Theme| text::Style {
-                        color: Some(theme.palette().text.scale_alpha(0.6)),
-                    });
-
-                let card_content = column![name, udid_row, conn_text].spacing(4);
-
-                container(card_content)
-                    .padding(appearance::THEME_PADDING)
-                    .style(|theme: &iced::Theme| container::Style {
-                        border: iced::Border {
-                            width: 1.0,
-                            color: theme.palette().background.scale_alpha(0.5),
-                            radius: appearance::THEME_CORNER_RADIUS.into(),
-                        },
-                        ..Default::default()
-                    })
-                    .into()
-            }
-            None => {
-                let heading = components::section_title(
-                    t!("utilities_no_device_connected").to_string(),
-                );
-                let checklist = column![
-                    text(t!("onboarding_device_checklist_1")),
-                    text(t!("onboarding_device_checklist_2")),
-                    text(t!("onboarding_device_checklist_3")),
+                let content = column![
+                    header,
+                    iced::widget::rule::horizontal(1)
+                        .style(|theme: &iced::Theme| iced::widget::rule::Style {
+                            color: appearance::border_color(theme),
+                            radius: 0.0.into(),
+                            fill_mode: iced::widget::rule::FillMode::Full,
+                            snap: true,
+                        }),
+                    conn_row,
+                    udid_row,
                 ]
-                .spacing(4);
+                .spacing(appearance::SPACE_M);
 
-                column![heading, checklist]
-                    .spacing(appearance::THEME_PADDING)
-                    .into()
+                components::card(content.into())
             }
+            None => components::empty_state(
+                appearance::WRENCH,
+                t!("utilities_no_device_connected").to_string(),
+                t!("devices_empty_body").to_string(),
+                None,
+            ),
         }
     }
 
@@ -371,7 +393,7 @@ impl UtilitiesScreen {
         let trust_button_text = if self.trust_loading {
             t!("utilities_pairing").to_string()
         } else {
-            t!("utilities_trust_device").to_string()
+            t!("devices_action_trust").to_string()
         };
 
         let trust_btn = button(text(trust_button_text))
@@ -382,31 +404,27 @@ impl UtilitiesScreen {
             })
             .style(appearance::s_button);
 
-        let helper = text(t!("utilities_trust_helper"))
-            .size(appearance::THEME_FONT_SIZE_SMALL)
-            .style(|theme: &iced::Theme| text::Style {
-                color: Some(theme.palette().text.scale_alpha(0.7)),
-            });
+        let row = components::list_row(
+            None,
+            t!("utilities_trust_device").to_string(),
+            Some(t!("utilities_trust_helper").to_string()),
+            Some(trust_btn.into()),
+        );
 
-        column![trust_btn, helper]
-            .spacing(4)
-            .into()
+        components::section(
+            t!("devices_section_trust").to_string(),
+            components::card(row),
+        )
     }
 
     fn view_pairing_files_section(&self) -> Element<'_, Message> {
-        let heading = components::section_title(
-            t!("utilities_pairing_files_section").to_string(),
-        );
-
         let explanation = text(t!("utilities_pairing_files_explanation"))
-            .size(appearance::THEME_FONT_SIZE_SMALL)
+            .size(appearance::FONT_CAPTION)
             .style(|theme: &iced::Theme| text::Style {
-                color: Some(theme.palette().text.scale_alpha(0.7)),
+                color: Some(appearance::muted_text(theme)),
             });
 
-        let mut section = column![heading, explanation].spacing(appearance::THEME_PADDING);
-
-        // Rescan button
+        // Rescan button row
         let refresh_button_text = if self.loading {
             t!("utilities_loading").to_string()
         } else {
@@ -425,83 +443,78 @@ impl UtilitiesScreen {
             })
             .style(appearance::s_button);
 
-        section = section.push(refresh_btn);
+        let refresh_row = components::list_row(
+            None,
+            t!("devices_installed_apps").to_string(),
+            None,
+            Some(refresh_btn.into()),
+        );
 
-        // Apps list or empty state
+        let mut rows: Vec<Element<'_, Message>> = vec![refresh_row];
+
+        // Apps list
         if let Some(ref device) = self.device {
             if !device.is_mac && !self.loading && self.installed_apps.is_empty() {
-                section = section.push(
+                rows.push(
                     text(t!("utilities_no_supported_apps"))
-                        .size(appearance::THEME_FONT_SIZE_SMALL)
+                        .size(appearance::FONT_CAPTION)
                         .style(|theme: &iced::Theme| text::Style {
-                            color: Some(theme.palette().text.scale_alpha(0.6)),
-                        }),
+                            color: Some(appearance::muted_text(theme)),
+                        })
+                        .into(),
                 );
             }
         }
 
         if !self.installed_apps.is_empty() {
-            section = section.push(container(rule::horizontal(1)).padding([appearance::THEME_PADDING, 0.0]));
-
-            let mut apps_list = column![].spacing(8);
-
             for app in &self.installed_apps {
                 let app_key = Self::app_key(app);
                 let bundle_id = app.bundle_id.clone().unwrap_or_else(|| "???".to_string());
-
-                let name_text = text(app.app.to_string()).size(appearance::THEME_FONT_SIZE);
-                let bundle_text = text(bundle_id.clone())
-                    .font(appearance::mono_font())
-                    .size(appearance::THEME_FONT_SIZE_SMALL)
-                    .style(|theme: &iced::Theme| text::Style {
-                        color: Some(theme.palette().text.scale_alpha(0.6)),
-                    });
 
                 let install_btn = button(text(t!("utilities_install_pairing")))
                     .on_press(Message::InstallPairingFile(app.clone()))
                     .style(appearance::s_button);
 
-                let mut app_row = column![
-                    row![
-                        column![name_text, bundle_text].spacing(2).width(iced::Length::Fill),
-                        install_btn,
-                    ]
-                    .spacing(appearance::THEME_PADDING)
-                    .align_y(Center),
-                ]
-                .spacing(4);
-
+                let mut subtitle = bundle_id;
                 if let Some(status) = self.app_statuses.get(&app_key) {
-                    app_row = app_row.push(
-                        text(&status.text)
-                            .size(appearance::THEME_FONT_SIZE_SMALL)
-                            .color(status.color()),
-                    );
+                    subtitle = format!("{} · {}", subtitle, status.text);
                 }
 
-                apps_list = apps_list.push(app_row);
+                let app_row = components::list_row(
+                    None,
+                    app.app.to_string(),
+                    Some(subtitle),
+                    Some(install_btn.into()),
+                );
+                rows.push(app_row);
             }
-
-            section = section.push(apps_list);
         }
 
-        section.into()
+        let card_content = column![explanation, components::list(rows)]
+            .spacing(appearance::SPACE_S);
+
+        components::section(
+            t!("utilities_pairing_files_section").to_string(),
+            components::card(card_content.into()),
+        )
     }
 
-    fn view_remote_pairing_toggle(&self) -> Element<'_, Message> {
+    fn view_remote_pairing_section(&self) -> Element<'_, Message> {
         let toggle = toggler(self.rppairing_enabled)
-            .label(t!("utilities_use_remote_pairing"))
+            .label("")
             .on_toggle(Message::ToggleRPPairing);
 
-        let helper = text(t!("utilities_remote_pairing_helper"))
-            .size(appearance::THEME_FONT_SIZE_SMALL)
-            .style(|theme: &iced::Theme| text::Style {
-                color: Some(theme.palette().text.scale_alpha(0.7)),
-            });
+        let row = components::list_row(
+            None,
+            t!("utilities_use_remote_pairing").to_string(),
+            Some(t!("utilities_remote_pairing_helper").to_string()),
+            Some(toggle.into()),
+        );
 
-        column![toggle, helper]
-            .spacing(4)
-            .into()
+        components::section(
+            t!("devices_section_remote_pairing").to_string(),
+            components::card(row),
+        )
     }
 
     fn app_key(app: &SignerAppReal) -> String {

@@ -8,7 +8,7 @@ on:
 env:
   BINARY_NAME: plumeimpactor
   BINARY_NAME_CLI: plumesign
-  BUNDLE_NAME: Impactor
+  BUNDLE_NAME: Ympactor
 
 jobs:
   build-linux:
@@ -71,7 +71,7 @@ jobs:
         run: |
           cargo build --bins --workspace --release --target ${{ matrix.target }}
           mkdir -p dist
-          cp target/${{ matrix.target }}/release/plumeimpactor.exe dist/Impactor-windows-${{ matrix.arch }}-portable.exe
+          cp target/${{ matrix.target }}/release/plumeimpactor.exe dist/Ympactor-windows-${{ matrix.arch }}-portable.exe
           cp target/${{ matrix.target }}/release/plumesign.exe dist/plumesign-windows-${{ matrix.arch }}.exe
 
       - name: Build binaries (Windows ARM64 native)
@@ -80,7 +80,7 @@ jobs:
         run: |
           cargo build --bins --workspace --release --target ${{ matrix.target }}
           New-Item -ItemType Directory -Force -Path dist
-          Copy-Item "target/${{ matrix.target }}/release/plumeimpactor.exe" "dist/Impactor-windows-${{ matrix.arch }}-portable.exe"
+          Copy-Item "target/${{ matrix.target }}/release/plumeimpactor.exe" "dist/Ympactor-windows-${{ matrix.arch }}-portable.exe"
           Copy-Item "target/${{ matrix.target }}/release/plumesign.exe" "dist/plumesign-windows-${{ matrix.arch }}.exe"
 
       - name: Upload Bundles
@@ -111,16 +111,16 @@ jobs:
         run: |
           mkdir dist\nsis
           copy package\windows\* dist\nsis\
-          copy dist\Impactor-windows-${{ matrix.arch }}-portable.exe dist\nsis\plumeimpactor.exe
+          copy dist\Ympactor-windows-${{ matrix.arch }}-portable.exe dist\nsis\plumeimpactor.exe
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"$').Matches.Groups[1].Value
           makensis /DAPPVERSION=$version dist\nsis\installer.nsi
-          move dist\nsis\installer.exe dist\Impactor-windows-${{ matrix.arch }}-setup.exe
+          move dist\nsis\installer.exe dist\Ympactor-windows-${{ matrix.arch }}-setup.exe
 
       - name: Upload Installer
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ${{ env.BINARY_NAME }}-windows-installer-${{ matrix.arch }}
-          path: dist/Impactor-windows-${{ matrix.arch }}-setup.exe
+          path: dist/Ympactor-windows-${{ matrix.arch }}-setup.exe
 
   build-macos-slices:
     strategy:
@@ -202,11 +202,11 @@ jobs:
             --volname ${{ env.BUNDLE_NAME }} \
             --background "package/macos/background.png" \
             --window-pos 200 120 \
-            --window-size 510 350 \
-            --icon-size 100 \
-            --icon ${{ env.BUNDLE_NAME }}.app 160 155 \
+            --window-size 660 400 \
+            --icon-size 128 \
+            --icon ${{ env.BUNDLE_NAME }}.app 180 220 \
             --hide-extension "${{ env.BUNDLE_NAME }}.app" \
-            --app-drop-link 350 155 \
+            --app-drop-link 480 220 \
             dist/${{ env.BUNDLE_NAME }}-macos-universal.dmg dist/dmg
 
       - name: Notarize DMG

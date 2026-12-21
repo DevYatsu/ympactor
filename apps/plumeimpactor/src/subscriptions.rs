@@ -556,17 +556,23 @@ pub(crate) async fn run_installation(
 
                 if let Ok(provision) = MobileProvision::load_with_path(&prov_path) {
                     let expiration_date = provision.expiration_date().clone();
-                    let scheduled_refresh = expiration_date
+                    let expires_at = expiration_date
                         .to_xml_format()
                         .parse::<chrono::DateTime<chrono::Utc>>()
                         .unwrap_or_else(|_| chrono::Utc::now() + chrono::Duration::days(4));
-                    let scheduled_refresh = scheduled_refresh - chrono::Duration::days(3);
+                    let scheduled_refresh = expires_at - chrono::Duration::days(3);
 
                     let refresh_app = plume_store::RefreshApp {
                         name: package_file.get_name(),
                         bundle_id: package_file.get_bundle_identifier(),
                         path: dest_path.clone(),
                         scheduled_refresh,
+                        expires_at: Some(expires_at),
+                        last_refreshed: None,
+                        last_error: None,
+                        failure_count: 0,
+                        next_attempt: None,
+                        enabled: true,
                     };
 
                     let mut refresh_device = store
@@ -580,12 +586,27 @@ pub(crate) async fn run_installation(
                             is_mac: dev.is_mac,
                         });
 
-                    if let Some(existing_app) = refresh_device
+                    if let Some(pos) = refresh_device
                         .apps
-                        .iter_mut()
-                        .find(|a| a.bundle_id == refresh_app.bundle_id)
+                        .iter()
+                        .position(|a| a.bundle_id == refresh_app.bundle_id)
                     {
-                        *existing_app = refresh_app;
+                        let old_path = refresh_device.apps[pos].path.clone();
+                        refresh_device.apps[pos] = refresh_app;
+                        // The replaced copy is stale; delete it unless it is the
+                        // same directory, and only inside our refresh store.
+                        let refresh_store = get_data_path().join("refresh_store");
+                        if old_path != refresh_device.apps[pos].path
+                            && old_path.starts_with(&refresh_store)
+                        {
+                            if let Err(e) = tokio::fs::remove_dir_all(&old_path).await {
+                                log::warn!(
+                                    "Failed to delete old refresh copy at {:?}: {}",
+                                    old_path,
+                                    e
+                                );
+                            }
+                        }
                     } else {
                         refresh_device.apps.push(refresh_app);
                     }
