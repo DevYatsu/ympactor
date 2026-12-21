@@ -102,6 +102,8 @@ pub enum Message {
     /// Ask the root to refresh every app on the connected devices.
     RefreshAll,
     ToggleHistory,
+    /// Ask the root to install a newer package over this app.
+    Update { udid: String, app_path: String },
     /// Ask the root to forget this app (triggers confirmation).
     Forget { udid: String, app_path: String },
     /// Ask the root to toggle the enabled state (needs store access).
@@ -502,7 +504,14 @@ impl AppsScreen {
             })
             .style(appearance::d_button);
 
-        let actions = row![refresh_btn, toggle_btn, remove_btn]
+        let update_btn = button(text(t!("apps_update")))
+            .on_press_maybe(connected.then(|| Message::Update {
+                udid: udid.to_string(),
+                app_path: app_path.clone(),
+            }))
+            .style(appearance::s_button);
+
+        let actions = row![refresh_btn, update_btn, toggle_btn, remove_btn]
             .spacing(appearance::SPACE_S)
             .align_y(Alignment::Center);
 
@@ -593,6 +602,7 @@ mod tests {
             account: None,
             single_profile: false,
             certificate_serial: None,
+            options: None,
         }
     }
 

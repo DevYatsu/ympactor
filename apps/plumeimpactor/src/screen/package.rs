@@ -35,8 +35,19 @@ pub enum Message {
     ClearCustomIcon,
     SetCustomEntitlements,
     ClearCustomEntitlements,
+    /// Go back to the options a new app starts with.
+    ResetOptions,
     Back,
     RequestInstallation,
+}
+
+/// The installed app that the package replaces.
+#[derive(Debug, Clone)]
+pub struct UpdateTarget {
+    pub udid: String,
+    pub bundle_id: String,
+    /// Email of the account that signed it: another team can't install over it.
+    pub account: String,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -82,6 +93,10 @@ pub struct PackageScreen {
     custom_icon_path: Option<PathBuf>,
     custom_icon_handle: Option<image::Handle>,
     show_advanced: bool,
+    default_options: SignerOptions,
+    has_saved_options: bool,
+    missing_files: Vec<PathBuf>,
+    pub update_target: Option<UpdateTarget>,
 }
 
 impl PackageScreen {
@@ -100,12 +115,42 @@ impl PackageScreen {
 
         Self {
             selected_package: package,
+            default_options: options.clone(),
             options,
             package_icon_handle,
             custom_icon_path,
             custom_icon_handle,
             show_advanced: false,
+            has_saved_options: false,
+            missing_files: Vec::new(),
+            update_target: None,
         }
+    }
+
+    /// Starts from the options the app was last installed with.
+    pub fn restore_options(&mut self, saved: &SignerOptions) {
+        self.missing_files = self.options.restore(saved);
+        self.has_saved_options = true;
+        self.sync_icon();
+    }
+
+    /// Installs over an app that is already on a device.
+    pub fn set_update_target(&mut self, target: UpdateTarget) {
+        self.options.custom_identifier = Some(target.bundle_id.clone());
+        self.options.refresh = true;
+        self.update_target = Some(target);
+    }
+
+    /// The options worth remembering for the next install, or None for the defaults.
+    pub fn options_to_save(&self) -> Option<SignerOptions> {
+        let mut defaults = self.default_options.clone();
+        defaults.install_mode = self.options.install_mode;
+        (self.options != defaults).then(|| self.options.clone())
+    }
+
+    fn sync_icon(&mut self) {
+        self.custom_icon_path = self.options.custom_icon.clone();
+        self.custom_icon_handle = self.custom_icon_path.as_ref().and_then(icon_handle_from_path);
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -302,6 +347,16 @@ impl PackageScreen {
                 self.options.custom_entitlements = None;
                 Task::none()
             }
+            Message::ResetOptions => {
+                self.options = self.default_options.clone();
+                self.has_saved_options = false;
+                self.missing_files.clear();
+                self.sync_icon();
+                if let Some(target) = self.update_target.take() {
+                    self.set_update_target(target);
+                }
+                Task::none()
+            }
             _ => Task::none(),
         }
     }
@@ -327,6 +382,7 @@ impl PackageScreen {
 
         let body = column![
             self.view_summary_card(pkg, name, ver, id),
+            self.view_saved_options(),
             self.view_general_section(pkg),
             self.view_icon_section(name),
             self.view_features_section(),
@@ -438,6 +494,40 @@ impl PackageScreen {
                 .align_y(Alignment::Center)
                 .into(),
         )
+    }
+
+    /// Says where the options come from, when they are not the defaults.
+    fn view_saved_options(&self) -> Option<Element<'_, Message>> {
+        if !self.has_saved_options && self.update_target.is_none() {
+            return None;
+        }
+        let title = if self.update_target.is_some() {
+            t!("options_updating")
+        } else {
+            t!("options_restored")
+        };
+        let subtitle = if self.missing_files.is_empty() {
+            None
+        } else {
+            let names: Vec<_> = self
+                .missing_files
+                .iter()
+                .filter_map(|path| path.file_name()?.to_str())
+                .collect();
+            Some(t!("options_missing_files", files = names.join(", ")).to_string())
+        };
+        let reset = self.has_saved_options.then(|| {
+            button(text(t!("options_reset_icon")))
+                .on_press(Message::ResetOptions)
+                .style(appearance::s_button)
+                .into()
+        });
+        Some(components::card(components::list_row(
+            None,
+            title.to_string(),
+            subtitle,
+            reset,
+        )))
     }
 
     /// Editable app identity: name, bundle ID and version, with validation.

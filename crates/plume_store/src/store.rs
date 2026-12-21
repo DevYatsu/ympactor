@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use plume_core::{Error, write_private};
+use plume_utils::SignerOptions;
 
 use crate::{GsaAccount, RefreshApp, RefreshDevice, RefreshRecord};
 
@@ -18,6 +19,8 @@ pub struct AccountStore {
     refreshes: HashMap<String, RefreshDevice>, // UDID -> RefreshDevice (apps?)
     #[serde(default)]
     refresh_history: Vec<RefreshRecord>, // Newest first
+    #[serde(default)]
+    presets: HashMap<String, SignerOptions>, // Original bundle ID -> last used options
     #[serde(default)]
     locale: Option<String>, // None = system locale
     #[serde(skip)]
@@ -223,6 +226,48 @@ impl AccountStore {
 
     pub fn refreshes(&self) -> &HashMap<String, RefreshDevice> {
         &self.refreshes
+    }
+
+    /// The options an app was last installed with, by the bundle ID in its package.
+    pub fn preset(&self, bundle_id: &str) -> Option<&SignerOptions> {
+        self.presets.get(bundle_id)
+    }
+
+    /// Remembers the options of an app, or forgets them when `options` is None.
+    pub fn set_preset_sync(
+        &mut self,
+        bundle_id: &str,
+        options: Option<SignerOptions>,
+    ) -> Result<(), Error> {
+        match options {
+            Some(options) => self.presets.insert(bundle_id.to_string(), options),
+            None => self.presets.remove(bundle_id),
+        };
+        self.save_sync()
+    }
+
+    /// Stops refreshing an app, and returns the path of its stored copy.
+    pub fn remove_refresh_app_sync(
+        &mut self,
+        udid: &str,
+        bundle_id: &str,
+    ) -> Result<Option<PathBuf>, Error> {
+        let Some(device) = self.refreshes.get_mut(udid) else {
+            return Ok(None);
+        };
+        let Some(index) = device
+            .apps
+            .iter()
+            .position(|app| app.bundle_id.as_deref() == Some(bundle_id))
+        else {
+            return Ok(None);
+        };
+        let path = device.apps.remove(index).path;
+        if device.apps.is_empty() {
+            self.refreshes.remove(udid);
+        }
+        self.save_sync()?;
+        Ok(Some(path))
     }
 
     /// Past refresh attempts, newest first.

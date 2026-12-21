@@ -24,7 +24,7 @@ use iced::window;
 use iced::{Element, Subscription, Task, Theme};
 
 use plume_store::AccountStore;
-use plume_utils::{Device, SignerOptions};
+use plume_utils::{Device, PlistInfoTrait, SignerOptions};
 use rust_i18n::t;
 
 use crate::subscriptions;
@@ -85,6 +85,21 @@ pub enum Message {
     ForgetApp {
         udid: String,
         app_path: String,
+    },
+    /// Install a newer package over an app: pick the file, load it, then show its options.
+    UpdateApp {
+        udid: String,
+        app_path: String,
+    },
+    UpdateFilePicked {
+        udid: String,
+        app_path: String,
+        file: Option<std::path::PathBuf>,
+    },
+    UpdatePackageLoaded {
+        udid: String,
+        app_path: String,
+        package: Result<plume_utils::Package, String>,
     },
     RefreshAllNow,
     RefreshFinished {
@@ -264,23 +279,25 @@ impl Impactor {
             .collect()
     }
 
-    /// Tells the refresh daemon how to reach a device, which can be connected over USB and
-    /// Wi-Fi at the same time. USB is preferred.
-    fn sync_daemon_device(&self, udid: &str) {
-        let Some(mut daemon_devices) = REFRESH_DAEMON_DEVICES.get().and_then(|d| d.lock().ok())
-        else {
-            return;
-        };
-        let device = self
-            .devices
+    /// A device can be connected over USB and Wi-Fi at the same time. USB is preferred.
+    fn best_connection(&self, udid: &str) -> Option<&Device> {
+        self.devices
             .iter()
             .filter(|d| d.udid == udid)
             .min_by_key(|d| {
                 !d.usbmuxd_device.as_ref().is_some_and(|u| {
                     matches!(u.connection_type, idevice::usbmuxd::Connection::Usb)
                 })
-            });
-        match device {
+            })
+    }
+
+    /// Tells the refresh daemon how to reach a device.
+    fn sync_daemon_device(&self, udid: &str) {
+        let Some(mut daemon_devices) = REFRESH_DAEMON_DEVICES.get().and_then(|d| d.lock().ok())
+        else {
+            return;
+        };
+        match self.best_connection(udid) {
             Some(device) => daemon_devices.insert(udid.to_string(), device.clone()),
             None => daemon_devices.remove(udid),
         };
@@ -910,9 +927,14 @@ impl Impactor {
                     if let general::Message::NavigateToInstaller(package) = msg {
                         let mut options = SignerOptions::default();
                         package.load_into_signer_options(&mut options);
-                        self.current_screen = ImpactorScreen::Installer(
-                            package::PackageScreen::new(Some(package), options),
-                        );
+                        let preset = package.get_bundle_identifier().and_then(|id| {
+                            Self::init_account_store_sync().preset(&id).cloned()
+                        });
+                        let mut installer = package::PackageScreen::new(Some(package), options);
+                        if let Some(preset) = preset {
+                            installer.restore_options(&preset);
+                        }
+                        self.current_screen = ImpactorScreen::Installer(installer);
                     } else if let general::Message::NavigateToUtilities = msg {
                         let rppairing_enabled = match &self.current_screen {
                             ImpactorScreen::Utilities(screen) => screen.rppairing_enabled,
@@ -953,6 +975,9 @@ impl Impactor {
                         Task::done(Message::RefreshAppNow { udid, app_path })
                     }
                     apps::Message::RefreshAll => Task::done(Message::RefreshAllNow),
+                    apps::Message::Update { udid, app_path } => {
+                        Task::done(Message::UpdateApp { udid, app_path })
+                    }
                     apps::Message::Forget { udid, app_path } => {
                         Task::done(Message::ForgetApp { udid, app_path })
                     }
@@ -1161,11 +1186,7 @@ impl Impactor {
 
                             use plume_utils::SignerMode;
                             if matches!(screen.options.mode, SignerMode::Pem)
-                                && self
-                                    .account_store
-                                    .as_ref()
-                                    .and_then(|s| s.selected_account())
-                                    .is_none()
+                                && Self::installer_account(&self.account_store, screen).is_none()
                                 {
                                     self.pending_installation = true;
                                     self.login_sheet = Some(login::LoginForm::new());
@@ -1273,6 +1294,81 @@ impl Impactor {
             }
             Message::RefreshAppNow { udid, app_path } => {
                 Self::refresh_targets(vec![(udid, app_path.into())])
+            }
+            Message::UpdateApp { udid, app_path } => {
+                if self.install_running() {
+                    return Task::done(Message::ShowBanner(components::Banner::info(
+                        t!("install_busy").to_string(),
+                    )));
+                }
+                Task::perform(general::pick_package(), move |file| {
+                    Message::UpdateFilePicked {
+                        udid,
+                        app_path,
+                        file,
+                    }
+                })
+            }
+            Message::UpdateFilePicked {
+                udid,
+                app_path,
+                file,
+            } => {
+                let Some(file) = file else {
+                    return Task::none();
+                };
+                subscriptions::run_in_background(
+                    move || async move {
+                        plume_utils::Package::new(file).map_err(|e| e.to_string())
+                    },
+                    move |package| Message::UpdatePackageLoaded {
+                        udid,
+                        app_path,
+                        package,
+                    },
+                )
+            }
+            Message::UpdatePackageLoaded {
+                udid,
+                app_path,
+                package,
+            } => {
+                let package = match package {
+                    Ok(package) => package,
+                    Err(reason) => {
+                        return Task::done(Message::ShowBanner(components::Banner::error(
+                            t!("home_invalid_file", reason = reason).to_string(),
+                        )));
+                    }
+                };
+                let store = Self::init_account_store_sync();
+                let target = store.get_refresh_device(&udid).and_then(|device| {
+                    let app = device
+                        .apps
+                        .iter()
+                        .find(|app| app.path.to_string_lossy() == app_path)?;
+                    let target = package::UpdateTarget {
+                        udid: udid.clone(),
+                        bundle_id: app.bundle_id.clone()?,
+                        account: device.account_for(app).to_string(),
+                    };
+                    Some((target, app.options.clone()))
+                });
+                // The app may have been forgotten, or an install started, in the meantime.
+                let Some((target, saved)) = target.filter(|_| !self.install_running()) else {
+                    package.remove_package_stage();
+                    return Task::none();
+                };
+                self.navigate_to_screen(ImpactorScreenType::Main);
+                let mut options = SignerOptions::default();
+                package.load_into_signer_options(&mut options);
+                let mut installer = package::PackageScreen::new(Some(package), options);
+                if let Some(saved) = saved {
+                    installer.restore_options(&saved);
+                }
+                installer.set_update_target(target);
+                self.current_screen = ImpactorScreen::Installer(installer);
+                Task::none()
             }
             Message::RefreshAllNow => {
                 self.account_store = Some(Self::init_account_store_sync());
@@ -1565,13 +1661,11 @@ impl Impactor {
     }
 
     pub fn view(&self, window_id: window::Id) -> Element<'_, Message> {
-        let has_device = self.selected_device.is_some();
-
         let base: Element<'_, Message> =
             if matches!(self.current_screen, ImpactorScreen::Onboarding(_)) {
                 // Onboarding keeps its full-window layout without the sidebar; the
                 // spacer keeps its content below the macOS traffic lights.
-                let screen_content = self.view_current_screen(has_device);
+                let screen_content = self.view_current_screen();
                 container(
                     column!(container(text("")).width(Fill).height(28.0), screen_content,)
                         .spacing(appearance::THEME_PADDING),
@@ -1589,7 +1683,7 @@ impl Impactor {
                 if let Some(banner) = &self.banner {
                     content_children.push(components::banner_view(banner, Message::DismissBanner));
                 }
-                content_children.push(self.view_current_screen(has_device));
+                content_children.push(self.view_current_screen());
 
                 let content =
                     container(column(content_children).spacing(appearance::THEME_PADDING))
@@ -1637,7 +1731,7 @@ impl Impactor {
         }
     }
 
-    fn view_current_screen(&self, has_device: bool) -> Element<'_, Message> {
+    fn view_current_screen(&self) -> Element<'_, Message> {
         match &self.current_screen {
             ImpactorScreen::Main(screen) => {
                 let device_name = self.selected_device.as_ref().map(|d| d.name.clone());
@@ -1665,12 +1759,12 @@ impl Impactor {
                     self.exporting_p12,
                 )
                 .map(Message::SettingsScreen),
-            ImpactorScreen::Installer(screen) => screen
-                .view(
-                    has_device,
-                    self.selected_device.as_ref().map(|d| d.name.clone()),
-                )
-                .map(Message::InstallerScreen),
+            ImpactorScreen::Installer(screen) => {
+                let device = self.installer_device(screen);
+                screen
+                    .view(device.is_some(), device.map(|d| d.name.clone()))
+                    .map(Message::InstallerScreen)
+            }
             ImpactorScreen::Progress(screen) => screen.view().map(Message::ProgressScreen),
             ImpactorScreen::Onboarding(screen) => screen
                 .view(self.selected_device.as_ref())
@@ -1966,6 +2060,25 @@ impl Impactor {
         }
     }
 
+    /// The device an install goes to: the one with the app when updating it.
+    fn installer_device(&self, installer: &package::PackageScreen) -> Option<&Device> {
+        match &installer.update_target {
+            Some(target) => self.best_connection(&target.udid),
+            None => self.selected_device.as_ref(),
+        }
+    }
+
+    fn installer_account<'a>(
+        store: &'a Option<AccountStore>,
+        installer: &package::PackageScreen,
+    ) -> Option<&'a plume_store::GsaAccount> {
+        let store = store.as_ref()?;
+        match &installer.update_target {
+            Some(target) => store.get_account(&target.account),
+            None => store.selected_account(),
+        }
+    }
+
     fn install_running(&self) -> bool {
         matches!(&self.current_screen, ImpactorScreen::Progress(p) if p.is_installing)
             || self
@@ -1989,14 +2102,22 @@ impl Impactor {
                 return Task::none();
             };
 
-            let device = self.selected_device.clone();
+            let device = self.installer_device(installer).cloned();
             let options = installer.options.clone();
-            let account = self
-                .account_store
-                .as_ref()
-                .and_then(|s| s.selected_account().cloned());
+            let account = Self::installer_account(&self.account_store, installer).cloned();
 
-            use plume_utils::{PlistInfoTrait, SignerInstallMode, SignerMode};
+            // An update belongs to one installed app; it says nothing about new installs.
+            if installer.update_target.is_none()
+                && let Some(bundle_id) = package.get_bundle_identifier()
+            {
+                let mut store = Self::init_account_store_sync();
+                if let Err(e) = store.set_preset_sync(&bundle_id, installer.options_to_save()) {
+                    log::error!("Failed to remember the options of {bundle_id}: {e}");
+                }
+                self.account_store = Some(store);
+            }
+
+            use plume_utils::{SignerInstallMode, SignerMode};
             let ctx = progress::ProgressContext {
                 app_name: package.get_name().unwrap_or_else(|| "App".to_string()),
                 device_name: device.as_ref().map(|d| d.name.clone()),

@@ -640,6 +640,17 @@ fn signer_options(app: &plume_store::RefreshApp) -> SignerOptions {
     }
 }
 
+/// Stops refreshing an app that was removed from the device or replaced.
+pub fn forget_app(udid: &str, bundle_id: &str) -> Result<(), plume_core::Error> {
+    let mut store = AccountStore::load_sync(&Some(get_data_path().join("accounts.json")))?;
+    if let Some(copy) = store.remove_refresh_app_sync(udid, bundle_id)?
+        && copy.starts_with(get_data_path().join("refresh_store"))
+    {
+        std::fs::remove_dir_all(copy).ok();
+    }
+    Ok(())
+}
+
 /// Removes an account, the refreshes it signed, and their stored app copies.
 pub fn remove_account(store: &mut AccountStore, email: &str) -> Result<(), plume_core::Error> {
     let refresh_store = get_data_path().join("refresh_store");

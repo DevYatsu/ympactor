@@ -5662,6 +5662,7 @@ version = "1.0.0"
 dependencies = [
  "chrono",
  "plume_core",
+ "plume_utils",
  "serde",
  "serde_json",
  "tokio",
@@ -5680,6 +5681,8 @@ dependencies = [
  "log",
  "plist",
  "plume_core",
+ "serde",
+ "serde_json",
  "thiserror 2.0.18",
  "tokio",
  "uuid",

@@ -12,6 +12,7 @@ idevice.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 plist.workspace = true
+serde.workspace = true
 tokio.workspace = true
 futures.workspace = true
 log.workspace = true
@@ -21,3 +22,6 @@ zip.workspace = true
 flate2.workspace = true
 plume_core = { path = "../plume_core", features = ["tweaks"] }
 decompress = { path = "../../3rdparty/decompress" }
+
+[dev-dependencies]
+serde_json.workspace = true

@@ -32,6 +32,15 @@ pub struct GeneralScreen {
     pub loading: bool,
 }
 
+pub async fn pick_package() -> Option<std::path::PathBuf> {
+    rfd::AsyncFileDialog::new()
+        .add_filter(t!("ipa"), &["ipa", "tipa"])
+        .set_title(t!("select_ipa"))
+        .pick_file()
+        .await
+        .map(|file| file.path().to_path_buf())
+}
+
 impl GeneralScreen {
     pub fn new() -> Self {
         Self::default()
@@ -49,17 +58,7 @@ impl GeneralScreen {
                 Task::none()
             }
             Message::OpenFileDialog => {
-                Task::perform(
-                    async {
-                        rfd::AsyncFileDialog::new()
-                            .add_filter(t!("ipa"), &["ipa", "tipa"])
-                            .set_title(t!("select_ipa"))
-                            .pick_file()
-                            .await
-                            .map(|file| file.path().to_path_buf())
-                    },
-                    Message::FileSelected,
-                )
+                Task::perform(pick_package(), Message::FileSelected)
             }
             Message::FileSelected(path) => {
                 match path {

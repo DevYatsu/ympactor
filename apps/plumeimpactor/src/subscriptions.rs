@@ -384,6 +384,8 @@ pub(crate) async fn run_installation(
 
     let package_file: Bundle;
     let mut certificate_serial = None;
+    // Signing fills in the bundle ID; keep the options as the user chose them too.
+    let requested_options = options;
     let mut options = options.clone();
     let send_step = |step: InstallStep, percent: i32| {
         let _ = tx.send(InstallEvent::Step(step, percent));
@@ -613,7 +615,7 @@ pub(crate) async fn run_installation(
             &copy_path,
             dev,
             account,
-            options.embedding.single_profile,
+            requested_options,
             certificate_serial,
         )
         .await;
@@ -621,6 +623,12 @@ pub(crate) async fn run_installation(
             tokio::fs::remove_dir_all(&copy_path).await.ok();
         }
         saved?;
+    } else if matches!(outcome, InstallOutcome::Installed)
+        && let (Some(dev), Some(bundle_id)) = (device, package_file.get_bundle_identifier())
+        // A refresh would put the version installed before this one back.
+        && let Err(e) = crate::refresh::forget_app(&dev.udid, &bundle_id)
+    {
+        log::warn!("Failed to forget the previous version: {e}");
     }
 
     Ok(outcome)
@@ -632,7 +640,7 @@ async fn save_for_refresh(
     copy_path: &std::path::Path,
     dev: &Device,
     account: &plume_store::GsaAccount,
-    single_profile: bool,
+    options: &plume_utils::SignerOptions,
     certificate_serial: Option<String>,
 ) -> Result<(), String> {
     use plume_core::MobileProvision;
@@ -661,8 +669,9 @@ async fn save_for_refresh(
         next_attempt: None,
         enabled: true,
         account: Some(account.email().clone()),
-        single_profile,
+        single_profile: options.embedding.single_profile,
         certificate_serial,
+        options: Some(options.clone()),
     };
 
     // Load from disk now: the refresh daemon may have written during the install.

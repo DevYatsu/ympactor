@@ -1,7 +1,11 @@
 use std::path::PathBuf;
 
-/// Settings for the signer process.
-#[derive(Clone, Debug)]
+use serde::{Deserialize, Serialize};
+
+/// Settings for the signer process. Saved ones describe how to sign an app again, so they
+/// leave out what depends on the package or on a single install.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SignerOptions {
     /// Custom app name override.
     pub custom_name: Option<String>,
@@ -19,13 +23,19 @@ pub struct SignerOptions {
     /// Mode.
     pub mode: SignerMode,
     /// Installation mode.
+    #[serde(skip)]
     pub install_mode: SignerInstallMode,
     /// Tweaks to apply before signing.
     pub tweaks: Option<Vec<PathBuf>>,
     /// App type.
+    #[serde(skip, default = "default_app")]
     pub app: SignerApp,
     /// Apply autorefresh
     pub refresh: bool,
+}
+
+fn default_app() -> SignerApp {
+    SignerApp::Default
 }
 
 impl Default for SignerOptions {
@@ -63,9 +73,28 @@ impl SignerOptions {
 
         settings
     }
+
+    /// Takes over saved options, except the files that are gone, which are returned.
+    pub fn restore(&mut self, saved: &SignerOptions) -> Vec<PathBuf> {
+        *self = SignerOptions {
+            app: self.app,
+            install_mode: self.install_mode,
+            ..saved.clone()
+        };
+
+        let mut missing = Vec::new();
+        for file in [&mut self.custom_icon, &mut self.custom_entitlements] {
+            missing.extend(file.take_if(|path| !path.exists()));
+        }
+        if let Some(tweaks) = &mut self.tweaks {
+            missing.extend(tweaks.extract_if(.., |path| !path.exists()));
+        }
+        missing
+    }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SignerFeatures {
     pub support_minimum_os_version: bool,
     pub support_file_sharing: bool,
@@ -80,7 +109,8 @@ pub struct SignerFeatures {
 }
 
 /// Embedding options.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SignerEmbedding {
     pub single_profile: bool,
 }
@@ -103,7 +133,7 @@ impl std::fmt::Display for SignerInstallMode {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[derive(Default)]
 pub enum SignerMode {
     #[default]
@@ -301,6 +331,34 @@ impl SignerApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_options_come_back_without_the_files_that_are_gone() {
+        let kept = std::env::temp_dir();
+        let gone = kept.join("plume_missing_tweak.dylib");
+        let mut saved = SignerOptions {
+            custom_name: Some("Name".into()),
+            custom_icon: Some(gone.clone()),
+            tweaks: Some(vec![kept.clone(), gone.clone()]),
+            app: SignerApp::Feather,
+            install_mode: SignerInstallMode::Export,
+            ..Default::default()
+        };
+        saved.features.remove_extensions = true;
+        let json = serde_json::to_string(&saved).unwrap();
+
+        let mut options = SignerOptions::new_for_app(SignerApp::SideStore);
+        let missing = options.restore(&serde_json::from_str(&json).unwrap());
+
+        assert_eq!(missing, [gone.clone(), gone]);
+        assert_eq!(options.tweaks, Some(vec![kept]));
+        assert_eq!(options.custom_icon, None);
+        assert_eq!(options.custom_name.as_deref(), Some("Name"));
+        assert!(options.features.remove_extensions);
+        // These belong to the package and the install, not to the saved options.
+        assert_eq!(options.app, SignerApp::SideStore);
+        assert_eq!(options.install_mode, SignerInstallMode::Install);
+    }
 
     #[test]
     fn known_app_names_match_after_normalization() {
