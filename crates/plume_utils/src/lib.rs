@@ -2,6 +2,7 @@
 
 mod bundle;
 mod cgbi;
+mod developer;
 mod device;
 mod options;
 mod package;
@@ -11,6 +12,7 @@ mod tweak;
 use std::path::Path;
 
 pub use bundle::{Bundle, BundleType}; // Bundle helper
+pub use developer::{DeveloperImage, DeveloperStatus}; // Developer tools
 pub use device::{Device, InstalledApp, device_labels, get_device_for_id, install_app_mac}; // Device helper
 pub use options::{
     SignerApp, // Supported app types

@@ -1,5 +1,6 @@
 pub(crate) mod apps;
 pub(crate) mod components;
+mod developer;
 pub(crate) mod general;
 pub(crate) mod install_error;
 pub(crate) mod login;

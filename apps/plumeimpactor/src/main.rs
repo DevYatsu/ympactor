@@ -11,6 +11,7 @@ use single_instance::SingleInstance;
 mod appearance;
 mod certificate_reset;
 mod defaults;
+mod developer_image;
 mod http;
 mod macos_app;
 mod refresh;

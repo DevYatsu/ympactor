@@ -54,6 +54,8 @@ pub struct InstalledApp {
     pub version: Option<String>,
     /// The app and its data, in bytes.
     pub size: Option<u64>,
+    /// Signed for development, so a debugger may attach to it.
+    pub debuggable: bool,
 }
 
 impl InstalledApp {
@@ -70,6 +72,12 @@ impl InstalledApp {
             name: get_app_name_from_info(info).unwrap_or_else(|| bundle_id.clone()),
             version: string("CFBundleShortVersionString"),
             size,
+            debuggable: dict
+                .get("Entitlements")
+                .and_then(Value::as_dictionary)
+                .and_then(|entitlements| entitlements.get("get-task-allow"))
+                .and_then(Value::as_boolean)
+                .unwrap_or(false),
             bundle_id,
         })
     }
@@ -144,6 +152,7 @@ impl Device {
             "CFBundleShortVersionString",
             "StaticDiskUsage",
             "DynamicDiskUsage",
+            "Entitlements",
         ];
         let options = plist::Dictionary::from_iter([
             ("ApplicationType", Value::from("User")),
@@ -172,7 +181,7 @@ impl Device {
         Ok(())
     }
 
-    fn provider(&self, label: &str) -> Result<UsbmuxdProvider, Error> {
+    pub(crate) fn provider(&self, label: &str) -> Result<UsbmuxdProvider, Error> {
         let device = self
             .usbmuxd_device
             .as_ref()
