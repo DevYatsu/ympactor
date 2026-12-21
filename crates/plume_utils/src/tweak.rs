@@ -16,6 +16,12 @@ pub struct Tweak {
     stage_dir: PathBuf,
 }
 
+impl Drop for Tweak {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.stage_dir).ok();
+    }
+}
+
 impl Tweak {
     pub async fn install_ellekit(app_bundle: &Bundle) -> Result<(), Error> {
         let stage_dir = env::temp_dir().join(format!("plume_ellekit_{}", Uuid::new_v4()));
@@ -24,12 +30,14 @@ impl Tweak {
         let deb_path = stage_dir.join("ellekit.deb");
         tokio::fs::write(&deb_path, ELLEKIT_BYTES).await?;
 
-        let tweak = Tweak::new(&deb_path, app_bundle).await?;
-        tweak.install_deb().await?;
+        let result = match Tweak::new(&deb_path, app_bundle).await {
+            Ok(tweak) => tweak.install_deb().await,
+            Err(e) => Err(e),
+        };
 
         tokio::fs::remove_dir_all(&stage_dir).await.ok();
 
-        Ok(())
+        result
     }
 
     pub async fn new<P: AsRef<Path>>(tweak_path: P, app_bundle: &Bundle) -> Result<Self, Error> {
@@ -81,8 +89,6 @@ impl Tweak {
             self.install_dylib(&self.path).await?;
         }
 
-        tokio::fs::remove_dir_all(&self.stage_dir).await.ok();
-
         Ok(())
     }
 
@@ -115,11 +121,13 @@ impl Tweak {
         .and_then(|r| r.ok())
         .ok_or_else(|| Error::TweakExtractionFailed("Failed to extract .ar archive".to_string()))?;
 
+        let mut extracted = false;
         for archive_name in [
             "data.tar.lzma",
             "data.tar.gz",
             "data.tar.xz",
             "data.tar.bz2",
+            "data.tar.zst",
             "data.tar",
         ] {
             let data_path = ar_extract_dir.join(archive_name);
@@ -147,8 +155,15 @@ impl Tweak {
                     Error::TweakExtractionFailed(format!("Failed to extract data.tar: {}", e))
                 })?;
 
+                extracted = true;
                 break;
             }
+        }
+
+        if !extracted {
+            return Err(Error::TweakExtractionFailed(
+                "No supported data archive found in the .deb".to_string(),
+            ));
         }
 
         self.scan_and_install(&extract_dir).await
