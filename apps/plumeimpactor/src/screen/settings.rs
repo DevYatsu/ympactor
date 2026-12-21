@@ -24,6 +24,15 @@ impl std::fmt::Display for Team {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum UpdateStatus {
+    #[default]
+    Unknown,
+    Checking,
+    UpToDate,
+    Available(crate::updates::Release),
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     ShowLogin,
@@ -36,7 +45,8 @@ pub enum Message {
     ToggleAutoStart(bool),
     SelectLocale(Option<String>),
     ResetAnisetteData,
-    OpenLink(&'static str),
+    OpenLink(std::borrow::Cow<'static, str>),
+    CheckForUpdates,
     LoadAssets,
     AssetsLoaded(Result<SigningAssets, String>),
     RemoveAsset(Removal),
@@ -123,7 +133,7 @@ impl SettingsScreen {
             Message::SelectLocale(_) => Task::none(),
             Message::ResetAnisetteData => Task::none(),
             Message::OpenLink(url) => {
-                let _ = open::that(url);
+                let _ = open::that(url.as_ref());
                 Task::none()
             }
             _ => Task::none(),
@@ -135,6 +145,7 @@ impl SettingsScreen {
         account_store: &'a Option<AccountStore>,
         selected_locale: &'a Option<String>,
         exporting_p12: bool,
+        updates: &'a UpdateStatus,
     ) -> Element<'a, Message> {
         let Some(store) = account_store else {
             return components::page(
@@ -172,7 +183,7 @@ impl SettingsScreen {
         ));
         body = body.push(self.view_app_section(selected_locale));
         body = body.push(self.view_troubleshooting_section());
-        body = body.push(self.view_about_section());
+        body = body.push(self.view_about_section(updates));
 
         components::page(
             t!("nav_settings").to_string(),
@@ -398,18 +409,36 @@ impl SettingsScreen {
         )
     }
 
-    fn view_about_section(&self) -> Element<'_, Message> {
+    fn view_about_section<'a>(&'a self, updates: &'a UpdateStatus) -> Element<'a, Message> {
         let version = env!("CARGO_PKG_VERSION");
 
         let version_row = components::list_row(
             None,
             t!("settings_version").to_string(),
-            Some(version.to_string()),
-            None,
+            Some(match updates {
+                UpdateStatus::Available(release) => format!(
+                    "{version} · {}",
+                    t!("update_available", version = release.version.clone())
+                ),
+                UpdateStatus::UpToDate => format!("{version} · {}", t!("update_none")),
+                UpdateStatus::Unknown | UpdateStatus::Checking => version.to_string(),
+            }),
+            Some(match updates {
+                UpdateStatus::Available(release) => button(text(t!("update_download")))
+                    .on_press(Message::OpenLink(release.url.clone().into()))
+                    .style(appearance::p_button)
+                    .into(),
+                _ => button(text(t!("update_check")))
+                    .on_press_maybe(
+                        (*updates != UpdateStatus::Checking).then_some(Message::CheckForUpdates),
+                    )
+                    .style(appearance::s_button)
+                    .into(),
+            }),
         );
 
         let github_btn = button(text(t!("settings_github_link")))
-            .on_press(Message::OpenLink("https://github.com/DevYatsu/ympactor"))
+            .on_press(Message::OpenLink("https://github.com/DevYatsu/ympactor".into()))
             .style(appearance::s_button);
 
         let github_row = components::list_row(

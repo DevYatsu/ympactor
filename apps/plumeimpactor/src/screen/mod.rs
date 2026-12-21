@@ -115,6 +115,11 @@ pub enum Message {
     Quit,
 
     SystemThemeChanged(iced::theme::Mode),
+    UpdateChecked {
+        /// The user asked for the check, so they want to hear about failures too.
+        is_manual: bool,
+        result: Result<Option<crate::updates::Release>, String>,
+    },
 
     // Login sheet
     Login(login::Message),
@@ -187,6 +192,8 @@ pub struct Impactor {
     pending_confirm: Option<PendingConfirm>,
     exporting_p12: bool,
     theme: appearance::PlumeTheme,
+    updates: settings::UpdateStatus,
+    last_update_check: std::time::Instant,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -254,10 +261,13 @@ impl Impactor {
                 pending_confirm: None,
                 exporting_p12: false,
                 theme: appearance::PlumeTheme::default(),
+                updates: settings::UpdateStatus::default(),
+                last_update_check: std::time::Instant::now(),
             },
             Task::batch([
                 open_task,
                 iced::system::theme().map(Message::SystemThemeChanged),
+                Self::check_for_updates(false),
             ]),
         )
     }
@@ -409,6 +419,12 @@ impl Impactor {
         }
     }
 
+    fn check_for_updates(is_manual: bool) -> Task<Message> {
+        subscriptions::run_in_background(crate::updates::check, move |result| {
+            Message::UpdateChecked { is_manual, result }
+        })
+    }
+
     pub fn theme(&self) -> Theme {
         self.theme.to_iced_theme()
     }
@@ -419,6 +435,33 @@ impl Impactor {
                 self.theme = appearance::PlumeTheme::from_mode(mode);
                 Task::none()
             }
+            Message::UpdateChecked { is_manual, result } => match result {
+                Ok(Some(release)) => {
+                    let status = settings::UpdateStatus::Available(release.clone());
+                    let is_news = self.updates != status;
+                    self.updates = status;
+                    if is_manual || !is_news {
+                        return Task::none();
+                    }
+                    Task::done(Message::ShowBanner(components::Banner::info(
+                        t!("update_banner", version = release.version).to_string(),
+                    )))
+                }
+                Ok(None) => {
+                    self.updates = settings::UpdateStatus::UpToDate;
+                    Task::none()
+                }
+                Err(e) => {
+                    log::warn!("Failed to check for updates: {e}");
+                    if !is_manual {
+                        return Task::none();
+                    }
+                    self.updates = settings::UpdateStatus::Unknown;
+                    Task::done(Message::ShowBanner(components::Banner::error(
+                        t!("update_failed", error = e).to_string(),
+                    )))
+                }
+            },
             Message::ComboBoxSelected(value) => {
                 self.selected_device = self
                     .labeled_devices()
@@ -1139,6 +1182,10 @@ impl Impactor {
                                 }
                             Task::none()
                         }
+                        settings::Message::CheckForUpdates => {
+                            self.updates = settings::UpdateStatus::Checking;
+                            Self::check_for_updates(true)
+                        }
                         settings::Message::LoadAssets => {
                             let Some(account) = self
                                 .account_store
@@ -1416,6 +1463,9 @@ impl Impactor {
                 Task::none()
             }
             Message::UpdateTrayMenu => {
+                const UPDATE_CHECK_INTERVAL: std::time::Duration =
+                    std::time::Duration::from_secs(24 * 60 * 60);
+
                 self.account_store = Some(Self::init_account_store_sync());
 
                 if let Some(store) = &self.account_store {
@@ -1429,6 +1479,11 @@ impl Impactor {
                             self.tray = Some(new_tray);
                         }
                     }
+                }
+                // The app can stay in the tray for weeks.
+                if self.last_update_check.elapsed() > UPDATE_CHECK_INTERVAL {
+                    self.last_update_check = std::time::Instant::now();
+                    return Self::check_for_updates(false);
                 }
                 Task::none()
             }
@@ -1757,6 +1812,7 @@ impl Impactor {
                     &self.account_store,
                     &self.selected_locale,
                     self.exporting_p12,
+                    &self.updates,
                 )
                 .map(Message::SettingsScreen),
             ImpactorScreen::Installer(screen) => {
@@ -1821,7 +1877,7 @@ impl Impactor {
                 appearance::GEAR,
                 t!("nav_settings").to_string(),
                 settings_selected,
-                None,
+                matches!(self.updates, settings::UpdateStatus::Available(_)).then_some(1),
                 nav_msg(ImpactorScreenType::Settings),
             ),
         ]

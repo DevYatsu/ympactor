@@ -11,6 +11,7 @@ use single_instance::SingleInstance;
 mod appearance;
 mod certificate_reset;
 mod defaults;
+mod http;
 mod macos_app;
 mod refresh;
 mod relaunch;
@@ -19,6 +20,7 @@ mod signing_assets;
 mod startup;
 mod subscriptions;
 mod tray;
+mod updates;
 
 // Internal identifier: single-instance lock name and auto-start entry name.
 // Stays "Impactor" so existing installs keep their lock and auto-start entries.
