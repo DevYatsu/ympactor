@@ -1890,7 +1890,7 @@ impl Impactor {
     }
 
     fn cleanup_package_stage(installer: &package::PackageScreen) {
-        if std::env::var("PLUME_DELETE_AFTER_FINISHED").is_ok() {
+        if !plume_utils::delete_after_finished() {
             return;
         }
         if let Some(package) = installer.selected_package.clone() {

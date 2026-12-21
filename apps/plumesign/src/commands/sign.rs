@@ -4,7 +4,7 @@ use anyhow::Result;
 use clap::Args;
 
 use plume_core::{CertificateIdentity, MobileProvision};
-use plume_utils::{Bundle, Package, Signer, SignerMode, SignerOptions};
+use plume_utils::{Bundle, Package, Signer, SignerMode, SignerOptions, delete_after_finished};
 
 use crate::{
     commands::{
@@ -177,12 +177,12 @@ pub async fn execute(args: SignArgs) -> Result<()> {
             let archived_path = pkg.get_archive_based_on_path(&bundle.bundle_dir())?;
             tokio::fs::copy(&archived_path, &output_path).await?;
             log::info!("Saved signed package to: {}", output_path.display());
-            if std::env::var("PLUME_DELETE_AFTER_FINISHED").is_err() {
+            if delete_after_finished() {
                 pkg.remove_package_stage();
             }
         } else {
             log::info!("Signed .ipa successfully (not archived, use -o to save)");
-            if std::env::var("PLUME_DELETE_AFTER_FINISHED").is_err() {
+            if delete_after_finished() {
                 pkg.remove_package_stage();
             }
         }

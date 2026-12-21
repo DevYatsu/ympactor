@@ -206,6 +206,20 @@ impl Package {
     }
 }
 
+/// Whether temporary package files are deleted once they are no longer needed. They are,
+/// unless `PLUME_DELETE_AFTER_FINISHED` is set to 0, false, no or off.
+pub fn delete_after_finished() -> bool {
+    is_enabled(env::var("PLUME_DELETE_AFTER_FINISHED").ok().as_deref())
+}
+
+fn is_enabled(value: Option<&str>) -> bool {
+    !value.is_some_and(|value| {
+        ["0", "false", "no", "off"]
+            .iter()
+            .any(|off| value.trim().eq_ignore_ascii_case(off))
+    })
+}
+
 // TODO: make bundle and package share a common trait for plist info access
 macro_rules! get_plist_dict_value {
     ($self:ident, $key:expr) => {{
@@ -415,6 +429,19 @@ mod tests {
 
         package.remove_package_stage();
         fs::remove_file(ipa).unwrap();
+    }
+
+    #[test]
+    fn temporary_files_are_kept_only_when_deletion_is_turned_off() {
+        for (value, expected) in [
+            (None, true),
+            (Some("1"), true),
+            (Some("true"), true),
+            (Some("0"), false),
+            (Some("False"), false),
+        ] {
+            assert_eq!(is_enabled(value), expected, "{value:?}");
+        }
     }
 
     #[test]
