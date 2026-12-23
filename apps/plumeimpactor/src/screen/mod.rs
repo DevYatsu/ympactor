@@ -15,6 +15,7 @@ pub(crate) mod settings;
 mod signing_assets;
 mod sources;
 mod utilties;
+mod welcome;
 
 use std::collections::VecDeque;
 
@@ -2088,6 +2089,8 @@ impl Impactor {
             ImpactorScreen::Progress(progress) if progress.is_moving() => {
                 window::frames().map(|_| Message::ProgressScreen(progress::Message::Frame))
             }
+            ImpactorScreen::Onboarding(onboarding) if onboarding.is_moving() => window::frames()
+                .map(|now| Message::OnboardingScreen(onboarding::Message::Frame(now))),
             _ => Subscription::none(),
         };
 

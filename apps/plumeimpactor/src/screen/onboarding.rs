@@ -1,4 +1,6 @@
-use iced::widget::{button, column, container, row, text};
+use std::time::Instant;
+
+use iced::widget::{button, column, container, image, row, text};
 use iced::{Alignment, Element, Fill, Task};
 use plume_utils::Device;
 use rust_i18n::t;
@@ -7,6 +9,7 @@ use crate::appearance;
 use crate::screen::components;
 use crate::screen::login;
 use crate::screen::settings;
+use crate::screen::{package, welcome};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
@@ -18,6 +21,8 @@ pub enum Step {
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    /// Moves the scene of the first page.
+    Frame(Instant),
     GetStarted,
     /// Handled by the root, which owns the reset confirmation dialog.
     ResetAnisette,
@@ -34,6 +39,9 @@ pub enum Message {
 
 pub struct OnboardingScreen {
     step: Step,
+    logo: Option<image::Handle>,
+    scene_start: Option<Instant>,
+    scene_seconds: f32,
     login_form: login::LoginForm,
     teams: Vec<settings::Team>,
     teams_loading: bool,
@@ -47,6 +55,11 @@ impl OnboardingScreen {
     pub fn new() -> Self {
         Self {
             step: Step::Welcome,
+            logo: package::icon_handle_from_bytes(include_bytes!(
+                "../../../../package/linux/icons/hicolor/256x256/apps/dev.khcrysalis.PlumeImpactor.png"
+            )),
+            scene_start: None,
+            scene_seconds: 0.0,
             login_form: login::LoginForm::new(),
             teams: Vec::new(),
             teams_loading: false,
@@ -57,8 +70,18 @@ impl OnboardingScreen {
         }
     }
 
+    /// Whether the scene of the first page still plays.
+    pub fn is_moving(&self) -> bool {
+        self.step == Step::Welcome && self.scene_seconds < welcome::SECONDS
+    }
+
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::Frame(now) => {
+                let start = *self.scene_start.get_or_insert(now);
+                self.scene_seconds = now.duration_since(start).as_secs_f32();
+                Task::none()
+            }
             Message::ResetAnisette => Task::none(),
             Message::GetStarted => {
                 self.step = Step::SignIn;
@@ -130,37 +153,26 @@ impl OnboardingScreen {
     }
 
     pub fn view(&self, device: Option<&Device>) -> Element<'_, Message> {
-        let step_indicator = match self.step {
-            Step::Welcome => None,
-            Step::SignIn => Some(1),
-            Step::Team => Some(2),
-            Step::Device => Some(3),
+        let (n, step_content) = match self.step {
+            Step::Welcome => return self.view_welcome(),
+            Step::SignIn => (1, self.view_signin()),
+            Step::Team => (2, self.view_team()),
+            Step::Device => (3, self.view_device(device)),
         };
 
-        let step_content = match self.step {
-            Step::Welcome => self.view_welcome(),
-            Step::SignIn => self.view_signin(),
-            Step::Team => self.view_team(),
-            Step::Device => self.view_device(device),
-        };
-
-        let mut card_content = column![].spacing(appearance::SPACE_L);
-
-        if let Some(n) = step_indicator {
-            card_content = card_content.push(
-                container(
-                    text(t!("onboarding_step_indicator", current = n, total = 3))
-                        .size(appearance::FONT_CAPTION)
-                        .style(|theme: &iced::Theme| text::Style {
-                            color: Some(appearance::muted_text(theme)),
-                        }),
-                )
-                .width(Fill)
-                .align_x(Alignment::Center),
-            );
-        }
-
-        card_content = card_content.push(step_content);
+        let card_content = column![
+            container(
+                text(t!("onboarding_step_indicator", current = n, total = 3))
+                    .size(appearance::FONT_CAPTION)
+                    .style(|theme: &iced::Theme| text::Style {
+                        color: Some(appearance::muted_text(theme)),
+                    }),
+            )
+            .width(Fill)
+            .align_x(Alignment::Center),
+            step_content,
+        ]
+        .spacing(appearance::SPACE_L);
 
         let card = components::card(card_content.into());
 
@@ -174,25 +186,80 @@ impl OnboardingScreen {
     }
 
     fn view_welcome(&self) -> Element<'_, Message> {
-        let heading = text(t!("onboarding_app_name"))
-            .font(appearance::bold_font())
-            .size(appearance::FONT_TITLE);
+        let muted = |theme: &iced::Theme| text::Style {
+            color: Some(appearance::muted_text(theme)),
+        };
 
-        let paragraphs = column![
-            text(t!("onboarding_welcome_what")),
-            text(t!("onboarding_welcome_why")),
-            text(t!("onboarding_welcome_expiry")),
+        let heading = column![
+            text(t!("onboarding_app_name"))
+                .font(appearance::bold_font())
+                .size(28),
+            text(t!("onboarding_welcome_what"))
+                .size(appearance::FONT_SUBHEAD)
+                .style(muted),
         ]
-        .spacing(appearance::SPACE_M);
+        .spacing(appearance::SPACE_S)
+        .align_x(Alignment::Center);
 
-        let get_started = button(text(t!("onboarding_get_started")))
-            .on_press(Message::GetStarted)
-            .style(appearance::p_button);
+        let point = |number, title, body| {
+            column![
+                row![
+                    components::marker(number, |theme| theme.palette().primary, false),
+                    text(title).font(appearance::bold_font()),
+                ]
+                .spacing(appearance::SPACE_S)
+                .align_y(Alignment::Center),
+                text(body).size(appearance::FONT_CAPTION).style(muted),
+            ]
+            .spacing(appearance::SPACE_S)
+            .width(Fill)
+        };
+        let points = row![
+            point(
+                "1",
+                t!("onboarding_welcome_pick_title"),
+                t!("onboarding_welcome_pick"),
+            ),
+            point(
+                "2",
+                t!("onboarding_welcome_why_title"),
+                t!("onboarding_welcome_why"),
+            ),
+            point(
+                "3",
+                t!("onboarding_welcome_expiry_title"),
+                t!("onboarding_welcome_expiry"),
+            ),
+        ]
+        .spacing(appearance::SPACE_XL);
 
-        column![heading, paragraphs, get_started]
-            .spacing(appearance::SPACE_L)
+        let get_started = button(
+            text(t!("onboarding_get_started"))
+                .font(appearance::bold_font())
+                .size(appearance::FONT_SUBHEAD),
+        )
+        .on_press(Message::GetStarted)
+        .padding(
+            iced::Padding::ZERO
+                .vertical(appearance::SPACE_M)
+                .horizontal(appearance::SPACE_XL * 2.0),
+        )
+        .style(appearance::p_button);
+
+        container(
+            column![
+                welcome::view(self.logo.as_ref(), self.scene_seconds),
+                heading,
+                points,
+                get_started,
+            ]
+            .spacing(appearance::SPACE_XL)
             .align_x(Alignment::Center)
-            .into()
+            .max_width(appearance::CONTENT_MAX_WIDTH),
+        )
+        .padding(iced::Padding::ZERO.horizontal(appearance::SPACE_M))
+        .center(Fill)
+        .into()
     }
 
     fn view_signin(&self) -> Element<'_, Message> {
