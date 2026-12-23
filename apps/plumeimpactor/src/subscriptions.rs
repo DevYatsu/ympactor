@@ -9,7 +9,7 @@ use crate::{
     defaults::get_data_path,
     screen::{Message, general},
 };
-use plume_utils::{Bundle, Device, PlistInfoTrait};
+use plume_utils::{Bundle, Device, InstallProgress, PlistInfoTrait};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InstallStep {
@@ -22,6 +22,16 @@ pub(crate) enum InstallStep {
     Install,
     Export,
     SaveForRefresh,
+}
+
+impl InstallStep {
+    /// The step and the overall percentage while the app goes to the device.
+    pub(crate) fn of(progress: InstallProgress) -> (Self, i32) {
+        match progress {
+            InstallProgress::Sending(percent) => (Self::Send, 70 + percent * 15 / 100),
+            InstallProgress::Installing(percent) => (Self::Install, 85 + percent / 10),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -558,15 +568,13 @@ pub(crate) async fn run_installation(
 
                 if !dev.is_mac {
                     let tx_clone = tx.clone();
-                    dev.install_app(package_file.bundle_dir(), move |progress: i32| {
+                    dev.install_app(package_file.bundle_dir(), move |progress| {
                         let tx = tx_clone.clone();
                         // Some libraries expect this future to be processed.
                         // We ensure it sends and resolves immediately.
                         Box::pin(async move {
-                            let _ = tx.send(InstallEvent::Step(
-                                InstallStep::Install,
-                                70 + (progress / 5),
-                            ));
+                            let (step, percent) = InstallStep::of(progress);
+                            let _ = tx.send(InstallEvent::Step(step, percent));
                         })
                     })
                     .await

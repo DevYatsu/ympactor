@@ -12,14 +12,18 @@ use idevice::provider::{IdeviceProvider, UsbmuxdProvider};
 use idevice::remote_pairing::{RemotePairingClient, RpPairingFile};
 use idevice::rsd::RsdHandshake;
 use idevice::usbmuxd::{Connection, UsbmuxdAddr, UsbmuxdDevice};
-use idevice::utils::installation;
 use idevice::heartbeat::HeartbeatClient;
 use idevice::{Idevice, IdeviceError, IdeviceService, RemoteXpcClient};
 use plume_core::{MobileProvision, write_private};
 
 use crate::Error;
 use crate::options::SignerAppReal;
+use crate::package::zip_dir;
+use crate::upload::upload_file;
+use crate::{Bundle, PlistInfoTrait};
+use idevice::afc::AfcClient;
 use idevice::afc::opcode::AfcFopenMode;
+use idevice::amfi::AmfiClient;
 use idevice::house_arrest::HouseArrestClient;
 use idevice::usbmuxd::UsbmuxdConnection;
 use plist::Value;
@@ -27,6 +31,9 @@ use plist::Value;
 pub const CONNECTION_LABEL: &str = "plume_info";
 pub const INSTALLATION_LABEL: &str = "plume_install";
 pub const HOUSE_ARREST_LABEL: &str = "plume_house_arrest";
+/// Nearly as small as the default level, in two thirds of the time.
+const ARCHIVE_LEVEL: i64 = 2;
+const STAGING_DIR: &str = "PublicStaging";
 const NAME_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 const WIFI_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -85,6 +92,13 @@ pub struct Device {
     // On x86_64 macs, `is_mac` variable should never be true
     // since its only true if the device is added manually.
     pub is_mac: bool,
+}
+
+/// How far an install is, in percent of each phase.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum InstallProgress {
+    Sending(i32),
+    Installing(i32),
 }
 
 /// An app the user installed on a device.
@@ -422,24 +436,95 @@ impl Device {
         progress_callback: F,
     ) -> Result<(), Error>
     where
-        F: FnMut(i32) -> Fut + Send + Clone + 'static,
+        F: FnMut(InstallProgress) -> Fut + Send + Clone + 'static,
+        Fut: std::future::Future<Output = ()> + Send,
+    {
+        let archive =
+            std::env::temp_dir().join(format!("plume_upload_{}.ipa", uuid::Uuid::new_v4()));
+        let result = self
+            .install_archived(app_path, &archive, progress_callback)
+            .await;
+        tokio::fs::remove_file(&archive).await.ok();
+        result
+    }
+
+    /// Sends the app as one compressed file: an app can have thousands of files, and each of
+    /// them costs several round trips when sent on its own.
+    async fn install_archived<F, Fut>(
+        &self,
+        app_path: &Path,
+        archive: &Path,
+        progress_callback: F,
+    ) -> Result<(), Error>
+    where
+        F: FnMut(InstallProgress) -> Fut + Send + Clone + 'static,
         Fut: std::future::Future<Output = ()> + Send,
     {
         let provider = self.provider(INSTALLATION_LABEL)?;
+        let bundle_id = Bundle::new(app_path)?
+            .get_bundle_identifier()
+            .ok_or(Error::BundleInfoPlistMissing)?;
+        let app_name = app_path
+            .file_name()
+            .ok_or_else(|| Error::Other("Invalid app path".to_string()))?
+            .to_string_lossy()
+            .into_owned();
 
-        let callback = move |(progress, _): (u64, ())| {
+        let (from, to) = (app_path.to_path_buf(), archive.to_path_buf());
+        let name = format!("Payload/{app_name}");
+        tokio::task::spawn_blocking(move || zip_dir(&from, &name, &to, Some(ARCHIVE_LEVEL)))
+            .await
+            .map_err(|e| Error::Other(e.to_string()))??;
+
+        let mut afc = AfcClient::connect(&provider).await?;
+        afc.mk_dir(STAGING_DIR).await.ok();
+        let remote = format!("{STAGING_DIR}/{app_name}.ipa");
+        let mut on_sent = progress_callback.clone();
+        upload_file(&mut afc, archive, &remote, |percent| {
+            on_sent(InstallProgress::Sending(percent))
+        })
+        .await?;
+
+        let options = plist::Dictionary::from_iter([("CFBundleIdentifier", bundle_id)]);
+        let callback = move |(percent, _): (u64, ())| {
             let mut cb = progress_callback.clone();
-            async move {
-                cb(progress as i32).await;
-            }
+            async move { cb(InstallProgress::Installing(percent as i32)).await }
         };
+        let result = InstallationProxyClient::connect(&provider)
+            .await?
+            .upgrade_with_callback(remote.as_str(), Some(options.into()), callback, ())
+            .await;
+        // A new connection: the first one may have been closed while the app was installed.
+        if let Ok(mut afc) = AfcClient::connect(&provider).await {
+            afc.remove(remote).await.ok();
+        }
+        Ok(result?)
+    }
 
-        let state = ();
-
-        installation::install_package_with_callback(&provider, app_path, None, callback, state)
+    /// Whether the device still refuses to open the apps we install. The switch is hidden in
+    /// its settings until a computer asks for it, so this also makes it appear.
+    pub async fn needs_developer_mode(&self) -> Result<bool, Error> {
+        let provider = self.provider(CONNECTION_LABEL)?;
+        let mut lockdown = LockdownClient::connect(&provider).await?;
+        lockdown
+            .start_session(&provider.get_pairing_file().await?)
             .await?;
-
-        Ok(())
+        // Missing before iOS 16, which has no such mode.
+        let is_on = lockdown
+            .get_value(
+                Some("DeveloperModeStatus"),
+                Some("com.apple.security.mac.amfi"),
+            )
+            .await?
+            .as_boolean();
+        let is_off = is_on == Some(false);
+        if is_off {
+            AmfiClient::connect(&provider)
+                .await?
+                .reveal_developer_mode_option_in_ui()
+                .await?;
+        }
+        Ok(is_off)
     }
 }
 

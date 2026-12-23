@@ -556,8 +556,9 @@ impl RefreshDaemon {
         if !device.is_mac {
             let (udid, path) = (device.udid.clone(), app.path.clone());
             device
-                .install_app(&app.path, move |percent| {
-                    report(&udid, &path, InstallStep::Install, 70 + percent / 5);
+                .install_app(&app.path, move |progress| {
+                    let (step, percent) = InstallStep::of(progress);
+                    report(&udid, &path, step, percent);
                     async {}
                 })
                 .await

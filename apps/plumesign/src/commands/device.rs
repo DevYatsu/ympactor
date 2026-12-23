@@ -110,7 +110,7 @@ pub async fn install_app(device: &Device, app_path: &PathBuf) -> Result<()> {
     } else {
         device
             .install_app(app_path, |progress| async move {
-                log::info!("Installation progress: {}%", progress);
+                log::info!("Installation progress: {progress:?}");
             })
             .await?;
     }

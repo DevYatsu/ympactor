@@ -1,7 +1,7 @@
 use super::{Bundle, PlistInfoTrait};
 use crate::{Error, SignerApp, SignerOptions, cgbi};
 use plist::Dictionary;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::{env, fs, io::Read};
 use uuid::Uuid;
 use zip::ZipArchive;
@@ -152,62 +152,66 @@ impl Package {
 
     fn archive_package_bundle(self) -> Result<PathBuf, Error> {
         let zip_file_path = self.stage_dir.join("resigned.ipa");
-        let file = fs::File::create(&zip_file_path)?;
-        let mut zip = zip::ZipWriter::new(file);
-        let options = FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-
-        let payload_dir = self.stage_payload_dir;
-
-        fn add_dir_to_zip(
-            zip: &mut zip::ZipWriter<fs::File>,
-            path: &PathBuf,
-            prefix: &PathBuf,
-            options: &FileOptions<'_, zip::write::ExtendedFileOptions>,
-        ) -> Result<(), Error> {
-            for entry in fs::read_dir(path)? {
-                let entry = entry?;
-                let entry_path = entry.path();
-                let name = entry_path
-                    .strip_prefix(prefix)
-                    .map_err(|_| Error::PackageInfoPlistMissing)?
-                    .to_string_lossy()
-                    .replace('\\', "/");
-
-                let metadata = fs::symlink_metadata(&entry_path)?;
-                // Keep the executable bits: an exported IPA without them does not launch
-                // when installed by tools that trust the archive's modes.
-                #[cfg(unix)]
-                let options = {
-                    use std::os::unix::fs::PermissionsExt;
-                    &options
-                        .clone()
-                        .unix_permissions(metadata.permissions().mode() & 0o777)
-                };
-
-                if metadata.is_symlink() {
-                    let target = fs::read_link(&entry_path)?;
-                    zip.add_symlink(&name, target.to_string_lossy(), options.clone())?;
-                } else if entry_path.is_file() {
-                    zip.start_file(&name, options.clone())?;
-                    let mut f = fs::File::open(&entry_path)?;
-                    std::io::copy(&mut f, zip)?;
-                } else if entry_path.is_dir() {
-                    zip.add_directory(&name, options.clone())?;
-                    add_dir_to_zip(zip, &entry_path, prefix, options)?;
-                }
-            }
-            Ok(())
-        }
-
-        add_dir_to_zip(&mut zip, &payload_dir, &self.stage_dir, &options)?;
-        zip.finish()?;
-
+        zip_dir(&self.stage_payload_dir, "Payload", &zip_file_path, None)?;
         Ok(zip_file_path)
     }
 
     pub fn remove_package_stage(self) {
         fs::remove_dir_all(&self.stage_dir).ok();
     }
+}
+
+/// Archives a directory under the name it gets in the archive. `None` is the default level.
+pub(crate) fn zip_dir(
+    dir: &Path,
+    name: &str,
+    archive: &Path,
+    compression_level: Option<i64>,
+) -> Result<(), Error> {
+    let mut zip = zip::ZipWriter::new(fs::File::create(archive)?);
+    let options = FileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .compression_level(compression_level);
+    add_dir_to_zip(&mut zip, dir, name, &options)?;
+    zip.finish()?;
+    Ok(())
+}
+
+fn add_dir_to_zip(
+    zip: &mut zip::ZipWriter<fs::File>,
+    dir: &Path,
+    dir_name: &str,
+    options: &FileOptions<'_, zip::write::ExtendedFileOptions>,
+) -> Result<(), Error> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let entry_path = entry.path();
+        let name = format!("{dir_name}/{}", entry.file_name().to_string_lossy());
+
+        let metadata = fs::symlink_metadata(&entry_path)?;
+        // Keep the executable bits: an exported IPA without them does not launch
+        // when installed by tools that trust the archive's modes.
+        #[cfg(unix)]
+        let options = {
+            use std::os::unix::fs::PermissionsExt;
+            &options
+                .clone()
+                .unix_permissions(metadata.permissions().mode() & 0o777)
+        };
+
+        if metadata.is_symlink() {
+            let target = fs::read_link(&entry_path)?;
+            zip.add_symlink(&name, target.to_string_lossy(), options.clone())?;
+        } else if entry_path.is_file() {
+            zip.start_file(&name, options.clone())?;
+            let mut f = fs::File::open(&entry_path)?;
+            std::io::copy(&mut f, zip)?;
+        } else if entry_path.is_dir() {
+            zip.add_directory(&name, options.clone())?;
+            add_dir_to_zip(zip, &entry_path, &name, options)?;
+        }
+    }
+    Ok(())
 }
 
 /// Whether temporary package files are deleted once they are no longer needed. They are,
