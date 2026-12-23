@@ -22,7 +22,12 @@ pub(crate) async fn upload_file<Fut: Future<Output = ()>>(
 ) -> Result<(), IdeviceError> {
     let mut file = tokio::fs::File::open(local).await?;
     let chunks = file.metadata().await?.len().div_ceil(CHUNK_SIZE as u64);
-    let remote = afc.open(remote, AfcFopenMode::WrOnly).await?.as_raw_fd();
+    // Not with `AfcClient::open`: its handle closes the file as soon as it is dropped.
+    let mut open = (AfcFopenMode::WrOnly as u64).to_le_bytes().to_vec();
+    open.extend(remote.as_bytes());
+    afc.send(packet(AfcOpcode::FileOpen, open, 0, Vec::new()))
+        .await?;
+    let handle = afc.read().await?.header_payload;
 
     let (mut sent, mut confirmed) = (0, 0);
     while confirmed < chunks {
@@ -32,7 +37,7 @@ pub(crate) async fn upload_file<Fut: Future<Output = ()>>(
                 .take(CHUNK_SIZE as u64)
                 .read_to_end(&mut chunk)
                 .await?;
-            afc.send(packet(AfcOpcode::Write, remote, sent, chunk))
+            afc.send(packet(AfcOpcode::Write, handle.clone(), sent + 1, chunk))
                 .await?;
             sent += 1;
         } else {
@@ -41,14 +46,18 @@ pub(crate) async fn upload_file<Fut: Future<Output = ()>>(
             on_progress((confirmed * 100 / chunks) as i32).await;
         }
     }
-    let close = packet(AfcOpcode::FileClose, remote, sent, Vec::new());
+    let close = packet(AfcOpcode::FileClose, handle, sent + 1, Vec::new());
     afc.send(close).await?;
     afc.read().await?;
     Ok(())
 }
 
-fn packet(operation: AfcOpcode, file: u64, packet_num: u64, payload: Vec<u8>) -> AfcPacket {
-    let header_payload = file.to_le_bytes().to_vec();
+fn packet(
+    operation: AfcOpcode,
+    header_payload: Vec<u8>,
+    packet_num: u64,
+    payload: Vec<u8>,
+) -> AfcPacket {
     let header_payload_len = AfcPacketHeader::LEN + header_payload.len() as u64;
     AfcPacket {
         header: AfcPacketHeader {
@@ -81,6 +90,7 @@ mod tests {
             stored.extend(request.payload);
             // The handle of the file, or the status 0 for success.
             let value = u64::from(operation == AfcOpcode::FileOpenRes) * 7;
+            let value = value.to_le_bytes().to_vec();
             let answer = packet(operation, value, request.header.packet_num, Vec::new());
             device.send_raw(&answer.serialize()).await.unwrap();
             if request.header.operation == AfcOpcode::FileClose {
@@ -89,7 +99,8 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    // Several threads, like the app: the library acts differently on one.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_file_arrives_whole_whatever_its_size() {
         // More chunks than are sent ahead, a partial one, a single full one, and none.
         for size in [CHUNK_SIZE * 11 + 5, CHUNK_SIZE, 3, 0] {
