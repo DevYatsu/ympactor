@@ -4,8 +4,8 @@
 use std::f32::consts::PI;
 use std::sync::OnceLock;
 
-use iced::widget::{column, container, image, pin, row, space, stack, text};
-use iced::{Center, Color, Element, Point, Theme, color};
+use iced::widget::{column, container, image, pin, row, space, stack};
+use iced::{Center, Color, Element, Point, Theme};
 
 use crate::appearance;
 
@@ -17,21 +17,22 @@ const APP_SIZE: f32 = 22.0;
 const COLUMN_GAP: f32 = 9.0;
 const ROW_GAP: f32 = 14.0;
 const COLUMNS: usize = 3;
-const APPS: usize = 12;
-/// App icons keep their colours in both themes, like on a real phone.
-const APP_COLORS: [Color; 5] = [
-    color!(0xf26a2e),
-    color!(0x3fa796),
-    color!(0xf2b04a),
-    color!(0xe5534b),
-    color!(0x5b93e0),
+/// Our own drawings, exported from `app_icons/icons.svg`, in the order they land on the home screen.
+const APP_ICONS: [&[u8]; 12] = [
+    include_bytes!("app_icons/store.png"),
+    include_bytes!("app_icons/settings.png"),
+    include_bytes!("app_icons/music.png"),
+    include_bytes!("app_icons/chat.png"),
+    include_bytes!("app_icons/photos.png"),
+    include_bytes!("app_icons/maps.png"),
+    include_bytes!("app_icons/browser.png"),
+    include_bytes!("app_icons/notes.png"),
+    include_bytes!("app_icons/video.png"),
+    include_bytes!("app_icons/mail.png"),
+    include_bytes!("app_icons/podcasts.png"),
+    include_bytes!("app_icons/weather.png"),
 ];
-const APP_GLYPHS: [&str; 4] = [
-    appearance::STAR,
-    appearance::GEAR,
-    appearance::DOWNLOAD,
-    appearance::WRENCH,
-];
+const APPS: usize = APP_ICONS.len();
 
 const FLIGHT_SECONDS: f32 = 1.1;
 const LANDING_SECONDS: f32 = 0.3;
@@ -76,7 +77,6 @@ pub fn view<'a, M: 'a>(elapsed: f32, is_path_lit: bool) -> Element<'a, M> {
         if time <= 0.0 {
             continue;
         }
-        let color = APP_COLORS[app % APP_COLORS.len()];
         let progress = time / FLIGHT_SECONDS;
         if progress < 1.0 {
             // The comet's tail.
@@ -84,10 +84,11 @@ pub fn view<'a, M: 'a>(elapsed: f32, is_path_lit: bool) -> Element<'a, M> {
                 let behind = progress - ghost as f32 * 0.035;
                 if behind > 0.0 {
                     let fade = 1.0 - ghost as f32 / 6.0;
-                    scene = scene.push(square(
+                    let size = APP_SIZE * (0.4 + 0.5 * fade);
+                    scene = scene.push(centered(
                         position(app, behind),
-                        APP_SIZE * 0.6 * fade,
-                        move |_| color.scale_alpha(0.4 * fade),
+                        size,
+                        app_icon(app, size, 0.4 * fade),
                     ));
                 }
             }
@@ -95,10 +96,11 @@ pub fn view<'a, M: 'a>(elapsed: f32, is_path_lit: bool) -> Element<'a, M> {
         let landing = ((time - FLIGHT_SECONDS) / LANDING_SECONDS).clamp(0.0, 1.0);
         let bounce = 1.0 + 0.25 * (landing * PI).sin();
         let size = APP_SIZE * bounce;
-        let center = position(app, progress.min(1.0));
-        scene = scene.push(
-            pin(app_icon(app, size)).position(center - iced::Vector::new(size / 2.0, size / 2.0)),
-        );
+        scene = scene.push(centered(
+            position(app, progress.min(1.0)),
+            size,
+            app_icon(app, size, 1.0),
+        ));
     }
     scene
         .push(pin(logo(LOGO_SIZE)).y((HEIGHT - LOGO_SIZE) / 2.0))
@@ -107,24 +109,27 @@ pub fn view<'a, M: 'a>(elapsed: f32, is_path_lit: bool) -> Element<'a, M> {
 
 /// A few apps next to each other, for a place that will list some.
 pub fn apps<'a, M: 'a>() -> Element<'a, M> {
-    row((0..APP_COLORS.len()).map(|app| app_icon(app, 40.0)))
+    row((0..5).map(|app| app_icon(app, 40.0, 1.0)))
         .spacing(appearance::SPACE_M)
         .into()
 }
 
-fn app_icon<'a, M: 'a>(app: usize, size: f32) -> Element<'a, M> {
-    let glyph = text(APP_GLYPHS[app % APP_GLYPHS.len()])
-        .font(appearance::icon_font())
-        .size(size / 2.0)
-        .color(Color::WHITE);
-    container(glyph)
-        .center(size)
-        .style(move |_| container::Style {
-            background: Some(APP_COLORS[app % APP_COLORS.len()].into()),
-            border: iced::border::rounded(size * 0.28),
-            ..Default::default()
-        })
-        .into()
+fn app_icon<'a, M: 'a>(app: usize, size: f32, opacity: f32) -> Element<'a, M> {
+    static ICONS: OnceLock<Vec<Option<image::Handle>>> = OnceLock::new();
+    let icons = ICONS.get_or_init(|| {
+        APP_ICONS
+            .into_iter()
+            .map(super::package::icon_handle_from_bytes)
+            .collect()
+    });
+    match &icons[app] {
+        Some(icon) => image(icon.clone())
+            .width(size)
+            .height(size)
+            .opacity(opacity)
+            .into(),
+        None => space().width(size).height(size).into(),
+    }
 }
 
 /// Where the centre of an app is, from the logo (0) to its place on the home screen (1).
@@ -175,7 +180,11 @@ fn square<'a, M: 'a>(
             border: iced::border::rounded(size * 0.28),
             ..Default::default()
         });
-    pin(square)
+    centered(center, size, square.into())
+}
+
+fn centered<'a, M: 'a>(center: Point, size: f32, content: Element<'a, M>) -> Element<'a, M> {
+    pin(content)
         .position(center - iced::Vector::new(size / 2.0, size / 2.0))
         .into()
 }
