@@ -346,9 +346,9 @@ pub fn nav_item<'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     let mut content = row![
         appearance::icon(icon),
-        text(label).size(appearance::FONT_BODY),
-        // Spacer pushes the badge to the right edge.
-        container(text("")).width(Fill),
+        // Fill pushes the badge to the right edge, and wraps a long label instead of
+        // squeezing the badge.
+        text(label).size(appearance::FONT_BODY).width(Fill),
     ]
     .spacing(appearance::SPACE_S)
     .align_y(Alignment::Center)
