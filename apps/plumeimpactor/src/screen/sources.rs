@@ -256,7 +256,9 @@ impl SourcesScreen {
                 ]
                 .spacing(appearance::SPACE_M)
                 .align_y(Alignment::Center),
-                progress_bar(0.0..=100.0, f32::from(download.percent.unwrap_or(0))),
+                progress_bar(0.0..=100.0, f32::from(download.percent.unwrap_or(0)))
+                    .girth(8)
+                    .style(appearance::s_progress),
             ]
             .spacing(appearance::SPACE_M)
             .into(),

@@ -128,6 +128,33 @@ impl QueueScreen {
         sum / self.jobs.len().max(1) as i32
     }
 
+    /// What to show about a running queue on the other screens.
+    pub fn activity(&self) -> components::Activity {
+        let running = self
+            .jobs
+            .iter()
+            .position(|(_, state)| matches!(state, JobState::Running(_)));
+        let index = running.unwrap_or(0);
+        let title = match self.jobs.get(index) {
+            Some((job, _)) => {
+                let app = app_name(Some(&job.package), &job.options);
+                match (&job.device, job.options.install_mode) {
+                    (Some(device), SignerInstallMode::Install) => {
+                        t!("progress_title_install", app = app, device = device.name)
+                    }
+                    _ => t!("progress_title_export", app = app),
+                }
+                .to_string()
+            }
+            None => t!("queue_title").to_string(),
+        };
+        components::Activity {
+            title,
+            step: Some(format!("{}/{}", index + 1, self.jobs.len())),
+            percent: self.percent(),
+        }
+    }
+
     /// How many jobs finished well, and how many there are.
     pub fn summary(&self) -> (usize, usize) {
         let done = self.jobs.iter().filter(|(_, s)| *s == JobState::Done);
@@ -405,7 +432,9 @@ impl QueueScreen {
                 .then(|| t!("progress_keep_connected").to_string()),
             actions,
             column![
-                progress_bar(0.0..=100.0, self.percent() as f32),
+                progress_bar(0.0..=100.0, self.percent() as f32)
+                    .girth(8)
+                    .style(appearance::s_progress),
                 components::card(components::list(rows.collect())),
             ]
             .spacing(appearance::SPACE_L)

@@ -189,6 +189,28 @@ pub(crate) fn muted_text(theme: &Theme) -> Color {
     theme.palette().text.scale_alpha(0.65)
 }
 
+/// Every progress bar: a comet, faint at the tail and brightest at the head.
+pub(crate) fn s_progress(theme: &Theme) -> iced::widget::progress_bar::Style {
+    comet(theme, theme.palette().primary)
+}
+
+/// The comet of an install that failed on its way.
+pub(crate) fn s_progress_failed(theme: &Theme) -> iced::widget::progress_bar::Style {
+    comet(theme, theme.palette().danger)
+}
+
+fn comet(theme: &Theme, color: Color) -> iced::widget::progress_bar::Style {
+    let gradient = iced::gradient::Linear::new(iced::Degrees(90.0))
+        .add_stop(0.0, color.scale_alpha(0.25))
+        .add_stop(0.75, color)
+        .add_stop(1.0, lighten(color, 0.2));
+    iced::widget::progress_bar::Style {
+        background: border_color(theme).into(),
+        bar: gradient.into(),
+        border: iced::border::rounded(RADIUS_L),
+    }
+}
+
 /// Thin vertical scrollbar shared by every scrollable.
 pub(crate) fn thin_scrollbar() -> iced::widget::scrollable::Direction {
     iced::widget::scrollable::Direction::Vertical(

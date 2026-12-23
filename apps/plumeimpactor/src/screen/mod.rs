@@ -2022,6 +2022,13 @@ impl Impactor {
             }
         });
 
+        let frame_subscription = match &self.current_screen {
+            ImpactorScreen::Progress(progress) if progress.is_moving() => {
+                window::frames().map(|_| Message::ProgressScreen(progress::Message::Frame))
+            }
+            _ => Subscription::none(),
+        };
+
         let tray_menu_refresh_subscription = subscriptions::tray_menu_refresh_subscription();
         let certificate_reset_subscription = subscriptions::certificate_reset_subscription();
         let relaunch_subscription = subscriptions::relaunch_subscription();
@@ -2051,6 +2058,7 @@ impl Impactor {
             certificate_reset_subscription,
             relaunch_subscription,
             window_subscription,
+            frame_subscription,
             tab_subscription,
             shortcut_subscription,
             iced::system::theme_changes().map(Message::SystemThemeChanged),
@@ -2496,6 +2504,7 @@ impl Impactor {
                     progress::ProgressContext {
                         app_name: String::new(),
                         device_name: None,
+                        icon: None,
                         export: false,
                         apple_id_signing: false,
                         re_signs: false,
@@ -2682,6 +2691,7 @@ impl Impactor {
             let ctx = progress::ProgressContext {
                 app_name: package.get_name().unwrap_or_else(|| "App".to_string()),
                 device_name: device.as_ref().map(|d| d.name.clone()),
+                icon: installer.icon_handle().cloned(),
                 export: matches!(options.install_mode, SignerInstallMode::Export),
                 apple_id_signing: matches!(options.mode, SignerMode::Pem),
                 re_signs: !matches!(options.mode, SignerMode::None),

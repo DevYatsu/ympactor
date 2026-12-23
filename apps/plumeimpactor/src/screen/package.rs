@@ -104,6 +104,13 @@ pub struct PackageScreen {
 }
 
 impl PackageScreen {
+    /// The icon the app will be installed with.
+    pub fn icon_handle(&self) -> Option<&image::Handle> {
+        self.custom_icon_handle
+            .as_ref()
+            .or(self.package_icon_handle.as_ref())
+    }
+
     pub fn new(package: Option<Package>, mut options: SignerOptions) -> Self {
         // GUI default: auto-refresh is on. The CLI shares SignerOptions::default,
         // so the override lives here, after load_into_signer_options replaced
@@ -438,10 +445,7 @@ impl PackageScreen {
     ) -> Element<'_, Message> {
         const ICON_SIZE: f32 = 64.0;
 
-        let handle = self
-            .custom_icon_handle
-            .as_ref()
-            .or(self.package_icon_handle.as_ref());
+        let handle = self.icon_handle();
 
         let icon: Element<'_, Message> = match handle {
             Some(handle) => container(image(handle.clone()).width(ICON_SIZE).height(ICON_SIZE))
@@ -602,10 +606,7 @@ impl PackageScreen {
     fn view_icon_section(&self, name: &str) -> Element<'_, Message> {
         const ICON_SIZE: f32 = 48.0;
 
-        let handle = self
-            .custom_icon_handle
-            .as_ref()
-            .or(self.package_icon_handle.as_ref());
+        let handle = self.icon_handle();
 
         let preview: Element<'_, Message> = match handle {
             Some(handle) => container(image(handle.clone()).width(ICON_SIZE).height(ICON_SIZE))

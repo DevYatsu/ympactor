@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex, mpsc};
 
-use iced::widget::{button, column, container, row, scrollable, text};
+use iced::widget::{button, column, container, image, progress_bar, row, scrollable, text};
 use iced::{Center, Element, Length::Fill, Task, Theme};
 use rust_i18n::t;
 
@@ -11,10 +11,14 @@ use crate::subscriptions::{InstallEvent, InstallOutcome, InstallStep};
 
 pub type ProgressReceiver = Arc<Mutex<mpsc::Receiver<InstallEvent>>>;
 
+/// Wide enough for the bar to show progress, narrow enough to read as one group.
+const FLIGHT_MAX_WIDTH: f32 = 520.0;
+
 #[derive(Debug, Clone)]
 pub struct ProgressContext {
     pub app_name: String,
     pub device_name: Option<String>,
+    pub icon: Option<image::Handle>,
     pub export: bool,
     pub apple_id_signing: bool,
     /// False only for "keep original signature" mode.
@@ -25,6 +29,8 @@ pub struct ProgressContext {
 #[derive(Debug, Clone)]
 pub enum Message {
     Event(InstallEvent),
+    /// The bar glides to its value instead of jumping.
+    Frame,
     Back,
     Retry,
     SignInAgain,
@@ -42,6 +48,8 @@ pub struct ProgressScreen {
     current_step: Option<InstallStep>,
     completed: Vec<InstallStep>,
     percent: i32,
+    /// Where the bar is drawn on its way to `percent`.
+    drawn_percent: f32,
     result: Option<Result<InstallOutcome, String>>,
     pub is_installing: bool,
     pub progress_rx: Option<ProgressReceiver>,
@@ -54,6 +62,7 @@ impl ProgressScreen {
             current_step: None,
             completed: Vec::new(),
             percent: 0,
+            drawn_percent: 0.0,
             result: None,
             is_installing: false,
             progress_rx: None,
@@ -68,9 +77,32 @@ impl ProgressScreen {
         self.percent
     }
 
+    pub fn is_moving(&self) -> bool {
+        self.is_installing && self.drawn_percent < self.percent as f32
+    }
+
+    fn title(&self) -> String {
+        let app = self.ctx.app_name.as_str();
+        if self.ctx.export {
+            return t!("progress_title_export", app = app).to_string();
+        }
+        let device = self.ctx.device_name.as_deref().unwrap_or_default();
+        t!("progress_title_install", app = app, device = device).to_string()
+    }
+
+    /// What to show about this install on the other screens.
+    pub fn activity(&self) -> components::Activity {
+        components::Activity {
+            title: self.title(),
+            step: self.current_step.map(step_label),
+            percent: self.percent,
+        }
+    }
+
     pub fn start_installation(&mut self, rx: ProgressReceiver) {
         self.is_installing = true;
         self.percent = 0;
+        self.drawn_percent = 0.0;
         self.current_step = None;
         self.completed.clear();
         self.result = None;
@@ -116,6 +148,11 @@ impl ProgressScreen {
                     Task::none()
                 }
             },
+            Message::Frame => {
+                let left = self.percent as f32 - self.drawn_percent;
+                self.drawn_percent += if left < 0.1 { left } else { left * 0.12 };
+                Task::none()
+            }
             Message::CopyError => {
                 if let Some(Err(err)) = &self.result {
                     return iced::clipboard::write(err.clone());
@@ -153,48 +190,75 @@ impl ProgressScreen {
     }
 
     fn view_running(&self) -> Element<'_, Message> {
-        let title = if self.ctx.export {
-            text(t!("progress_title_export", app = self.ctx.app_name.clone()))
+        let step = self.current_step.map(step_label).unwrap_or_default();
+        let status = row![
+            text(step).size(appearance::FONT_BODY).width(Fill),
+            text(format!("{}%", self.percent))
                 .font(appearance::bold_font())
-                .size(appearance::THEME_FONT_SIZE_HEADING)
-        } else {
-            let device = self.ctx.device_name.clone().unwrap_or_default();
-            text(t!(
-                "progress_title_install",
-                app = self.ctx.app_name.clone(),
-                device = device
-            ))
-            .font(appearance::bold_font())
-            .size(appearance::THEME_FONT_SIZE_HEADING)
-        };
-
-        let progress_bar = iced::widget::progress_bar(0.0..=100.0, self.percent as f32);
+                .size(appearance::FONT_BODY)
+                .style(|theme: &Theme| text::Style {
+                    color: Some(theme.palette().primary),
+                }),
+        ];
 
         let mut content = column![
-            center_x(title),
-            progress_bar,
-            center_x(self.view_step_list()),
+            center_x(
+                text(self.title())
+                    .font(appearance::bold_font())
+                    .size(appearance::FONT_TITLE)
+                    .align_x(Center)
+            ),
+            column![self.view_flight(self.drawn_percent), status].spacing(appearance::SPACE_M),
+            components::card(self.view_step_list()),
         ]
-        .spacing(appearance::SPACE_L);
+        .spacing(appearance::SPACE_XL)
+        .max_width(FLIGHT_MAX_WIDTH);
 
         if !self.ctx.export {
-            content = content.push(center_x(
-                text(t!("progress_keep_connected"))
-                    .size(appearance::FONT_CAPTION)
-                    .style(|theme: &Theme| text::Style {
-                        color: Some(appearance::muted_text(theme)),
-                    }),
-            ));
+            content = content.push(center_x(hint_text(t!("progress_keep_connected"))));
         }
 
-        content = content.push(center_x(self.view_back_button()));
+        // Scrolls on short windows, and is centered on the others.
+        container(
+            scrollable(
+                container(content)
+                    .center_x(Fill)
+                    .padding(appearance::SPACE_XL),
+            )
+            .direction(appearance::thin_scrollbar())
+            .style(appearance::s_scrollable)
+            .width(Fill),
+        )
+        .center(Fill)
+        .into()
+    }
 
-        container(content)
-            .width(Fill)
-            .height(Fill)
-            .padding(appearance::SPACE_XL)
-            .center(Fill)
-            .into()
+    /// The app on its way to the device, drawn the same while it runs and once it ended.
+    fn view_flight(&self, percent: f32) -> Element<'_, Message> {
+        let has_failed = matches!(self.result, Some(Err(_)));
+        let app: Element<'_, Message> = match &self.ctx.icon {
+            Some(icon) => image(icon.clone()).width(56).height(56).into(),
+            None => glyph_tile(appearance::FILE),
+        };
+        let target: Element<'_, Message> = if self.ctx.export {
+            glyph_tile(appearance::SHARE)
+        } else {
+            phone(percent >= 100.0)
+        };
+        row![
+            app,
+            progress_bar(0.0..=100.0, percent)
+                .girth(8)
+                .style(if has_failed {
+                    appearance::s_progress_failed
+                } else {
+                    appearance::s_progress
+                }),
+            target,
+        ]
+        .spacing(appearance::SPACE_L)
+        .align_y(Center)
+        .into()
     }
 
     fn view_failure<'a>(&'a self, err: &'a str) -> Element<'a, Message> {
@@ -247,8 +311,9 @@ impl ProgressScreen {
             container(
                 container(
                     column![
-                        center_x(self.view_step_list()),
+                        self.view_flight(self.percent as f32),
                         error_card,
+                        components::card(self.view_step_list()),
                         center_x(buttons),
                     ]
                     .spacing(appearance::SPACE_L),
@@ -313,8 +378,13 @@ impl ProgressScreen {
                 );
 
                 container(
-                    column![components::card(card_content.into()), center_x(buttons),]
-                        .spacing(appearance::SPACE_L),
+                    column![
+                        self.view_flight(100.0),
+                        components::card(card_content.into()),
+                        center_x(buttons),
+                    ]
+                    .spacing(appearance::SPACE_XL)
+                    .max_width(FLIGHT_MAX_WIDTH),
                 )
                 .width(Fill)
                 .height(Fill)
@@ -354,6 +424,7 @@ impl ProgressScreen {
 
                 container(
                     column![
+                        self.view_flight(100.0),
                         components::card(
                             column![center_x(title), center_x(path_text)]
                                 .spacing(appearance::SPACE_S)
@@ -361,7 +432,8 @@ impl ProgressScreen {
                         ),
                         center_x(buttons),
                     ]
-                    .spacing(appearance::SPACE_L),
+                    .spacing(appearance::SPACE_XL)
+                    .max_width(FLIGHT_MAX_WIDTH),
                 )
                 .width(Fill)
                 .height(Fill)
@@ -385,30 +457,18 @@ impl ProgressScreen {
             let completed = self.completed.contains(&step);
             let current = self.current_step == Some(step);
 
-            let (marker, marker_color): (&str, Option<fn(&Theme) -> iced::Color>) = if completed {
-                ("✓", Some(|theme| theme.palette().success))
-            } else if current {
-                if has_error {
-                    ("✕", Some(|theme| theme.palette().danger))
-                } else {
-                    ("•", Some(|theme| theme.palette().primary))
-                }
-            } else {
-                ("○", Some(|theme| theme.palette().text.scale_alpha(0.4)))
+            let marker = match (completed, current, has_error) {
+                (true, ..) => components::marker("✓", |theme| theme.palette().primary, true),
+                (_, true, true) => components::marker("✕", |theme| theme.palette().danger, true),
+                (_, true, false) => components::marker("•", |theme| theme.palette().primary, false),
+                _ => components::marker("", appearance::border_color, false),
             };
-
-            let mut marker_text = text(marker).size(appearance::FONT_BODY);
-            if let Some(f) = marker_color {
-                marker_text = marker_text.style(move |theme: &Theme| text::Style {
-                    color: Some(f(theme)),
-                });
-            }
 
             // Completed steps keep the normal text color, the current step is
             // highlighted, pending steps are muted.
             let label_color: Option<fn(&Theme) -> iced::Color> = if current && !has_error {
                 Some(|theme| theme.palette().primary)
-            } else if completed {
+            } else if completed || current {
                 None
             } else {
                 Some(appearance::muted_text)
@@ -422,31 +482,71 @@ impl ProgressScreen {
             }
 
             rows.push(
-                row![marker_text, label]
-                    .spacing(appearance::SPACE_S)
+                row![marker, label]
+                    .spacing(appearance::SPACE_M)
                     .align_y(iced::Alignment::Center)
                     .into(),
             );
         }
 
-        column(rows).spacing(appearance::SPACE_XS).into()
-    }
-
-    fn view_back_button(&self) -> Element<'_, Message> {
-        button(appearance::icon_text(
-            appearance::CHEVRON_BACK,
-            t!("back"),
-            None,
-        ))
-        .on_press_maybe((!self.is_installing).then_some(Message::Back))
-        .style(appearance::s_button)
-        .into()
+        column(rows).spacing(appearance::SPACE_S).into()
     }
 }
 
 /// Centers `content` horizontally within a full-width container.
 fn center_x<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
     container(content.into()).width(Fill).align_x(Center).into()
+}
+
+/// Stands in for an app without an icon, and for the exported file.
+fn glyph_tile<'a, M: 'a>(glyph: &'static str) -> Element<'a, M> {
+    container(text(glyph).font(appearance::icon_font()).size(22))
+        .center(56)
+        .style(|theme: &Theme| container::Style {
+            background: Some(appearance::surface_sidebar(theme).into()),
+            border: iced::border::rounded(appearance::RADIUS_L)
+                .width(1)
+                .color(appearance::border_color(theme)),
+            ..Default::default()
+        })
+        .into()
+}
+
+/// A phone that lights up when the app lands on it.
+fn phone<'a, M: 'a>(has_landed: bool) -> Element<'a, M> {
+    let speaker = container(text(""))
+        .width(12)
+        .height(3)
+        .style(|theme: &Theme| container::Style {
+            background: Some(appearance::muted_text(theme).into()),
+            border: iced::border::rounded(2),
+            ..Default::default()
+        });
+    let check = text(if has_landed { "✓" } else { "" })
+        .size(appearance::FONT_SUBHEAD)
+        .style(|theme: &Theme| text::Style {
+            color: Some(theme.palette().primary),
+        });
+    container(column![speaker, container(check).center(Fill)].align_x(Center))
+        .width(36)
+        .height(64)
+        .padding(5)
+        .style(move |theme: &Theme| {
+            let (fill, line) = if has_landed {
+                let primary = theme.palette().primary;
+                (primary.scale_alpha(0.14), primary)
+            } else {
+                (iced::Color::TRANSPARENT, appearance::muted_text(theme))
+            };
+            container::Style {
+                background: Some(fill.into()),
+                border: iced::border::rounded(appearance::RADIUS_L)
+                    .width(2)
+                    .color(line),
+                ..Default::default()
+            }
+        })
+        .into()
 }
 
 /// Small muted hint line used inside the result cards.
@@ -481,7 +581,7 @@ fn step_list(ctx: &ProgressContext) -> Vec<InstallStep> {
     steps
 }
 
-fn step_label(step: InstallStep) -> String {
+pub fn step_label(step: InstallStep) -> String {
     match step {
         InstallStep::Prepare => t!("progress_step_preparing").to_string(),
         InstallStep::VerifyAccount => t!("progress_step_account").to_string(),
