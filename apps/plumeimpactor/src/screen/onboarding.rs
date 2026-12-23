@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use iced::widget::{button, column, container, image, row, text};
+use iced::widget::{button, column, container, row, text};
 use iced::{Alignment, Element, Fill, Task};
 use plume_utils::Device;
 use rust_i18n::t;
@@ -8,8 +8,8 @@ use rust_i18n::t;
 use crate::appearance;
 use crate::screen::components;
 use crate::screen::login;
+use crate::screen::scene;
 use crate::screen::settings;
-use crate::screen::{package, welcome};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
@@ -39,7 +39,6 @@ pub enum Message {
 
 pub struct OnboardingScreen {
     step: Step,
-    logo: Option<image::Handle>,
     scene_start: Option<Instant>,
     scene_seconds: f32,
     login_form: login::LoginForm,
@@ -55,9 +54,6 @@ impl OnboardingScreen {
     pub fn new() -> Self {
         Self {
             step: Step::Welcome,
-            logo: package::icon_handle_from_bytes(include_bytes!(
-                "../../../../package/linux/icons/hicolor/256x256/apps/dev.khcrysalis.PlumeImpactor.png"
-            )),
             scene_start: None,
             scene_seconds: 0.0,
             login_form: login::LoginForm::new(),
@@ -72,7 +68,7 @@ impl OnboardingScreen {
 
     /// Whether the scene of the first page still plays.
     pub fn is_moving(&self) -> bool {
-        self.step == Step::Welcome && self.scene_seconds < welcome::SECONDS
+        self.step == Step::Welcome && self.scene_seconds < scene::SECONDS
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -248,7 +244,7 @@ impl OnboardingScreen {
 
         container(
             column![
-                welcome::view(self.logo.as_ref(), self.scene_seconds),
+                scene::view(self.scene_seconds, false),
                 heading,
                 points,
                 get_started,

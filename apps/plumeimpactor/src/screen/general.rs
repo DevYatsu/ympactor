@@ -1,14 +1,11 @@
-use iced::widget::{button, column, container, image, row, text};
+use iced::widget::{button, column, container, row, text};
 use iced::{Center, Element, Fill, Task, Theme};
 use plume_utils::Package;
 use rust_i18n::t;
 
-use super::components;
+use super::{components, scene};
 use crate::appearance;
-use std::sync::OnceLock;
 
-const INSTALL_IMAGE: &[u8] = include_bytes!("./general.png");
-const INSTALL_IMAGE_HEIGHT: f32 = 100.0;
 const GITHUB_URL: &str = "https://github.com/DevYatsu/ympactor";
 
 #[derive(Debug, Clone)]
@@ -172,10 +169,6 @@ impl GeneralScreen {
         // because mod.rs passes it.
         _account_email: Option<String>,
     ) -> Element<'_, Message> {
-        static INSTALL_IMAGE_HANDLE: OnceLock<image::Handle> = OnceLock::new();
-        let image_handle =
-            INSTALL_IMAGE_HANDLE.get_or_init(|| image::Handle::from_bytes(INSTALL_IMAGE));
-
         let is_hovering = self.is_hovering;
         let drop_zone_style = move |theme: &Theme| {
             let palette = theme.palette();
@@ -206,12 +199,34 @@ impl GeneralScreen {
             t!("drag_and_drop")
         };
 
+        // The phone only looks alive when there is one to install on.
+        let (phone, readiness) = match device_name {
+            Some(name) => (
+                scene::SECONDS,
+                components::status_pill(
+                    components::StatusKind::Ok,
+                    t!("home_ready", device = name).to_string(),
+                ),
+            ),
+            None => (
+                0.0,
+                text(t!("home_no_device"))
+                    .size(appearance::FONT_CAPTION)
+                    .style(|theme: &Theme| text::Style {
+                        color: Some(appearance::muted_text(theme)),
+                    })
+                    .into(),
+            ),
+        };
+
         // The drop zone fills the content area; its contents are centered on
         // both axes so the call to action sits in the middle of the screen.
         let drop_zone = container(
             column![
-                image(image_handle.clone()).height(INSTALL_IMAGE_HEIGHT),
+                scene::view(phone, is_hovering),
+                readiness,
                 text(headline)
+                    .font(appearance::bold_font())
                     .size(appearance::FONT_TITLE)
                     .style(|theme: &Theme| text::Style {
                         color: Some(theme.palette().text),
@@ -221,16 +236,19 @@ impl GeneralScreen {
                     .style(|theme: &Theme| text::Style {
                         color: Some(appearance::muted_text(theme)),
                     }),
-                button(appearance::icon_text(
-                    appearance::DOWNLOAD,
-                    t!("import_ipa"),
-                    None,
-                ))
-                .on_press_maybe((!self.loading).then_some(Message::OpenFileDialog))
-                .style(appearance::p_button),
-                button(text(t!("sources_open")))
-                    .on_press_maybe((!self.loading).then_some(Message::OpenSources))
-                    .style(appearance::s_button),
+                row![
+                    button(appearance::icon_text(
+                        appearance::DOWNLOAD,
+                        t!("import_ipa"),
+                        None,
+                    ))
+                    .on_press_maybe((!self.loading).then_some(Message::OpenFileDialog))
+                    .style(appearance::p_button),
+                    button(text(t!("sources_open")))
+                        .on_press_maybe((!self.loading).then_some(Message::OpenSources))
+                        .style(appearance::s_button),
+                ]
+                .spacing(appearance::SPACE_S),
             ]
             .spacing(appearance::SPACE_M)
             .align_x(Center)
@@ -245,20 +263,6 @@ impl GeneralScreen {
             .error
             .as_ref()
             .map(|err| components::copyable_error(err.clone(), appearance::FONT_CAPTION));
-
-        let readiness_text = match device_name {
-            Some(name) => t!("home_ready", device = name).to_string(),
-            None => t!("home_no_device").to_string(),
-        };
-        let readiness_line: Element<'_, Message> =
-            container(text(readiness_text).size(appearance::FONT_CAPTION).style(
-                |theme: &Theme| text::Style {
-                    color: Some(appearance::muted_text(theme)),
-                },
-            ))
-            .width(Fill)
-            .align_x(Center)
-            .into();
 
         let footer_links: Element<'_, Message> = container(
             row![
@@ -283,7 +287,7 @@ impl GeneralScreen {
             content = content.push(err);
         }
 
-        content = content.push(readiness_line).push(footer_links);
+        content = content.push(footer_links);
 
         container(content)
             .width(Fill)

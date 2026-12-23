@@ -1,6 +1,8 @@
-//! The scene of the first page: apps leave Ympactor and fill the home screen of a phone.
+//! The scene of the first page and of the install page: apps leave Ympactor and fill the
+//! home screen of a phone.
 
 use std::f32::consts::PI;
+use std::sync::OnceLock;
 
 use iced::widget::{column, container, image, pin, space, stack, text};
 use iced::{Center, Color, Element, Point, Theme, color};
@@ -37,15 +39,36 @@ const LAUNCH_INTERVAL: f32 = 0.28;
 /// It plays once: a page that never rests is tiring and keeps the GPU busy.
 pub const SECONDS: f32 = LAUNCH_INTERVAL * (APPS - 1) as f32 + FLIGHT_SECONDS + LANDING_SECONDS;
 
-pub fn view<'a, M: 'a>(logo: Option<&image::Handle>, elapsed: f32) -> Element<'a, M> {
+/// The app's own icon.
+pub fn logo<'a, M: 'a>(size: f32) -> Element<'a, M> {
+    static LOGO: OnceLock<Option<image::Handle>> = OnceLock::new();
+    let logo = LOGO.get_or_init(|| {
+        super::package::icon_handle_from_bytes(include_bytes!(
+            "../../../../package/linux/icons/hicolor/256x256/apps/dev.khcrysalis.PlumeImpactor.png"
+        ))
+    });
+    match logo {
+        Some(logo) => image(logo.clone()).width(size).height(size).into(),
+        None => space().width(size).height(size).into(),
+    }
+}
+
+/// `elapsed` goes from an empty phone (0) to a full one ([`SECONDS`]). The path lights up
+/// while an app is about to take it.
+pub fn view<'a, M: 'a>(elapsed: f32, is_path_lit: bool) -> Element<'a, M> {
     let mut scene = stack![
         space().width(WIDTH).height(HEIGHT),
         pin(phone(elapsed >= SECONDS)).x(WIDTH - PHONE_WIDTH),
     ];
     // The path stays once the apps are there, so the logo and the phone read as one scene.
     for step in 3..17 {
-        scene = scene.push(square(path(step as f32 / 20.0), 3.0, |theme| {
-            appearance::muted_text(theme).scale_alpha(0.35)
+        let size = if is_path_lit { 5.0 } else { 3.0 };
+        scene = scene.push(square(path(step as f32 / 20.0), size, move |theme| {
+            if is_path_lit {
+                theme.palette().primary
+            } else {
+                appearance::muted_text(theme).scale_alpha(0.35)
+            }
         }));
     }
     for app in 0..APPS {
@@ -82,13 +105,9 @@ pub fn view<'a, M: 'a>(logo: Option<&image::Handle>, elapsed: f32) -> Element<'a
                 .position(center - iced::Vector::new(APP_SIZE / 2.0, APP_SIZE / 2.0)),
         );
     }
-    if let Some(logo) = logo {
-        scene = scene.push(
-            pin(image(logo.clone()).width(LOGO_SIZE).height(LOGO_SIZE))
-                .y((HEIGHT - LOGO_SIZE) / 2.0),
-        );
-    }
-    scene.into()
+    scene
+        .push(pin(logo(LOGO_SIZE)).y((HEIGHT - LOGO_SIZE) / 2.0))
+        .into()
 }
 
 /// Where the centre of an app is, from the logo (0) to its place on the home screen (1).

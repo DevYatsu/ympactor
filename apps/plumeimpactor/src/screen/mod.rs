@@ -9,13 +9,13 @@ pub(crate) mod onboarding;
 mod package;
 mod progress;
 mod queue;
+mod scene;
 mod selectable_text;
 mod sensitive_text;
 pub(crate) mod settings;
 mod signing_assets;
 mod sources;
 mod utilties;
-mod welcome;
 
 use std::collections::VecDeque;
 
