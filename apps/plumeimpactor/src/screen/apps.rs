@@ -47,7 +47,7 @@ fn life_left(left: chrono::Duration) -> f32 {
     (left.num_minutes() as f32 / week.num_minutes() as f32).clamp(0.0, 1.0)
 }
 
-/// Format a duration as a compact string like "3d 4h" or "2h 15m".
+/// Format a duration as a compact string like "3d 4h 12m" or "2h 15m".
 /// Zero and sub-minute durations return "0m".
 pub fn format_duration(d: chrono::Duration) -> String {
     let total_seconds = d.num_seconds();
@@ -64,15 +64,15 @@ pub fn format_duration(d: chrono::Duration) -> String {
     if hours > 0 {
         parts.push(t!("duration_hours", count = hours).to_string());
     }
-    // Minutes only when there are no days, to keep strings compact.
-    if days == 0 && minutes > 0 {
+    if minutes > 0 {
         parts.push(t!("duration_minutes", count = minutes).to_string());
     }
     if parts.is_empty() {
         parts.push(t!("duration_minutes", count = 0).to_string());
     }
 
-    let s = parts.join(" ");
+    // No-break spaces, so that a line never ends between a number and its unit.
+    let s = parts.join(" ").replace(' ', "\u{a0}");
     if negative { format!("-{}", s) } else { s }
 }
 
@@ -614,6 +614,10 @@ mod tests {
         }
     }
 
+    fn format_duration(d: chrono::Duration) -> String {
+        super::format_duration(d).replace('\u{a0}', " ")
+    }
+
     #[test]
     fn format_duration_days_hours() {
         assert_eq!(
@@ -623,6 +627,11 @@ mod tests {
         assert_eq!(
             format_duration(chrono::Duration::hours(2) + chrono::Duration::minutes(15)),
             "2h 15m"
+        );
+        // A fresh signature: without the minutes, it looks like an hour is already gone.
+        assert_eq!(
+            format_duration(chrono::Duration::days(7) - chrono::Duration::seconds(30)),
+            "6d 23h 59m"
         );
         assert_eq!(format_duration(chrono::Duration::minutes(45)), "45m");
         assert_eq!(format_duration(chrono::Duration::seconds(30)), "0m");
