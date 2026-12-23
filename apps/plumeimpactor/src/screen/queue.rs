@@ -507,6 +507,7 @@ mod tests {
             udid: udid.to_string(),
             device_id: 0,
             usbmuxd_device: None,
+            wifi_address: None,
             is_mac: false,
         }
     }

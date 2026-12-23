@@ -91,15 +91,19 @@ pub(crate) fn device_listener() -> Subscription<Message> {
                                     udid: mac_udid,
                                     device_id: u32::MAX,
                                     usbmuxd_device: None,
+                                    wifi_address: None,
                                     is_mac: true,
                                 }));
                             }
                         }
 
+                        let seen = crate::wifi::SeenDevices::default();
+                        tokio::spawn(crate::wifi::watch(seen.clone(), tx.clone()));
+
                         // usbmuxd may be missing at launch or restart later, so keep trying.
                         let mut known = HashMap::new();
                         loop {
-                            if let Err(e) = watch_devices(&tx, &mut known).await {
+                            if let Err(e) = watch_devices(&tx, &mut known, &seen).await {
                                 log::debug!("Lost the usbmuxd connection: {e}");
                             }
                             for (id, report) in known.drain() {
@@ -127,6 +131,7 @@ pub(crate) fn device_listener() -> Subscription<Message> {
 async fn watch_devices(
     tx: &iced::futures::channel::mpsc::UnboundedSender<Message>,
     known: &mut HashMap<u32, tokio::task::JoinHandle<()>>,
+    seen: &crate::wifi::SeenDevices,
 ) -> Result<(), idevice::IdeviceError> {
     use iced::futures::StreamExt;
 
@@ -137,6 +142,9 @@ async fn watch_devices(
         match event? {
             // In its own task: a device that does not answer must not hide the others.
             UsbmuxdListenEvent::Connected(dev) => {
+                if let Ok(mut seen) = seen.lock() {
+                    seen.insert(dev.udid.clone());
+                }
                 known
                     .entry(dev.device_id)
                     .or_insert_with(|| tokio::spawn(report_device(dev, tx.clone())));

@@ -37,6 +37,7 @@ single-instance = "0.3"                                                       # 
 auto-launcher = "0.6"                                                         # Auto-launching on startup
 rust-i18n = "4.0"
 current_locale = "0.1"
+mdns-sd = "0.23"                                                               # Finding devices on Wi-Fi
 
 [target.'cfg(target_os = "macos")'.dependencies]
 plume_gestalt = { path = "../../crates/plume_gestalt" }
