@@ -2210,11 +2210,20 @@ impl Impactor {
 
         // The transparent titlebar keeps native dragging but loses
         // double-click-to-zoom, so a strip over the titlebar area restores it.
+        // It takes every click, so it leaves the sides to buttons such as a banner's.
         #[cfg(target_os = "macos")]
         let base: Element<'_, Message> = stack![
             base,
-            mouse_area(container(text("")).width(Fill).height(SIDEBAR_TOP_INSET))
+            row![
+                container(text("")).width(iced::Length::FillPortion(1)),
+                mouse_area(
+                    container(text(""))
+                        .width(iced::Length::FillPortion(4))
+                        .height(SIDEBAR_TOP_INSET),
+                )
                 .on_double_click(Message::ToggleMaximize(window_id)),
+                container(text("")).width(iced::Length::FillPortion(1)),
+            ],
         ]
         .width(Fill)
         .height(Fill)
