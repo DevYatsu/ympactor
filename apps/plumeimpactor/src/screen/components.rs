@@ -297,24 +297,29 @@ pub fn status_pill<'a, M: 'a>(kind: StatusKind, label: String) -> Element<'a, M>
     .into()
 }
 
-/// A centered empty-state block: large icon, title, muted body, optional action.
+/// Keeps the text of an empty state in short, centred lines. The scene fits in it.
+const EMPTY_MAX_WIDTH: f32 = 460.0;
+
+/// A centered empty-state block: a drawing, title, muted body, optional action.
 pub fn empty_state<'a, M: 'a>(
-    icon: &'static str,
+    drawing: Element<'a, M>,
     title: String,
     body: String,
     action: Option<Element<'a, M>>,
 ) -> Element<'a, M> {
     let mut col = column![
-        text(icon).font(appearance::icon_font()).size(28.0),
+        drawing,
         text(title)
             .font(appearance::bold_font())
             .size(appearance::FONT_SUBHEAD),
         text(body)
             .size(appearance::FONT_BODY)
+            .align_x(Alignment::Center)
             .style(|theme: &Theme| text::Style {
                 color: Some(appearance::muted_text(theme)),
             }),
     ]
+    .max_width(EMPTY_MAX_WIDTH)
     .spacing(appearance::SPACE_M)
     .align_x(Alignment::Center);
 

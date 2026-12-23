@@ -448,7 +448,7 @@ impl UtilitiesScreen {
                 components::card(content.into())
             }
             None => components::empty_state(
-                appearance::WRENCH,
+                super::scene::phone(false),
                 t!("utilities_no_device_connected").to_string(),
                 t!("devices_empty_body").to_string(),
                 None,

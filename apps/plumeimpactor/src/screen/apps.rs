@@ -9,7 +9,7 @@ use rust_i18n::t;
 
 use crate::appearance;
 use crate::refresh::Refreshing;
-use crate::screen::components;
+use crate::screen::{components, scene};
 
 /// Status of a refresh app, computed from its fields at a given moment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -308,7 +308,7 @@ impl AppsScreen {
             .style(appearance::p_button);
 
         components::empty_state(
-            appearance::STAR,
+            scene::view(0.0, false),
             t!("apps_empty_title").to_string(),
             t!("apps_empty_body").to_string(),
             Some(install_btn.into()),

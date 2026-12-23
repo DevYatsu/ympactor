@@ -184,7 +184,14 @@ impl SourcesScreen {
         if let Some(download) = &self.download {
             body = body.push(self.view_download(download));
         }
-        if !self.entries.is_empty() {
+        if self.entries.is_empty() {
+            body = body.push(components::empty_state(
+                super::scene::apps(),
+                t!("sources_empty_title").to_string(),
+                t!("sources_empty_body").to_string(),
+                None,
+            ));
+        } else {
             body = body.push(
                 text_input(&t!("sources_search"), &self.search)
                     .on_input(Message::SearchChanged)

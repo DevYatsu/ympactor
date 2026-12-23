@@ -1,10 +1,10 @@
-//! The scene of the first page and of the install page: apps leave Ympactor and fill the
-//! home screen of a phone.
+//! The drawings of the app. The main one is the scene of the first page and of the install
+//! page: apps leave Ympactor and fill the home screen of a phone.
 
 use std::f32::consts::PI;
 use std::sync::OnceLock;
 
-use iced::widget::{column, container, image, pin, space, stack, text};
+use iced::widget::{column, container, image, pin, row, space, stack, text};
 use iced::{Center, Color, Element, Point, Theme, color};
 
 use crate::appearance;
@@ -94,19 +94,36 @@ pub fn view<'a, M: 'a>(elapsed: f32, is_path_lit: bool) -> Element<'a, M> {
         }
         let landing = ((time - FLIGHT_SECONDS) / LANDING_SECONDS).clamp(0.0, 1.0);
         let bounce = 1.0 + 0.25 * (landing * PI).sin();
+        let size = APP_SIZE * bounce;
         let center = position(app, progress.min(1.0));
-        scene = scene.push(square(center, APP_SIZE * bounce, move |_| color));
-        let glyph = text(APP_GLYPHS[app % APP_GLYPHS.len()])
-            .font(appearance::icon_font())
-            .size(11)
-            .color(Color::WHITE);
         scene = scene.push(
-            pin(container(glyph).center(APP_SIZE))
-                .position(center - iced::Vector::new(APP_SIZE / 2.0, APP_SIZE / 2.0)),
+            pin(app_icon(app, size)).position(center - iced::Vector::new(size / 2.0, size / 2.0)),
         );
     }
     scene
         .push(pin(logo(LOGO_SIZE)).y((HEIGHT - LOGO_SIZE) / 2.0))
+        .into()
+}
+
+/// A few apps next to each other, for a place that will list some.
+pub fn apps<'a, M: 'a>() -> Element<'a, M> {
+    row((0..APP_COLORS.len()).map(|app| app_icon(app, 40.0)))
+        .spacing(appearance::SPACE_M)
+        .into()
+}
+
+fn app_icon<'a, M: 'a>(app: usize, size: f32) -> Element<'a, M> {
+    let glyph = text(APP_GLYPHS[app % APP_GLYPHS.len()])
+        .font(appearance::icon_font())
+        .size(size / 2.0)
+        .color(Color::WHITE);
+    container(glyph)
+        .center(size)
+        .style(move |_| container::Style {
+            background: Some(APP_COLORS[app % APP_COLORS.len()].into()),
+            border: iced::border::rounded(size * 0.28),
+            ..Default::default()
+        })
         .into()
 }
 
@@ -164,7 +181,7 @@ fn square<'a, M: 'a>(
 }
 
 /// Lights up once every app is there, like the phone of the install page.
-fn phone<'a, M: 'a>(is_full: bool) -> Element<'a, M> {
+pub fn phone<'a, M: 'a>(is_full: bool) -> Element<'a, M> {
     let bar = |width: f32| {
         container(space())
             .width(width)
