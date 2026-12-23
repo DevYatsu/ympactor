@@ -464,15 +464,18 @@ impl AppsScreen {
         };
 
         let app_path = app.path.display().to_string();
+        let refresh_off = if !connected {
+            Some(t!("apps_refresh_off_disconnected"))
+        } else if refresh.is_some() {
+            Some(t!("apps_refresh_off_running"))
+        } else {
+            None
+        };
         let refresh_btn = button(text(t!("apps_refresh_now")))
-            .on_press_maybe(if connected && refresh.is_none() {
-                Some(Message::RefreshNow {
-                    udid: udid.to_string(),
-                    app_path: app_path.clone(),
-                })
-            } else {
-                None
-            })
+            .on_press_maybe(refresh_off.is_none().then(|| Message::RefreshNow {
+                udid: udid.to_string(),
+                app_path: app_path.clone(),
+            }))
             .style(appearance::s_button);
 
         let is_open = self.open_apps.contains(&app_key);
@@ -484,6 +487,11 @@ impl AppsScreen {
         let muted = |theme: &Theme| text::Style {
             color: Some(appearance::muted_text(theme)),
         };
+
+        let refresh_col = column![refresh_btn]
+            .push(refresh_off.map(|reason| text(reason).size(appearance::FONT_CAPTION).style(muted)))
+            .spacing(appearance::SPACE_XS)
+            .align_x(Alignment::Center);
 
         let mut title_row = row![text(title).font(appearance::bold_font())]
             .spacing(appearance::SPACE_S)
@@ -532,7 +540,7 @@ impl AppsScreen {
         }
 
         let mut col = column![
-            row![icon, details.width(Length::Fill), refresh_btn, more_btn]
+            row![icon, details.width(Length::Fill), refresh_col, more_btn]
                 .spacing(appearance::SPACE_M)
                 .align_y(Alignment::Center)
         ]
