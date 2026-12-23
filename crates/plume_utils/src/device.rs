@@ -23,6 +23,7 @@ use plist::Value;
 pub const CONNECTION_LABEL: &str = "plume_info";
 pub const INSTALLATION_LABEL: &str = "plume_install";
 pub const HOUSE_ARREST_LABEL: &str = "plume_house_arrest";
+const NAME_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 macro_rules! get_dict_string {
     ($dict:expr, $key:expr) => {
@@ -85,9 +86,15 @@ impl InstalledApp {
 
 impl Device {
     pub async fn new(usbmuxd_device: UsbmuxdDevice) -> Self {
-        let name = Self::get_name_from_usbmuxd_device(&usbmuxd_device)
-            .await
-            .unwrap_or_default();
+        // A device that sleeps on Wi-Fi may never answer.
+        let name = tokio::time::timeout(
+            NAME_TIMEOUT,
+            Self::get_name_from_usbmuxd_device(&usbmuxd_device),
+        )
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default();
 
         Device {
             name,
