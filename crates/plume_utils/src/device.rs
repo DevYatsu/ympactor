@@ -18,8 +18,7 @@ use plume_core::{MobileProvision, write_private};
 
 use crate::Error;
 use crate::options::SignerAppReal;
-use crate::package::zip_dir;
-use crate::upload::upload_file;
+use crate::upload::{archive_in_background, upload_archive};
 use crate::{Bundle, PlistInfoTrait};
 use idevice::afc::AfcClient;
 use idevice::afc::opcode::AfcFopenMode;
@@ -31,8 +30,6 @@ use plist::Value;
 pub const CONNECTION_LABEL: &str = "plume_info";
 pub const INSTALLATION_LABEL: &str = "plume_install";
 pub const HOUSE_ARREST_LABEL: &str = "plume_house_arrest";
-/// Nearly as small as the default level, in two thirds of the time.
-const ARCHIVE_LEVEL: i64 = 2;
 const STAGING_DIR: &str = "PublicStaging";
 const NAME_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 const WIFI_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -470,20 +467,20 @@ impl Device {
             .to_string_lossy()
             .into_owned();
 
-        let (from, to) = (app_path.to_path_buf(), archive.to_path_buf());
-        let name = format!("Payload/{app_name}");
-        tokio::task::spawn_blocking(move || zip_dir(&from, &name, &to, Some(ARCHIVE_LEVEL)))
-            .await
-            .map_err(|e| Error::Other(e.to_string()))??;
-
         let mut afc = AfcClient::connect(&provider).await?;
         afc.mk_dir(STAGING_DIR).await.ok();
         let remote = format!("{STAGING_DIR}/{app_name}.ipa");
         let mut on_sent = progress_callback.clone();
-        upload_file(&mut afc, archive, &remote, |percent| {
+        let name = format!("Payload/{app_name}");
+        let (archived, archiving) = archive_in_background(app_path.to_path_buf(), name, archive)?;
+        let sent = upload_archive(&mut afc, archive, archived, &remote, |percent| {
             on_sent(InstallProgress::Sending(percent))
         })
-        .await?;
+        .await;
+        let archiving = archiving.await;
+        sent?;
+        // What was sent is incomplete if this failed.
+        archiving.map_err(|e| Error::Other(e.to_string()))??;
 
         let options = plist::Dictionary::from_iter([("CFBundleIdentifier", bundle_id)]);
         let callback = move |(percent, _): (u64, ())| {

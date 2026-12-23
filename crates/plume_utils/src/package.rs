@@ -2,7 +2,11 @@ use super::{Bundle, PlistInfoTrait};
 use crate::{Error, SignerApp, SignerOptions, cgbi};
 use plist::Dictionary;
 use std::path::{Path, PathBuf};
-use std::{env, fs, io::Read};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::{
+    env, fs,
+    io::{Read, Seek, Write},
+};
 use uuid::Uuid;
 use zip::ZipArchive;
 use zip::write::FileOptions;
@@ -152,7 +156,9 @@ impl Package {
 
     fn archive_package_bundle(self) -> Result<PathBuf, Error> {
         let zip_file_path = self.stage_dir.join("resigned.ipa");
-        zip_dir(&self.stage_payload_dir, "Payload", &zip_file_path, None)?;
+        let file = fs::File::create(&zip_file_path)?;
+        let read = AtomicU64::new(0);
+        zip_dir(&self.stage_payload_dir, "Payload", file, None, &read)?;
         Ok(zip_file_path)
     }
 
@@ -162,29 +168,51 @@ impl Package {
 }
 
 /// Archives a directory under the name it gets in the archive. `None` is the default level.
-pub(crate) fn zip_dir(
+/// Adds the size of each file to `read` once it is archived.
+pub(crate) fn zip_dir<W: Write + Seek>(
     dir: &Path,
     name: &str,
-    archive: &Path,
+    archive: W,
     compression_level: Option<i64>,
-) -> Result<(), Error> {
-    let mut zip = zip::ZipWriter::new(fs::File::create(archive)?);
+    read: &AtomicU64,
+) -> Result<W, Error> {
+    let mut zip = zip::ZipWriter::new(archive);
     let options = FileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated)
         .compression_level(compression_level);
-    add_dir_to_zip(&mut zip, dir, name, &options)?;
-    zip.finish()?;
-    Ok(())
+    add_dir_to_zip(&mut zip, dir, name, &options, read)?;
+    Ok(zip.finish()?)
 }
 
-fn add_dir_to_zip(
-    zip: &mut zip::ZipWriter<fs::File>,
+/// The size of all the files that `zip_dir` archives.
+pub(crate) fn dir_size(dir: &Path) -> std::io::Result<u64> {
+    let mut size = 0;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let metadata = entry.metadata()?;
+        if metadata.is_dir() {
+            size += dir_size(&entry.path())?;
+        } else if metadata.is_file() {
+            size += metadata.len();
+        }
+    }
+    Ok(size)
+}
+
+fn add_dir_to_zip<W: Write + Seek>(
+    zip: &mut zip::ZipWriter<W>,
     dir: &Path,
     dir_name: &str,
     options: &FileOptions<'_, zip::write::ExtendedFileOptions>,
+    read: &AtomicU64,
 ) -> Result<(), Error> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
+    let mut entries = fs::read_dir(dir)?.collect::<Result<Vec<_>, _>>()?;
+    // The largest file last: an upload sends what is already archived while it compresses.
+    entries.sort_by_cached_key(|entry| {
+        let metadata = entry.metadata().ok().filter(|m| m.is_file());
+        metadata.map_or(0, |m| m.len())
+    });
+    for entry in entries {
         let entry_path = entry.path();
         let name = format!("{dir_name}/{}", entry.file_name().to_string_lossy());
 
@@ -205,10 +233,11 @@ fn add_dir_to_zip(
         } else if entry_path.is_file() {
             zip.start_file(&name, options.clone())?;
             let mut f = fs::File::open(&entry_path)?;
-            std::io::copy(&mut f, zip)?;
+            let len = std::io::copy(&mut f, zip)?;
+            read.fetch_add(len, Ordering::Relaxed);
         } else if entry_path.is_dir() {
             zip.add_directory(&name, options.clone())?;
-            add_dir_to_zip(zip, &entry_path, &name, options)?;
+            add_dir_to_zip(zip, &entry_path, &name, options, read)?;
         }
     }
     Ok(())
