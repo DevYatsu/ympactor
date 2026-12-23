@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
-use iced::widget::{button, column, container, image, row, text};
+use iced::widget::{button, column, container, image, progress_bar, row, text};
 use iced::{Alignment, Element, Length, Task, Theme};
 use plume_store::{AccountStore, RefreshApp, RefreshDevice};
 use rust_i18n::t;
@@ -40,6 +40,13 @@ pub fn app_status(app: &RefreshApp, now: DateTime<Utc>) -> AppStatus {
     AppStatus::Active
 }
 
+/// How much of the 7 days a free Apple ID gives is left, from 0 to 1. Apps signed with a
+/// paid account last a year, so theirs only starts to drop in the last week.
+fn life_left(left: chrono::Duration) -> f32 {
+    let week = chrono::Duration::days(7);
+    (left.num_minutes() as f32 / week.num_minutes() as f32).clamp(0.0, 1.0)
+}
+
 /// Format a duration as a compact string like "3d 4h" or "2h 15m".
 /// Zero and sub-minute durations return "0m".
 pub fn format_duration(d: chrono::Duration) -> String {
@@ -52,17 +59,17 @@ pub fn format_duration(d: chrono::Duration) -> String {
 
     let mut parts: Vec<String> = Vec::new();
     if days > 0 {
-        parts.push(format!("{}d", days));
+        parts.push(t!("duration_days", count = days).to_string());
     }
     if hours > 0 {
-        parts.push(format!("{}h", hours));
+        parts.push(t!("duration_hours", count = hours).to_string());
     }
     // Minutes only when there are no days, to keep strings compact.
     if days == 0 && minutes > 0 {
-        parts.push(format!("{}m", minutes));
+        parts.push(t!("duration_minutes", count = minutes).to_string());
     }
     if parts.is_empty() {
-        parts.push("0m".to_string());
+        parts.push(t!("duration_minutes", count = 0).to_string());
     }
 
     let s = parts.join(" ");
@@ -98,6 +105,8 @@ pub enum Message {
     Tick,
     /// Toggle the "show error" expansion for an app (local state only).
     ToggleError(String),
+    /// Show or hide the details and the rarer actions of an app (local state only).
+    ToggleMore(String),
     /// Ask the root to refresh this app now.
     RefreshNow { udid: String, app_path: String },
     /// Ask the root to refresh every app on the connected devices.
@@ -123,6 +132,8 @@ pub enum Message {
 pub struct AppsScreen {
     /// Keys ("udid|path") of apps whose last error is expanded.
     expanded_errors: HashSet<String>,
+    /// Keys ("udid|path") of apps whose rarer actions are shown.
+    open_apps: HashSet<String>,
     /// Decoded, rounded icon handles per app bundle path; `None` means the
     /// icon is missing or undecodable, so the row shows a placeholder.
     icon_handles: HashMap<PathBuf, Option<image::Handle>>,
@@ -160,6 +171,12 @@ impl AppsScreen {
             Message::ToggleError(key) => {
                 if !self.expanded_errors.remove(&key) {
                     self.expanded_errors.insert(key);
+                }
+                Task::none()
+            }
+            Message::ToggleMore(key) => {
+                if !self.open_apps.remove(&key) {
+                    self.open_apps.insert(key);
                 }
                 Task::none()
             }
@@ -429,7 +446,6 @@ impl AppsScreen {
             .into(),
         };
 
-        // Info line: bundle id (mono) is shown separately; here expiry / next refresh / paused.
         let mut info_parts: Vec<String> = Vec::new();
         if let Some(expires_at) = app.expires_at {
             let diff = expires_at - now;
@@ -452,42 +468,33 @@ impl AppsScreen {
                 info_parts.push(t!("apps_refresh_when_connected").to_string());
             }
         }
-        let info_line = if info_parts.is_empty() {
-            None
-        } else {
-            Some(info_parts.join(" · "))
-        };
-
-        let (kind, label) = match status {
+        // An app that is fine says so with its bar alone.
+        let pill = match status {
             _ if refresh.is_some_and(|r| r.step.is_none()) => {
-                (components::StatusKind::Info, t!("queue_waiting").to_string())
+                Some((components::StatusKind::Info, t!("queue_waiting").to_string()))
             }
-            _ if refresh.is_some() => (
+            _ if refresh.is_some() => Some((
                 components::StatusKind::Info,
                 format!("{}%", refresh.map_or(0, |r| r.percent)),
-            ),
-            AppStatus::Paused => (
+            )),
+            AppStatus::Paused => Some((
                 components::StatusKind::Neutral,
                 t!("apps_status_paused").to_string(),
-            ),
-            AppStatus::Expired => (
+            )),
+            AppStatus::Expired => Some((
                 components::StatusKind::Danger,
                 t!("apps_status_expired").to_string(),
-            ),
-            AppStatus::RefreshFailed => (
+            )),
+            AppStatus::RefreshFailed => Some((
                 components::StatusKind::Danger,
                 t!("apps_status_refresh_failed").to_string(),
-            ),
-            AppStatus::ExpiresSoon => (
+            )),
+            AppStatus::ExpiresSoon => Some((
                 components::StatusKind::Warning,
                 t!("apps_status_expires_soon").to_string(),
-            ),
-            AppStatus::Active => (
-                components::StatusKind::Ok,
-                t!("apps_status_active").to_string(),
-            ),
+            )),
+            AppStatus::Active => None,
         };
-        let pill = components::status_pill(kind, label);
 
         let app_path = app.path.display().to_string();
         let refresh_btn = button(text(t!("apps_refresh_now")))
@@ -501,66 +508,41 @@ impl AppsScreen {
             })
             .style(appearance::s_button);
 
-        let toggle_btn = button(text(if app.enabled {
-            t!("apps_pause").to_string()
-        } else {
-            t!("apps_resume").to_string()
-        }))
-        .on_press(Message::ToggleEnabled {
-            udid: udid.to_string(),
-            app_path: app_path.clone(),
-            enabled: !app.enabled,
-        })
-        .style(appearance::s_button);
+        let is_open = self.open_apps.contains(&app_key);
+        let arrow = if is_open { "▾" } else { "▸" };
+        let more_btn = button(text(format!("{} {arrow}", t!("apps_more"))))
+            .on_press(Message::ToggleMore(app_key.clone()))
+            .style(iced::widget::button::text);
 
-        let remove_btn = button(text(t!("apps_remove")))
-            .on_press(Message::Forget {
-                udid: udid.to_string(),
-                app_path: app_path.clone(),
-            })
-            .style(appearance::d_button);
+        let muted = |theme: &Theme| text::Style {
+            color: Some(appearance::muted_text(theme)),
+        };
 
-        let update_btn = button(text(t!("apps_update")))
-            .on_press_maybe(connected.then(|| Message::Update {
-                udid: udid.to_string(),
-                app_path: app_path.clone(),
-            }))
-            .style(appearance::s_button);
-
-        let actions = row![refresh_btn, update_btn, toggle_btn, remove_btn]
+        let mut title_row = row![text(title).font(appearance::bold_font())]
             .spacing(appearance::SPACE_S)
             .align_y(Alignment::Center);
-
-        let mut title_col =
-            column![text(title).size(appearance::FONT_BODY)].spacing(appearance::SPACE_XS);
-        if let Some(bundle_id) = &app.bundle_id {
-            title_col = title_col.push(
-                text(bundle_id.clone())
-                    .font(appearance::mono_font())
-                    .size(appearance::FONT_CAPTION)
-                    .style(|theme: &Theme| text::Style {
-                        color: Some(appearance::muted_text(theme)),
-                    }),
+        if let Some((kind, label)) = pill {
+            title_row = title_row.push(components::status_pill(kind, label));
+        }
+        let mut details = column![title_row].spacing(appearance::SPACE_S);
+        if let Some(expires_at) = app.expires_at {
+            let color = match status {
+                AppStatus::Paused => appearance::muted_text,
+                AppStatus::Expired | AppStatus::RefreshFailed => |t: &Theme| t.palette().danger,
+                AppStatus::ExpiresSoon => |t: &Theme| t.palette().warning,
+                AppStatus::Active => |t: &Theme| t.palette().primary,
+            };
+            details = details.push(
+                progress_bar(0.0..=1.0, life_left(expires_at - now))
+                    .girth(6)
+                    .style(move |theme| appearance::comet(theme, color(theme))),
             );
         }
-        if let Some(info) = info_line {
-            title_col = title_col.push(text(info).size(appearance::FONT_CAPTION).style(
-                |theme: &Theme| text::Style {
-                    color: Some(appearance::muted_text(theme)),
-                },
-            ));
-        }
-
-        // Two lines: details and status on top, actions below, so the buttons never
-        // run past the card edge on narrow windows.
-        let main_row = row![icon, title_col.width(Length::Fill), pill]
-            .spacing(appearance::SPACE_M)
-            .align_y(Alignment::Center);
-
-        let mut actions_row = row![]
-            .spacing(appearance::SPACE_S)
-            .align_y(Alignment::Center);
-        let mut error_text = None;
+        details = details.push(
+            text(info_parts.join(" · "))
+                .size(appearance::FONT_CAPTION)
+                .style(muted),
+        );
 
         if let Some(error) = &app.last_error {
             let toggle_label = if is_expanded {
@@ -568,28 +550,71 @@ impl AppsScreen {
             } else {
                 t!("apps_show_error").to_string()
             };
-            let toggle_btn = button(text(toggle_label))
-                .on_press(Message::ToggleError(app_key.clone()))
-                .style(iced::widget::button::text);
-            actions_row = actions_row.push(toggle_btn);
-
+            details = details.push(
+                button(text(toggle_label).size(appearance::FONT_CAPTION))
+                    .padding(0)
+                    .on_press(Message::ToggleError(app_key.clone()))
+                    .style(iced::widget::button::text),
+            );
             if is_expanded {
-                error_text = Some(components::copyable_error(
+                details = details.push(components::copyable_error(
                     error.clone(),
                     appearance::FONT_CAPTION,
                 ));
             }
         }
-        actions_row = actions_row
-            .push(container(text("")).width(Length::Fill))
-            .push(actions);
 
-        let mut col = column![main_row].spacing(appearance::SPACE_S);
-        if let Some(error_text) = error_text {
-            col = col.push(error_text);
+        let mut col = column![
+            row![icon, details.width(Length::Fill), refresh_btn, more_btn]
+                .spacing(appearance::SPACE_M)
+                .align_y(Alignment::Center)
+        ]
+        .spacing(appearance::SPACE_M);
+
+        if is_open {
+            let toggle_btn = button(text(if app.enabled {
+                t!("apps_pause").to_string()
+            } else {
+                t!("apps_resume").to_string()
+            }))
+            .on_press(Message::ToggleEnabled {
+                udid: udid.to_string(),
+                app_path: app_path.clone(),
+                enabled: !app.enabled,
+            })
+            .style(appearance::s_button);
+
+            let update_btn = button(text(t!("apps_update")))
+                .on_press_maybe(connected.then(|| Message::Update {
+                    udid: udid.to_string(),
+                    app_path: app_path.clone(),
+                }))
+                .style(appearance::s_button);
+
+            let remove_btn = button(text(t!("apps_remove")))
+                .on_press(Message::Forget {
+                    udid: udid.to_string(),
+                    app_path,
+                })
+                .style(appearance::d_button);
+
+            col = col.push(
+                row![
+                    text(app.bundle_id.clone().unwrap_or_default())
+                        .font(appearance::mono_font())
+                        .size(appearance::FONT_CAPTION)
+                        .style(muted)
+                        .width(Length::Fill),
+                    update_btn,
+                    toggle_btn,
+                    remove_btn,
+                ]
+                .spacing(appearance::SPACE_S)
+                .align_y(Alignment::Center),
+            );
         }
-        col.push(actions_row)
-            .padding(iced::Padding::ZERO.vertical(appearance::SPACE_M))
+
+        col.padding(iced::Padding::ZERO.vertical(appearance::SPACE_M))
             .into()
     }
 }
@@ -635,6 +660,15 @@ mod tests {
         assert_eq!(format_duration(chrono::Duration::minutes(45)), "45m");
         assert_eq!(format_duration(chrono::Duration::seconds(30)), "0m");
         assert_eq!(format_duration(chrono::Duration::zero()), "0m");
+    }
+
+    #[test]
+    fn life_left_empties_over_the_last_week() {
+        let left = |hours| life_left(chrono::Duration::hours(hours));
+        assert_eq!(left(24 * 365), 1.0);
+        assert_eq!(left(24 * 7), 1.0);
+        assert_eq!(left(84), 0.5);
+        assert_eq!(left(-5), 0.0);
     }
 
     #[test]

@@ -199,7 +199,7 @@ pub(crate) fn s_progress_failed(theme: &Theme) -> iced::widget::progress_bar::St
     comet(theme, theme.palette().danger)
 }
 
-fn comet(theme: &Theme, color: Color) -> iced::widget::progress_bar::Style {
+pub(crate) fn comet(theme: &Theme, color: Color) -> iced::widget::progress_bar::Style {
     let gradient = iced::gradient::Linear::new(iced::Degrees(90.0))
         .add_stop(0.0, color.scale_alpha(0.25))
         .add_stop(0.75, color)
