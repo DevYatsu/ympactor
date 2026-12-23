@@ -32,9 +32,9 @@ fn page_header<'a, M: 'a>(
     }
 
     row![
-        title_col,
-        // Spacer pushes the actions to the right edge of the content column.
-        container(text("")).width(Fill),
+        // Fill pushes the actions to the right edge, and wraps a long subtitle instead of
+        // pushing them out of the page.
+        title_col.width(Fill),
         row(actions).spacing(appearance::SPACE_S),
     ]
     .width(Fill)
