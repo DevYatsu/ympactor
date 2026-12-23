@@ -113,6 +113,8 @@ pub enum Message {
     UpdateTrayMenu,
 
     // Window management
+    /// The user may come back from the system's settings, so what depends on them is redrawn.
+    WindowFocused,
     /// Another launch of the app, with the files it was asked to open.
     RelaunchRequested(Vec<std::path::PathBuf>),
     ShowWindow,
@@ -475,6 +477,7 @@ impl Impactor {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::WindowFocused => Task::none(),
             Message::SystemThemeChanged(mode) => {
                 self.theme = appearance::PlumeTheme::from_mode(mode);
                 Task::none()
@@ -2023,11 +2026,10 @@ impl Impactor {
         let certificate_reset_subscription = subscriptions::certificate_reset_subscription();
         let relaunch_subscription = subscriptions::relaunch_subscription();
 
-        let close_subscription = iced::event::listen_with(|event, _status, _id| {
-            if let iced::Event::Window(window::Event::CloseRequested) = event {
-                return Some(Message::HideWindow);
-            }
-            None
+        let window_subscription = iced::event::listen_with(|event, _status, _id| match event {
+            Event::Window(window::Event::CloseRequested) => Some(Message::HideWindow),
+            Event::Window(window::Event::Focused) => Some(Message::WindowFocused),
+            _ => None,
         });
 
         #[cfg(target_os = "macos")]
@@ -2048,7 +2050,7 @@ impl Impactor {
             tray_menu_refresh_subscription,
             certificate_reset_subscription,
             relaunch_subscription,
-            close_subscription,
+            window_subscription,
             tab_subscription,
             shortcut_subscription,
             iced::system::theme_changes().map(Message::SystemThemeChanged),
