@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use omnisette::AnisetteConfiguration;
 use plist::{Dictionary, Value};
 use reqwest::header::{HeaderMap, HeaderValue};
@@ -13,6 +15,28 @@ use crate::auth::{
     LoginState, RequestHeader, TrustedPhoneNumber, TwoFactorAction, TwoFactorMethod,
     TwoFactorRequest, header_value,
 };
+
+/// Apple rejects some newly provisioned anisette identities with SRP error
+/// -29004 ("possible environment mismatch"). Retrying with the same identity
+/// keeps failing, so sign-in rotates to a fresh identity up to this many times.
+const REFUSED_IDENTITY_ERROR_CODE: i64 = -29004;
+const MAX_REFUSED_IDENTITY_RETRIES: u32 = 3;
+/// Transient edge statuses from gsa.apple.com that succeed on retry.
+const MAX_GSA_TRANSIENT_RETRIES: u32 = 4;
+
+fn is_refused_identity_error(err: &Error) -> bool {
+    matches!(err, Error::AuthSrpWithMessage(REFUSED_IDENTITY_ERROR_CODE, _))
+}
+
+fn is_retryable_gsa_error(err: &Error) -> bool {
+    matches!(
+        err,
+        Error::GeneralHttpError {
+            status: 502 | 503 | 504,
+            ..
+        }
+    )
+}
 
 impl Account {
     pub async fn login(
@@ -37,7 +61,23 @@ impl Account {
             Error::AuthSrpWithMessage(0, format!("Failed to get Apple ID credentials: {}", e))
         })?;
 
-        let mut response = _self.login_email_pass(&username, &password).await?;
+        let mut identity_resets: u32 = 0;
+        let mut response = loop {
+            match _self.login_email_pass(&username, &password).await {
+                Ok(state) => break state,
+                Err(err)
+                    if is_refused_identity_error(&err)
+                        && identity_resets < MAX_REFUSED_IDENTITY_RETRIES =>
+                {
+                    identity_resets += 1;
+                    log::warn!(
+                        "Apple refused the anisette identity (-29004); provisioning a new one ({identity_resets}/{MAX_REFUSED_IDENTITY_RETRIES})"
+                    );
+                    _self.reset_anisette().await?;
+                }
+                Err(err) => return Err(err),
+            }
+        };
         // Cached so the caller can be offered an SMS fallback even when a trusted
         // device handled the push. Fetched lazily the first time 2FA is needed.
         let mut trusted_phone_numbers: Vec<TrustedPhoneNumber> = Vec::new();
@@ -189,15 +229,7 @@ impl Account {
         let mut buffer = Vec::new();
         plist::to_writer_xml(&mut buffer, &init_packet)?;
 
-        let res = self
-            .client
-            .post(GSA_ENDPOINT)
-            .headers(gsa_headers.clone())
-            .body(buffer)
-            .send()
-            .await;
-
-        let res = parse_response(res).await?;
+        let res = self.post_gsa_with_retry(&gsa_headers, &buffer).await?;
         check_error(&res)?;
 
         let salt = field(&res, "s", |v| v.as_data())?;
@@ -237,15 +269,7 @@ impl Account {
 
         gsa_headers.insert("Connection", HeaderValue::from_static("close"));
 
-        let res = self
-            .client
-            .post(GSA_ENDPOINT)
-            .headers(gsa_headers)
-            .body(buffer)
-            .send()
-            .await;
-
-        let res = parse_response(res).await?;
+        let res = self.post_gsa_with_retry(&gsa_headers, &buffer).await?;
         check_error(&res)?;
 
         let m2 = field(&res, "M2", |v| v.as_data())?;
@@ -303,11 +327,87 @@ impl Account {
         (name("fn"), name("ln"))
     }
 
+    async fn post_gsa_with_retry(
+        &self,
+        headers: &HeaderMap,
+        body: &[u8],
+    ) -> Result<Dictionary, Error> {
+        let mut attempt: u32 = 0;
+        loop {
+            let res = self
+                .client
+                .post(GSA_ENDPOINT)
+                .headers(headers.clone())
+                .body(body.to_vec())
+                .send()
+                .await;
+            match parse_response(res).await {
+                Ok(dict) => return Ok(dict),
+                Err(err)
+                    if is_retryable_gsa_error(&err) && attempt < MAX_GSA_TRANSIENT_RETRIES =>
+                {
+                    attempt += 1;
+                    let delay = Duration::from_millis(500 * (1u64 << (attempt - 1)));
+                    log::warn!(
+                        "Transient GrandSlam error ({err}); retrying attempt {attempt}/{MAX_GSA_TRANSIENT_RETRIES} in {delay:?}"
+                    );
+                    tokio::time::sleep(delay).await;
+                }
+                Err(err) => return Err(err),
+            }
+        }
+    }
+
     pub async fn get_anisette(&self) -> Result<AnisetteData, Error> {
         let mut locked = self.anisette.lock().await;
         if locked.needs_refresh() {
             *locked = locked.refresh().await?;
         }
         Ok(locked.clone())
+    }
+
+    async fn reset_anisette(&self) -> Result<AnisetteData, Error> {
+        let mut locked = self.anisette.lock().await;
+        *locked = locked.reset_and_refresh().await?;
+        Ok(locked.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refused_identity_only_matches_29004() {
+        assert!(is_refused_identity_error(&Error::AuthSrpWithMessage(
+            -29004,
+            "This action could not be completed due to possible environment mismatch.".into(),
+        )));
+        assert!(!is_refused_identity_error(&Error::AuthSrpWithMessage(
+            -22406,
+            "Incorrect password".into(),
+        )));
+        assert!(!is_refused_identity_error(&Error::AuthSrpWithMessage(
+            -1,
+            "Unexpected response".into(),
+        )));
+        assert!(!is_refused_identity_error(&Error::Bad2faCode));
+    }
+
+    #[test]
+    fn retryable_gsa_matches_502_503_504_only() {
+        for status in [502, 503, 504] {
+            assert!(is_retryable_gsa_error(&Error::GeneralHttpError {
+                url: GSA_ENDPOINT.into(),
+                status,
+            }));
+        }
+        for status in [400, 403, 429, 500] {
+            assert!(!is_retryable_gsa_error(&Error::GeneralHttpError {
+                url: GSA_ENDPOINT.into(),
+                status,
+            }));
+        }
+        assert!(!is_retryable_gsa_error(&Error::Bad2faCode));
     }
 }

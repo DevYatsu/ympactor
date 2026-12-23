@@ -31,6 +31,10 @@ pub enum AnisetteError {
     InvalidArgument(String),
     #[error("Anisette not provisioned!")]
     AnisetteNotProvisioned,
+    #[error("Anisette server rejected the stored anisette data: {0}")]
+    AnisetteServerRejected(String),
+    #[error("Anisette identity rejected by Apple: {0}")]
+    AnisetteIdentityRejected(String),
     #[error("Plist serialization error {0}")]
     PlistError(#[from] plist::Error),
     #[error("Request Error {0}")]

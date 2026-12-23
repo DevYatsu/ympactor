@@ -65,7 +65,12 @@ pub(crate) fn classify(error: &str) -> LoginErrorKind {
         }
 
     // 7. Anisette / device identity failure
-    if has("anisette") || has("-36607") || has("provisioning") {
+    if has("anisette")
+        || has("-36607")
+        || has("-29004")
+        || has("environment mismatch")
+        || has("provisioning")
+    {
         return LoginErrorKind::AnisetteFailed;
     }
 
@@ -320,6 +325,12 @@ mod tests {
         );
         assert_eq!(
             classify("provisioning server busy"),
+            LoginErrorKind::AnisetteFailed
+        );
+        assert_eq!(
+            classify(
+                "Authentication SRP error -29004: This action could not be completed due to possible environment mismatch."
+            ),
             LoginErrorKind::AnisetteFailed
         );
     }

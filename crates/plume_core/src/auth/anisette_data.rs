@@ -48,6 +48,21 @@ impl AnisetteData {
         Self::new(self.config.clone()).await
     }
 
+    /// Removes the saved remote anisette state so the next fetch generates a
+    /// new device identifier and provisions a fresh identity.
+    pub async fn reset_and_refresh(&self) -> Result<Self, crate::Error> {
+        let dir = self.config.configuration_path();
+        if !dir.as_os_str().is_empty() {
+            let state_path = dir.join("state.plist");
+            match std::fs::remove_file(&state_path) {
+                Ok(()) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => return Err(err.into()),
+            }
+        }
+        Self::new(self.config.clone()).await
+    }
+
     pub fn generate_headers(
         &self,
         cpd: bool,

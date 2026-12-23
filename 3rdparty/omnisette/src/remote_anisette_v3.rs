@@ -1,5 +1,6 @@
 // Implementing the SideStore Anisette v3 protocol
 
+use std::time::Duration;
 use std::{collections::HashMap, fs, io::Cursor, path::PathBuf};
 
 use crate::adi_proxy::LOOKUP_CLIENT_INFO;
@@ -196,9 +197,25 @@ fn is_refused_mac(client_info: &str) -> bool {
     }
 }
 
+const MAX_PROVISIONING_ATTEMPTS: usize = 3;
+const HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const HTTP_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+fn get_headers_error(message: String) -> AnisetteError {
+    if message.contains("-45061") {
+        AnisetteError::AnisetteServerRejected(message)
+    } else if message.contains("-80045") {
+        AnisetteError::AnisetteIdentityRejected(message)
+    } else {
+        AnisetteError::InvalidArgument(message)
+    }
+}
+
 fn make_reqwest() -> Result<Client, AnisetteError> {
     Ok(ClientBuilder::new()
         .http1_title_case_headers()
+        .connect_timeout(HTTP_CONNECT_TIMEOUT)
+        .timeout(HTTP_REQUEST_TIMEOUT)
         .danger_accept_invalid_certs(true) // TODO: pin the apple certificate
         .build()?)
 }
@@ -288,13 +305,7 @@ impl AnisetteClient {
             .json::<AnisetteHeaders>()
             .await?;
         match headers {
-            AnisetteHeaders::GetHeadersError { message } => {
-                if message.contains("-45061") {
-                    Err(AnisetteError::AnisetteNotProvisioned)
-                } else {
-                    panic!("Unknown error {}", message)
-                }
-            }
+            AnisetteHeaders::GetHeadersError { message } => Err(get_headers_error(message)),
             AnisetteHeaders::Headers {
                 machine_id,
                 one_time_password,
@@ -535,21 +546,24 @@ impl AnisetteHeadersProvider for RemoteAnisetteProviderV3 {
         }
 
         let state = self.state.as_mut().unwrap();
+        let mut attempts = 0usize;
         if !state.is_provisioned() {
+            attempts += 1;
             client.provision(state).await?;
             plist::to_file_xml(&config_path, state)?;
         }
-        let data = match client.get_headers(&state).await {
-            Ok(data) => data,
-            Err(err) => {
-                if matches!(err, AnisetteError::AnisetteNotProvisioned) {
-                    state.adi_pb = None;
+        let data = loop {
+            match client.get_headers(state).await {
+                Ok(data) => break data,
+                Err(AnisetteError::AnisetteServerRejected(_) | AnisetteError::AnisetteNotProvisioned)
+                    if attempts < MAX_PROVISIONING_ATTEMPTS =>
+                {
+                    attempts += 1;
+                    *state = AnisetteState::new();
                     client.provision(state).await?;
-                    plist::to_file_xml(config_path, state)?;
-                    client.get_headers(&state).await?
-                } else {
-                    panic!()
+                    plist::to_file_xml(&config_path, state)?;
                 }
+                Err(err) => return Err(err),
             }
         };
         Ok(data.get_headers(self.serial.clone()))
