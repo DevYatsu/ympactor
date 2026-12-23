@@ -425,6 +425,7 @@ confirm_revoke_body = "Приложения, подписанные \"%{name}\",
 refresh_all = "Обновить все"
 refresh_all_none = "На подключённых устройствах нет приложений для обновления."
 refresh_all_started = "Обновление приложений: %{count}…"
+refresh_one_started = "Обновление %{app} на %{device}"
 refresh_all_done = "Обновлено приложений: %{count}."
 refresh_all_failed = "Не удалось обновить %{failed} из %{count} приложений."
 apps_history = "История обновлений"

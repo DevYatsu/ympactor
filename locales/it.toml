@@ -425,6 +425,7 @@ confirm_revoke_body = "Le app firmate con \"%{name}\" non si apriranno finché n
 refresh_all = "Rinnova tutto"
 refresh_all_none = "Nessun dispositivo connesso ha app da rinnovare."
 refresh_all_started = "Rinnovo di %{count} app…"
+refresh_one_started = "Aggiorno %{app} su %{device}"
 refresh_all_done = "%{count} app rinnovate."
 refresh_all_failed = "Impossibile rinnovare %{failed} app su %{count}."
 apps_history = "Cronologia dei rinnovi"

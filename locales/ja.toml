@@ -425,6 +425,7 @@ confirm_revoke_body = "「%{name}」で署名したアプリは、SideStoreやAl
 refresh_all = "すべて更新"
 refresh_all_none = "接続中のデバイスに更新するアプリはありません。"
 refresh_all_started = "%{count}個のアプリを更新中…"
+refresh_one_started = "%{device}の%{app}を更新中"
 refresh_all_done = "%{count}個のアプリを更新しました。"
 refresh_all_failed = "%{count}個中%{failed}個のアプリを更新できませんでした。"
 apps_history = "更新履歴"

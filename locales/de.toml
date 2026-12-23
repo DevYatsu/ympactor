@@ -425,6 +425,7 @@ confirm_revoke_body = "Mit \"%{name}\" signierte Apps öffnen erst nach erneuter
 refresh_all = "Alle aktualisieren"
 refresh_all_none = "Kein verbundenes Gerät hat Apps zum Aktualisieren."
 refresh_all_started = "%{count} Apps werden aktualisiert…"
+refresh_one_started = "%{app} wird auf %{device} aktualisiert"
 refresh_all_done = "%{count} Apps aktualisiert."
 refresh_all_failed = "%{failed} von %{count} Apps konnten nicht aktualisiert werden."
 apps_history = "Aktualisierungsverlauf"

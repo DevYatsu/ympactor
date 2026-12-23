@@ -426,6 +426,7 @@ confirm_revoke_body = "Apps signed with \"%{name}\" stop opening until they are 
 refresh_all = "Refresh all"
 refresh_all_none = "No connected device has apps to refresh."
 refresh_all_started = "Refreshing %{count} apps…"
+refresh_one_started = "Refreshing %{app} on %{device}"
 refresh_all_done = "Refreshed %{count} apps."
 refresh_all_failed = "%{failed} of %{count} apps couldn't be refreshed."
 apps_history = "Refresh history"

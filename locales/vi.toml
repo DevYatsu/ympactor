@@ -425,6 +425,7 @@ confirm_revoke_body = "Ứng dụng ký bằng \"%{name}\" sẽ không mở đư
 refresh_all = "Làm mới tất cả"
 refresh_all_none = "Không có thiết bị nào đang kết nối có ứng dụng cần làm mới."
 refresh_all_started = "Đang làm mới %{count} ứng dụng…"
+refresh_one_started = "Đang làm mới %{app} trên %{device}"
 refresh_all_done = "Đã làm mới %{count} ứng dụng."
 refresh_all_failed = "Không thể làm mới %{failed} trên %{count} ứng dụng."
 apps_history = "Lịch sử làm mới"

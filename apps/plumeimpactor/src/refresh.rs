@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -8,11 +8,13 @@ use chrono::{DateTime, Utc};
 use plume_core::{
     AnisetteConfiguration, CertificateIdentity, MobileProvision, developer::DeveloperSession,
 };
-use plume_store::{AccountStore, RefreshDevice, RefreshRecord, refresh_backoff};
+use plume_store::{AccountStore, RefreshApp, RefreshDevice, RefreshRecord, refresh_backoff};
 use rust_i18n::t;
 use plume_utils::{Bundle, Device, Signer, SignerEmbedding, SignerMode, SignerOptions};
+use tokio::sync::watch;
 
 use crate::defaults::get_data_path;
+use crate::subscriptions::InstallStep;
 
 pub type ConnectedDevices = Arc<Mutex<HashMap<String, Device>>>;
 
@@ -23,6 +25,77 @@ static ACTIVE_TASKS: LazyLock<Mutex<HashSet<String>>> =
 
 pub(crate) fn is_refreshing() -> bool {
     ACTIVE_TASKS.lock().is_ok_and(|tasks| !tasks.is_empty())
+}
+
+/// An app that is being refreshed, or waits for its turn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Refreshing {
+    pub udid: String,
+    pub path: PathBuf,
+    pub app: String,
+    pub device: String,
+    /// `None` while it waits for its device or for another refresh.
+    pub step: Option<InstallStep>,
+    pub percent: i32,
+}
+
+impl Refreshing {
+    fn is(&self, udid: &str, path: &Path) -> bool {
+        self.udid == udid && self.path == path
+    }
+}
+
+/// What the window and the tray show, for manual and automatic refreshes alike.
+static REFRESHES: LazyLock<watch::Sender<Vec<Refreshing>>> =
+    LazyLock::new(|| watch::Sender::new(Vec::new()));
+
+pub(crate) fn watch_refreshes() -> watch::Receiver<Vec<Refreshing>> {
+    REFRESHES.subscribe()
+}
+
+fn report(udid: &str, path: &Path, step: InstallStep, percent: i32) {
+    REFRESHES.send_modify(|list| {
+        if let Some(entry) = list.iter_mut().find(|entry| entry.is(udid, path)) {
+            entry.step = Some(step);
+            entry.percent = percent;
+        }
+    });
+}
+
+/// Keeps an app listed in [`REFRESHES`] until its refresh ends.
+pub struct QueuedRefresh {
+    udid: String,
+    path: PathBuf,
+}
+
+impl QueuedRefresh {
+    /// `None` when the app is listed already: refreshing it twice is useless.
+    pub fn new(device: &RefreshDevice, app: &RefreshApp) -> Option<Self> {
+        let is_new = REFRESHES.send_if_modified(|list| {
+            let is_new = !list.iter().any(|entry| entry.is(&device.udid, &app.path));
+            if is_new {
+                list.push(Refreshing {
+                    udid: device.udid.clone(),
+                    path: app.path.clone(),
+                    app: app.display_name().to_string(),
+                    device: device.name.clone(),
+                    step: None,
+                    percent: 0,
+                });
+            }
+            is_new
+        });
+        is_new.then(|| Self {
+            udid: device.udid.clone(),
+            path: app.path.clone(),
+        })
+    }
+}
+
+impl Drop for QueuedRefresh {
+    fn drop(&mut self) {
+        REFRESHES.send_modify(|list| list.retain(|entry| !entry.is(&self.udid, &self.path)));
+    }
 }
 
 struct RefreshGuard {
@@ -206,6 +279,9 @@ impl RefreshDaemon {
                     continue;
                 };
 
+                let Some(_queued) = QueuedRefresh::new(refresh_device, app) else {
+                    continue;
+                };
                 if let Err(e) = self.refresh_app(&store, refresh_device, app, &device).await {
                     log::error!("Error refreshing app: {}", e);
                     self.record_refresh_failure(refresh_device, app, &e, false)
@@ -350,6 +426,9 @@ impl RefreshDaemon {
                 .ok();
         }
 
+        let udid = refresh_device.udid.as_str();
+        report(udid, &app.path, InstallStep::VerifyAccount, 10);
+
         let account = store
             .get_account(refresh_device.account_for(app))
             .ok_or_else(|| format!("Account {} not found", refresh_device.account_for(app)))?;
@@ -410,6 +489,8 @@ impl RefreshDaemon {
             || app.certificate_serial != certificate_serial
             || !is_installed;
 
+        report(udid, &app.path, InstallStep::RegisterDevice, 30);
+
         if needs_reinstall {
             self.resign_and_reinstall(app, device, &session, team_id, identity)
                 .await?;
@@ -421,6 +502,7 @@ impl RefreshDaemon {
                 .await?;
         }
 
+        report(udid, &app.path, InstallStep::SaveForRefresh, 95);
         self.update_refresh_schedule(refresh_device, app, certificate_serial)
             .await?;
 
@@ -457,6 +539,7 @@ impl RefreshDaemon {
             Bundle::new(app.path.clone()).map_err(|e| format!("Failed to create bundle: {}", e))?;
 
         let mut signer = Signer::new(Some(signing_identity), signer_options(app));
+        report(&device.udid, &app.path, InstallStep::Sign, 40);
 
         signer
             .register_bundle(&bundle, session, &team_id.to_string(), true)
@@ -468,9 +551,15 @@ impl RefreshDaemon {
             .await
             .map_err(|e| format!("Failed to sign bundle: {}", e))?;
 
+        report(&device.udid, &app.path, InstallStep::Send, 70);
+
         if !device.is_mac {
+            let (udid, path) = (device.udid.clone(), app.path.clone());
             device
-                .install_app(&app.path, |_| async {})
+                .install_app(&app.path, move |percent| {
+                    report(&udid, &path, InstallStep::Install, 70 + percent / 5);
+                    async {}
+                })
                 .await
                 .map_err(|e| format!("Failed to install app: {}", e))?;
         } else {
@@ -493,12 +582,14 @@ impl RefreshDaemon {
             Bundle::new(app.path.clone()).map_err(|e| format!("Failed to create bundle: {}", e))?;
 
         let mut signer = Signer::new(None, signer_options(app));
+        report(&device.udid, &app.path, InstallStep::Sign, 40);
 
         signer
             .register_bundle(&bundle, session, &team_id.to_string(), true)
             .await
             .map_err(|e| format!("Failed to register bundle: {}", e))?;
 
+        report(&device.udid, &app.path, InstallStep::Send, 80);
         for provision in &signer.provisioning_files {
             device
                 .install_profile(provision)
@@ -584,14 +675,15 @@ pub fn refreshable_apps(store: &AccountStore, connected: &HashSet<String>) -> Ve
 
 /// Refreshes the apps one after the other, whatever their schedule, and returns how many
 /// failed. Each failure is recorded and notified.
-pub async fn refresh_now(devices: ConnectedDevices, targets: Vec<RefreshTarget>) -> usize {
+pub async fn refresh_now(devices: ConnectedDevices, queue: Vec<QueuedRefresh>) -> usize {
     const DEVICE_TIMEOUT: Duration = Duration::from_secs(60);
 
     let daemon = RefreshDaemon::new();
     let mut failed = 0;
-    for (udid, path) in targets {
+    for queued in queue {
+        let (udid, path) = (&queued.udid, &queued.path);
         // The background daemon may be refreshing this device.
-        while daemon.is_busy(&udid) {
+        while daemon.is_busy(udid) {
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
         // Reload each time: the previous refresh changed the store.
@@ -599,8 +691,8 @@ pub async fn refresh_now(devices: ConnectedDevices, targets: Vec<RefreshTarget>)
             failed += 1;
             continue;
         };
-        let Some((refresh_device, app)) = store.get_refresh_device(&udid).and_then(|device| {
-            let app = device.apps.iter().find(|app| app.path == path)?;
+        let Some((refresh_device, app)) = store.get_refresh_device(udid).and_then(|device| {
+            let app = device.apps.iter().find(|app| app.path == *path)?;
             Some((device, app))
         }) else {
             continue;
@@ -608,7 +700,7 @@ pub async fn refresh_now(devices: ConnectedDevices, targets: Vec<RefreshTarget>)
 
         let start = Instant::now();
         let device = loop {
-            let device = devices.lock().ok().and_then(|d| d.get(&udid).cloned());
+            let device = devices.lock().ok().and_then(|d| d.get(udid).cloned());
             if device.is_some() || start.elapsed() > DEVICE_TIMEOUT {
                 break device;
             }
@@ -686,4 +778,42 @@ pub fn spawn_refresh_daemon() -> (thread::JoinHandle<()>, ConnectedDevices) {
     let devices = daemon.connected_devices();
     let handle = daemon.spawn();
     (handle, devices)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_app_is_listed_once_until_its_refresh_ends() {
+        let app: RefreshApp = serde_json::from_value(serde_json::json!({
+            "path": "/tmp/listed-once.app",
+            "name": "Demo",
+            "scheduled_refresh": Utc::now(),
+        }))
+        .unwrap();
+        let device: RefreshDevice = serde_json::from_value(serde_json::json!({
+            "udid": "listed-once",
+            "name": "Phone",
+            "account": "",
+            "apps": [],
+            "is_mac": false,
+        }))
+        .unwrap();
+        let listed = || {
+            let list = watch_refreshes().borrow().clone();
+            list.into_iter().find(|entry| entry.udid == "listed-once")
+        };
+
+        let queued = QueuedRefresh::new(&device, &app).unwrap();
+        assert!(QueuedRefresh::new(&device, &app).is_none());
+        assert_eq!(listed().unwrap().step, None);
+
+        report(&device.udid, &app.path, InstallStep::Sign, 40);
+        let entry = listed().unwrap();
+        assert_eq!((entry.step, entry.percent), (Some(InstallStep::Sign), 40));
+
+        drop(queued);
+        assert!(listed().is_none());
+    }
 }

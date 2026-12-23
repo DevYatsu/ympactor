@@ -425,6 +425,7 @@ confirm_revoke_body = "Aplikacje podpisane \"%{name}\" przestaną się otwierać
 refresh_all = "Odśwież wszystkie"
 refresh_all_none = "Żadne podłączone urządzenie nie ma aplikacji do odświeżenia."
 refresh_all_started = "Odświeżanie aplikacji: %{count}…"
+refresh_one_started = "Odświeżanie %{app} na %{device}"
 refresh_all_done = "Odświeżono aplikacje: %{count}."
 refresh_all_failed = "Nie udało się odświeżyć %{failed} z %{count} aplikacji."
 apps_history = "Historia odświeżania"

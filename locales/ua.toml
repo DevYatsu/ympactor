@@ -425,6 +425,7 @@ confirm_revoke_body = "Застосунки, підписані \"%{name}\", н�
 refresh_all = "Оновити всі"
 refresh_all_none = "На підключених пристроях немає застосунків для оновлення."
 refresh_all_started = "Оновлення застосунків: %{count}…"
+refresh_one_started = "Оновлення %{app} на %{device}"
 refresh_all_done = "Оновлено застосунків: %{count}."
 refresh_all_failed = "Не вдалося оновити %{failed} з %{count} застосунків."
 apps_history = "Історія оновлень"

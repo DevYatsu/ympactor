@@ -246,6 +246,24 @@ pub(crate) fn macos_activation_subscription() -> Subscription<Message> {
     })
 }
 
+pub(crate) fn refreshes_subscription() -> Subscription<Message> {
+    Subscription::run(|| {
+        iced::stream::channel(
+            10,
+            |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
+                use iced::futures::SinkExt;
+                let mut refreshes = crate::refresh::watch_refreshes();
+                // One may have started already.
+                refreshes.mark_changed();
+                while refreshes.changed().await.is_ok() {
+                    let list = refreshes.borrow_and_update().clone();
+                    let _ = output.send(Message::RefreshesChanged(list)).await;
+                }
+            },
+        )
+    })
+}
+
 pub(crate) fn tray_menu_refresh_subscription() -> Subscription<Message> {
     Subscription::run(|| {
         iced::stream::channel(

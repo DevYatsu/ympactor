@@ -425,6 +425,7 @@ confirm_revoke_body = "Las apps firmadas con \"%{name}\" dejarán de abrirse has
 refresh_all = "Renovar todo"
 refresh_all_none = "Ningún dispositivo conectado tiene apps que renovar."
 refresh_all_started = "Renovando %{count} apps…"
+refresh_one_started = "Actualizando %{app} en %{device}"
 refresh_all_done = "%{count} apps renovadas."
 refresh_all_failed = "No se pudieron renovar %{failed} de %{count} apps."
 apps_history = "Historial de renovaciones"

@@ -8,6 +8,7 @@ use plume_store::{AccountStore, RefreshApp, RefreshDevice};
 use rust_i18n::t;
 
 use crate::appearance;
+use crate::refresh::Refreshing;
 use crate::screen::components;
 
 /// Status of a refresh app, computed from its fields at a given moment.
@@ -175,6 +176,7 @@ impl AppsScreen {
         &self,
         store: Option<&AccountStore>,
         connected_udids: &[String],
+        refreshing: &[Refreshing],
     ) -> Element<'_, Message> {
         let now = Utc::now();
 
@@ -225,7 +227,7 @@ impl AppsScreen {
                 if device.apps.is_empty() {
                     continue;
                 }
-                body.push(self.device_section(device, connected_udids, now));
+                body.push(self.device_section(device, connected_udids, refreshing, now));
             }
             if !store.refresh_history().is_empty() {
                 body.push(self.history_section(store.refresh_history(), now));
@@ -327,6 +329,7 @@ impl AppsScreen {
         &self,
         device: &RefreshDevice,
         connected_udids: &[String],
+        refreshing: &[Refreshing],
         now: DateTime<Utc>,
     ) -> Element<'_, Message> {
         let connected = connected_udids.contains(&device.udid);
@@ -356,7 +359,12 @@ impl AppsScreen {
         let rows: Vec<Element<'_, Message>> = device
             .apps
             .iter()
-            .map(|app| self.app_row(&device.udid, app, connected, now))
+            .map(|app| {
+                let refresh = refreshing
+                    .iter()
+                    .find(|r| r.udid == device.udid && r.path == app.path);
+                self.app_row(&device.udid, app, connected, refresh, now)
+            })
             .collect();
 
         column![header, components::card(components::list(rows)),]
@@ -369,6 +377,7 @@ impl AppsScreen {
         udid: &str,
         app: &RefreshApp,
         connected: bool,
+        refresh: Option<&Refreshing>,
         now: DateTime<Utc>,
     ) -> Element<'_, Message> {
         let app_key = format!("{}|{}", udid, app.path.display());
@@ -450,6 +459,13 @@ impl AppsScreen {
         };
 
         let (kind, label) = match status {
+            _ if refresh.is_some_and(|r| r.step.is_none()) => {
+                (components::StatusKind::Info, t!("queue_waiting").to_string())
+            }
+            _ if refresh.is_some() => (
+                components::StatusKind::Info,
+                format!("{}%", refresh.map_or(0, |r| r.percent)),
+            ),
             AppStatus::Paused => (
                 components::StatusKind::Neutral,
                 t!("apps_status_paused").to_string(),
@@ -475,7 +491,7 @@ impl AppsScreen {
 
         let app_path = app.path.display().to_string();
         let refresh_btn = button(text(t!("apps_refresh_now")))
-            .on_press_maybe(if connected {
+            .on_press_maybe(if connected && refresh.is_none() {
                 Some(Message::RefreshNow {
                     udid: udid.to_string(),
                     app_path: app_path.clone(),

@@ -425,6 +425,7 @@ confirm_revoke_body = "使用「%{name}」簽名的 App 在重新簽名前將無
 refresh_all = "全部重新整理"
 refresh_all_none = "已連接的裝置上沒有可重新整理的 App。"
 refresh_all_started = "正在重新整理 %{count} 個 App…"
+refresh_one_started = "正在重新整理 %{device} 上的 %{app}"
 refresh_all_done = "已重新整理 %{count} 個 App。"
 refresh_all_failed = "%{count} 個 App 中有 %{failed} 個重新整理失敗。"
 apps_history = "重新整理記錄"

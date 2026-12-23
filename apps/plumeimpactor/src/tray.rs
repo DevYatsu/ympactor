@@ -1,3 +1,5 @@
+use crate::refresh::Refreshing;
+use crate::screen::components::Activity;
 use rust_i18n::t;
 use std::collections::HashMap;
 use tray_icon::{
@@ -46,6 +48,16 @@ pub(crate) struct ImpactorTray {
     action_map: HashMap<MenuId, TrayAction>,
     /// The version that is downloaded and waits for a restart.
     ready_update: Option<String>,
+    activity: Option<Activity>,
+    /// The menu line that follows `activity`.
+    activity_item: MenuItem,
+    refreshing: Vec<Refreshing>,
+}
+
+fn activity_label(activity: &Activity) -> String {
+    let step = activity.step.iter().map(|step| format!(" · {step}"));
+    let step: String = step.collect();
+    format!("{}{step} · {}%", activity.title, activity.percent)
 }
 
 impl ImpactorTray {
@@ -74,12 +86,46 @@ impl ImpactorTray {
             quit_item_id,
             action_map,
             ready_update: None,
+            activity: None,
+            activity_item: MenuItem::new("", false, None),
+            refreshing: Vec::new(),
         }
     }
 
     /// Shown the next time the menu is updated.
     pub(crate) fn set_ready_update(&mut self, version: Option<String>) {
         self.ready_update = version;
+    }
+
+    /// Shows what is running next to the icon and in the menu. Returns whether the menu must
+    /// be built again; progress alone only changes a label, which an open menu survives.
+    pub(crate) fn set_activity(
+        &mut self,
+        activity: Option<Activity>,
+        refreshing: &[Refreshing],
+    ) -> bool {
+        let is_same_list = self.refreshing.len() == refreshing.len()
+            && self
+                .refreshing
+                .iter()
+                .zip(refreshing)
+                .all(|(a, b)| a.udid == b.udid && a.path == b.path);
+        let must_rebuild = !is_same_list || self.activity.is_some() != activity.is_some();
+        if !is_same_list {
+            self.refreshing = refreshing.to_vec();
+        }
+        if self.activity != activity {
+            let label = activity.as_ref().map(activity_label);
+            // Empty rather than `None`, which macOS ignores.
+            let percent = activity.as_ref().map(|a| format!(" {}%", a.percent));
+            if let Some(icon) = &self.icon {
+                icon.set_title(Some(percent.unwrap_or_default()));
+                let _ = icon.set_tooltip(Some(label.as_deref().unwrap_or(crate::APP_DISPLAY_NAME)));
+            }
+            self.activity_item.set_text(label.unwrap_or_default());
+            self.activity = activity;
+        }
+        must_rebuild
     }
 
     pub(crate) fn update_refresh_apps(&mut self, store: &plume_store::AccountStore) {
@@ -89,6 +135,9 @@ impl ImpactorTray {
         let mut action_map = HashMap::new();
         action_map.insert(show_item.id().clone(), TrayAction::Show);
 
+        if self.activity.is_some() {
+            let _ = new_menu.append_items(&[&self.activity_item, &PredefinedMenuItem::separator()]);
+        }
         let _ = new_menu.append(&show_item);
         if let Some(version) = &self.ready_update {
             let update_item =
@@ -114,7 +163,8 @@ impl ImpactorTray {
                 );
                 let _ = new_menu.append(&MenuItem::new(&label, false, None));
 
-                let refresh_all_item = MenuItem::new(&t!("refresh_all"), true, None);
+                let refresh_all_item =
+                    MenuItem::new(&t!("refresh_all"), self.refreshing.is_empty(), None);
                 action_map.insert(refresh_all_item.id().clone(), TrayAction::RefreshAll);
                 let _ = new_menu.append(&refresh_all_item);
             }
@@ -146,8 +196,11 @@ impl ImpactorTray {
                         true,
                     );
 
-                    let refresh_item =
-                        MenuItem::new(&t!("tray_refresh_now"), true, None);
+                    let is_refreshing = self
+                        .refreshing
+                        .iter()
+                        .any(|r| r.udid == *udid && r.path == app.path);
+                    let refresh_item = MenuItem::new(&t!("tray_refresh_now"), !is_refreshing, None);
                     let forget_item = MenuItem::new(&t!("tray_forget_app"), true, None);
 
                     action_map.insert(

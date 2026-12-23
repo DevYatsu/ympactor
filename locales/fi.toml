@@ -425,6 +425,7 @@ confirm_revoke_body = "Varmenteella \"%{name}\" allekirjoitetut sovellukset eiv�
 refresh_all = "Uusi kaikki"
 refresh_all_none = "Millään yhdistetyllä laitteella ei ole uusittavia sovelluksia."
 refresh_all_started = "Uusitaan %{count} sovellusta…"
+refresh_one_started = "Päivitetään %{app} laitteessa %{device}"
 refresh_all_done = "%{count} sovellusta uusittu."
 refresh_all_failed = "%{failed}/%{count} sovelluksen uusiminen epäonnistui."
 apps_history = "Uusimishistoria"

@@ -425,6 +425,7 @@ confirm_revoke_body = "\"%{name}\" ile imzalanan uygulamalar, SideStore, AltStor
 refresh_all = "Tümünü yenile"
 refresh_all_none = "Bağlı cihazlarda yenilenecek uygulama yok."
 refresh_all_started = "%{count} uygulama yenileniyor…"
+refresh_one_started = "%{device} üzerinde %{app} yenileniyor"
 refresh_all_done = "%{count} uygulama yenilendi."
 refresh_all_failed = "%{count} uygulamadan %{failed} tanesi yenilenemedi."
 apps_history = "Yenileme geçmişi"

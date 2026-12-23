@@ -106,6 +106,7 @@ pub enum Message {
         package: Result<plume_utils::Package, String>,
     },
     RefreshAllNow,
+    RefreshesChanged(Vec<crate::refresh::Refreshing>),
     RefreshFinished {
         total: usize,
         failed: usize,
@@ -206,6 +207,7 @@ pub struct Impactor {
     /// The progress screen of an install that keeps running while another screen is shown.
     background_install: Option<progress::ProgressScreen>,
     queue: Option<queue::QueueScreen>,
+    refreshes: Vec<crate::refresh::Refreshing>,
     devices: Vec<Device>,
     selected_device: Option<Device>,
     tray: Option<ImpactorTray>,
@@ -279,6 +281,7 @@ impl Impactor {
                 installer_screen: None,
                 background_install: None,
                 queue: None,
+                refreshes: Vec::new(),
                 devices: Vec::new(),
                 selected_device: None,
                 tray: Some(tray),
@@ -350,9 +353,21 @@ impl Impactor {
         let Some(devices) = REFRESH_DAEMON_DEVICES.get().cloned() else {
             return Task::none();
         };
-        let total = targets.len();
+        let store = Self::init_account_store_sync();
+        let queue: Vec<_> = targets
+            .iter()
+            .filter_map(|(udid, path)| {
+                let device = store.get_refresh_device(udid)?;
+                let app = device.apps.iter().find(|app| app.path == *path)?;
+                crate::refresh::QueuedRefresh::new(device, app)
+            })
+            .collect();
+        let total = queue.len();
+        if total == 0 {
+            return Task::none();
+        }
         subscriptions::run_in_background(
-            move || async move { Ok(crate::refresh::refresh_now(devices, targets).await) },
+            move || async move { Ok(crate::refresh::refresh_now(devices, queue).await) },
             move |result| Message::RefreshFinished {
                 total,
                 failed: result.unwrap_or(total),
@@ -476,8 +491,61 @@ impl Impactor {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.handle(message);
+        let activity = self.install_activity().or_else(|| self.refresh_activity());
+        if let Some(tray) = &mut self.tray
+            && tray.set_activity(activity, &self.refreshes)
+            && let Some(store) = &self.account_store
+        {
+            tray.update_refresh_apps(store);
+        }
+        task
+    }
+
+    fn install_activity(&self) -> Option<components::Activity> {
+        let install = match &self.current_screen {
+            ImpactorScreen::Progress(progress) => Some(progress),
+            _ => self.background_install.as_ref(),
+        };
+        if let Some(install) = install.filter(|install| install.is_installing) {
+            return Some(install.activity());
+        }
+        let queue = self.queue.as_ref().filter(|queue| queue.is_running());
+        queue.map(|queue| queue.activity())
+    }
+
+    fn refresh_activity(&self) -> Option<components::Activity> {
+        let current = self.refreshes.iter().max_by_key(|r| r.percent)?;
+        let step = current.step.map(progress::step_label);
+        let step = step.unwrap_or_else(|| t!("queue_waiting").to_string());
+        let (title, step) = match self.refreshes.len() {
+            1 => (
+                t!(
+                    "refresh_one_started",
+                    app = current.app,
+                    device = current.device
+                ),
+                step,
+            ),
+            count => (
+                t!("refresh_all_started", count = count),
+                format!("{} · {step}", current.app),
+            ),
+        };
+        Some(components::Activity {
+            title: title.to_string(),
+            step: Some(step),
+            percent: current.percent,
+        })
+    }
+
+    fn handle(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::WindowFocused => Task::none(),
+            Message::RefreshesChanged(refreshes) => {
+                self.refreshes = refreshes;
+                Task::none()
+            }
             Message::SystemThemeChanged(mode) => {
                 self.theme = appearance::PlumeTheme::from_mode(mode);
                 Task::none()
@@ -1754,13 +1822,7 @@ impl Impactor {
                         t!("refresh_all_none").to_string(),
                     )));
                 }
-                let banner = components::Banner::info(
-                    t!("refresh_all_started", count = targets.len()).to_string(),
-                );
-                Task::batch([
-                    Task::done(Message::ShowBanner(banner)),
-                    Self::refresh_targets(targets),
-                ])
+                Self::refresh_targets(targets)
             }
             Message::RefreshFinished { total, failed } => {
                 let mut tasks = vec![Task::done(Message::UpdateTrayMenu)];
@@ -2059,6 +2121,7 @@ impl Impactor {
             relaunch_subscription,
             window_subscription,
             frame_subscription,
+            subscriptions::refreshes_subscription(),
             tab_subscription,
             shortcut_subscription,
             iced::system::theme_changes().map(Message::SystemThemeChanged),
@@ -2083,17 +2146,23 @@ impl Impactor {
             } else {
                 let sidebar = self.view_sidebar();
 
-                // The banner sits at the top of the content area, not over the sidebar.
-                let mut content_children = Vec::new();
-                if let Some(banner) = &self.banner {
-                    content_children.push(components::banner_view(banner, Message::DismissBanner));
+                // What runs, then the last message, at the top of the content area and not
+                // over the sidebar. The install pages have their own progress bar.
+                let shows_install = matches!(
+                    self.current_screen,
+                    ImpactorScreen::Progress(_) | ImpactorScreen::Queue
+                );
+                let install = self.install_activity().filter(|_| !shows_install);
+                let mut content = column![];
+                for activity in install.into_iter().chain(self.refresh_activity()) {
+                    content = content.push(components::activity_bar(activity));
                 }
-                content_children.push(self.view_current_screen());
+                if let Some(banner) = &self.banner {
+                    content = content.push(components::banner_view(banner, Message::DismissBanner));
+                }
+                content = content.push(self.view_current_screen());
 
-                let content =
-                    container(column(content_children).spacing(appearance::THEME_PADDING))
-                        .width(Fill)
-                        .height(Fill);
+                let content = container(content).width(Fill).height(Fill);
 
                 row![sidebar, content].width(Fill).height(Fill).into()
             };
@@ -2166,7 +2235,11 @@ impl Impactor {
                 let connected_udids: Vec<String> =
                     self.devices.iter().map(|d| d.udid.clone()).collect();
                 screen
-                    .view(self.account_store.as_ref(), &connected_udids)
+                    .view(
+                        self.account_store.as_ref(),
+                        &connected_udids,
+                        &self.refreshes,
+                    )
                     .map(Message::AppsScreen)
             }
             ImpactorScreen::Settings(screen) => screen

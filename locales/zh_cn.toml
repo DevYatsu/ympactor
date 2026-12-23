@@ -425,6 +425,7 @@ confirm_revoke_body = "使用“%{name}”签名的 App 在重新签名前将无
 refresh_all = "全部刷新"
 refresh_all_none = "已连接的设备上没有可刷新的 App。"
 refresh_all_started = "正在刷新 %{count} 个 App…"
+refresh_one_started = "正在刷新 %{device} 上的 %{app}"
 refresh_all_done = "已刷新 %{count} 个 App。"
 refresh_all_failed = "%{count} 个 App 中有 %{failed} 个刷新失败。"
 apps_history = "刷新记录"
