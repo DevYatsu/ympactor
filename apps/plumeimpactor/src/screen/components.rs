@@ -48,8 +48,14 @@ pub fn page<'a, M: 'a>(
     actions: Vec<Element<'a, M>>,
     body: Element<'a, M>,
 ) -> Element<'a, M> {
-    let header = page_header(title, subtitle, actions);
+    page_with_header(page_header(title, subtitle, actions), body)
+}
 
+/// [`page`] with a header of its own.
+pub fn page_with_header<'a, M: 'a>(
+    header: Element<'a, M>,
+    body: Element<'a, M>,
+) -> Element<'a, M> {
     // Two nested containers: the outer fills the scrollable viewport and centers
     // its child; the inner is capped at CONTENT_MAX_WIDTH, so wide windows keep
     // the content column centered instead of left-aligned. The right padding

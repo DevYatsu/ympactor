@@ -391,17 +391,9 @@ impl PackageScreen {
         let id = self.options.custom_identifier.as_ref().unwrap_or(&pkg_id);
         let ver = self.options.custom_version.as_ref().unwrap_or(&pkg_ver);
 
-        let subtitle = if ver.is_empty() && id.is_empty() {
-            None
-        } else {
-            Some(format!("{ver} · {id}"))
-        };
-
         let body = column![
-            self.view_summary_card(pkg, name, ver, id),
             self.view_saved_options(),
             self.view_general_section(pkg),
-            self.view_icon_section(name),
             self.view_features_section(),
             self.view_advanced_section(),
         ]
@@ -412,7 +404,7 @@ impl PackageScreen {
         // The page scrolls; the footer with the back / install buttons stays
         // pinned below it.
         column![
-            components::page(name.clone(), subtitle, Vec::new(), body),
+            components::page_with_header(self.view_header(pkg, name, ver, id), body),
             self.view_footer(has_device, device_name, has_several_devices),
         ]
         .spacing(appearance::SPACE_XS)
@@ -434,80 +426,53 @@ impl PackageScreen {
         .into()
     }
 
-    /// Read-only summary of the picked app: icon, name, version, bundle ID and
-    /// file size. The editable overrides live in the General section below.
-    fn view_summary_card(
+    /// The picked app as it will be installed, with its icon to change. The other overrides
+    /// live in the General section below.
+    fn view_header(
         &self,
         pkg: &Package,
         name: &str,
         version: &str,
         bundle_id: &str,
     ) -> Element<'_, Message> {
-        const ICON_SIZE: f32 = 64.0;
-
-        let handle = self.icon_handle();
-
-        let icon: Element<'_, Message> = match handle {
-            Some(handle) => container(image(handle.clone()).width(ICON_SIZE).height(ICON_SIZE))
-                .width(ICON_SIZE)
-                .height(ICON_SIZE)
-                .into(),
-            None => container(
-                text(t!("options_no_icon"))
-                    .size(appearance::FONT_CAPTION)
-                    .style(|theme: &Theme| text::Style {
-                        color: Some(appearance::muted_text(theme)),
-                    }),
-            )
-            .width(ICON_SIZE)
-            .height(ICON_SIZE)
-            .align_x(Center)
-            .align_y(Alignment::Center)
-            .style(|theme: &Theme| container::Style {
-                border: iced::Border {
-                    width: 1.0,
-                    color: appearance::border_color(theme),
-                    radius: appearance::RADIUS_M.into(),
-                },
-                ..Default::default()
-            })
-            .into(),
-        };
-
         let size = std::fs::metadata(pkg.package_file())
             .ok()
             .map(|metadata| format_size(metadata.len()));
+        let details: Vec<String> = [version.to_string(), bundle_id.to_string()]
+            .into_iter()
+            .chain(size)
+            .filter(|part| !part.is_empty())
+            .collect();
 
-        let mut info = column![
-            text(name.to_string())
-                .font(appearance::bold_font())
-                .size(appearance::FONT_SUBHEAD),
-            text(version.to_string()).size(appearance::FONT_BODY),
-            text(bundle_id.to_string())
-                .font(appearance::mono_font())
-                .size(appearance::FONT_CAPTION)
-                .style(|theme: &Theme| text::Style {
-                    color: Some(appearance::muted_text(theme)),
-                }),
-        ]
-        .spacing(appearance::SPACE_XS);
-
-        if let Some(size) = size {
-            info = info.push(
-                text(t!("install_size", size = size).to_string())
+        let mut header = row![
+            components::app_icon(self.icon_handle(), name, 64.0),
+            column![
+                text(name.to_string())
+                    .font(appearance::bold_font())
+                    .size(appearance::FONT_TITLE),
+                text(details.join(" · "))
                     .size(appearance::FONT_CAPTION)
                     .style(|theme: &Theme| text::Style {
                         color: Some(appearance::muted_text(theme)),
                     }),
+            ]
+            .spacing(appearance::SPACE_XS)
+            .width(Fill),
+            button(text(t!("options_change_icon")))
+                .on_press(Message::SetCustomIcon)
+                .style(appearance::s_button),
+        ]
+        .spacing(appearance::SPACE_M)
+        .align_y(Alignment::Center);
+
+        if self.custom_icon_path.is_some() {
+            header = header.push(
+                button(text(t!("options_reset_icon")))
+                    .on_press(Message::ClearCustomIcon)
+                    .style(appearance::s_button),
             );
         }
-
-        components::card(
-            row![icon, info]
-                .spacing(appearance::SPACE_L)
-                .align_y(Alignment::Center)
-                .into(),
-        )
+        header.into()
     }
 
     /// Says where the options come from, when they are not the defaults.
@@ -598,66 +563,6 @@ impl PackageScreen {
                     .width(Fill)
                     .into(),
             ),
-        )
-    }
-
-    /// Custom icon picker as a card row: preview, app name, chosen file and
-    /// the change / reset actions.
-    fn view_icon_section(&self, name: &str) -> Element<'_, Message> {
-        const ICON_SIZE: f32 = 48.0;
-
-        let handle = self.icon_handle();
-
-        let preview: Element<'_, Message> = match handle {
-            Some(handle) => container(image(handle.clone()).width(ICON_SIZE).height(ICON_SIZE))
-                .width(ICON_SIZE)
-                .height(ICON_SIZE)
-                .into(),
-            None => container(
-                text(t!("options_no_icon"))
-                    .size(appearance::FONT_CAPTION)
-                    .style(|theme: &Theme| text::Style {
-                        color: Some(appearance::muted_text(theme)),
-                    }),
-            )
-            .width(ICON_SIZE)
-            .height(ICON_SIZE)
-            .align_x(Center)
-            .align_y(Alignment::Center)
-            .into(),
-        };
-
-        let subtitle = self
-            .custom_icon_path
-            .as_ref()
-            .and_then(|p| p.file_name())
-            .and_then(|n| n.to_str())
-            .map(str::to_string);
-
-        let mut actions = row![
-            button(text(t!("options_change_icon")))
-                .on_press(Message::SetCustomIcon)
-                .style(appearance::s_button),
-        ]
-        .spacing(appearance::SPACE_S)
-        .align_y(Alignment::Center);
-
-        if self.custom_icon_path.is_some() {
-            actions = actions.push(
-                button(text(t!("options_reset_icon")))
-                    .on_press(Message::ClearCustomIcon)
-                    .style(appearance::s_button),
-            );
-        }
-
-        components::section(
-            t!("install_app_icon").to_string(),
-            components::card(components::list_row(
-                Some(preview),
-                name.to_string(),
-                subtitle,
-                Some(actions.into()),
-            )),
         )
     }
 
