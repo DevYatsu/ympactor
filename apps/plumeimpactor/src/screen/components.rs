@@ -661,6 +661,17 @@ pub fn copyable_error<'a, M: 'a>(message: String, size: f32) -> Element<'a, M> {
         .into()
 }
 
+/// Shown for a device that would not open the apps installed on it.
+pub fn developer_mode_hint<'a, M: 'a>(device: &String) -> Element<'a, M> {
+    text(t!("developer_mode_needed", device = device).to_string())
+        .size(appearance::FONT_CAPTION)
+        .align_x(iced::Center)
+        .style(|theme: &Theme| text::Style {
+            color: Some(theme.palette().warning),
+        })
+        .into()
+}
+
 /// A small "?" icon with a tooltip explaining `text`.
 #[allow(dead_code)]
 pub fn help<'a, M: 'a>(text_content: String) -> Element<'a, M> {

@@ -18,6 +18,7 @@ const FLIGHT_MAX_WIDTH: f32 = 520.0;
 pub struct ProgressContext {
     pub app_name: String,
     pub device_name: Option<String>,
+    pub is_developer_mode_off: bool,
     pub icon: Option<image::Handle>,
     pub export: bool,
     pub apple_id_signing: bool,
@@ -344,6 +345,13 @@ impl ProgressScreen {
                 .size(appearance::THEME_FONT_SIZE_HEADING);
 
                 let mut card_content = column![center_x(title)].spacing(appearance::SPACE_S);
+
+                if self.ctx.is_developer_mode_off
+                    && let Some(device) = &self.ctx.device_name
+                {
+                    card_content =
+                        card_content.push(center_x(components::developer_mode_hint(device)));
+                }
 
                 if self.ctx.apple_id_signing {
                     card_content = card_content

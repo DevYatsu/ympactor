@@ -17,7 +17,7 @@ mod signing_assets;
 mod sources;
 mod utilties;
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 use iced::Length::Fill;
 use iced::event::{self, Event, Status};
@@ -73,6 +73,8 @@ pub enum Message {
     ComboBoxSelected(String),
     DeviceConnected(Device),
     DeviceDisconnected(u32),
+    /// The UDID of a device, and whether its Developer Mode is off.
+    DeveloperModeChecked(String, bool),
 
     // Tray
     TrayMenuClicked(tray_icon::menu::MenuId),
@@ -211,6 +213,8 @@ pub struct Impactor {
     refreshes: Vec<crate::refresh::Refreshing>,
     devices: Vec<Device>,
     selected_device: Option<Device>,
+    /// UDIDs of the devices whose Developer Mode is off.
+    developer_mode_off: HashSet<String>,
     tray: Option<ImpactorTray>,
     main_window: Option<window::Id>,
     account_store: Option<AccountStore>,
@@ -250,6 +254,27 @@ enum ImpactorScreen {
     Onboarding(onboarding::OnboardingScreen),
 }
 
+fn check_developer_mode(device: &Device) -> Task<Message> {
+    if device.is_mac {
+        return Task::none();
+    }
+    let (device, udid) = (device.clone(), device.udid.clone());
+    crate::subscriptions::run_in_background(
+        move || async move {
+            device
+                .needs_developer_mode()
+                .await
+                .map_err(|e| e.to_string())
+        },
+        move |result| {
+            if let Err(e) = &result {
+                log::debug!("Can't tell whether Developer Mode is on: {e}");
+            }
+            Message::DeveloperModeChecked(udid, result == Ok(true))
+        },
+    )
+}
+
 impl Impactor {
     pub fn new() -> (Self, Task<Message>) {
         let mut tray = ImpactorTray::new();
@@ -285,6 +310,7 @@ impl Impactor {
                 refreshes: Vec::new(),
                 devices: Vec::new(),
                 selected_device: None,
+                developer_mode_off: HashSet::new(),
                 tray: Some(tray),
                 main_window,
                 account_store: Some(store),
@@ -700,7 +726,16 @@ impl Impactor {
 
                 Task::none()
             }
+            Message::DeveloperModeChecked(udid, is_off) => {
+                if is_off {
+                    self.developer_mode_off.insert(udid);
+                } else {
+                    self.developer_mode_off.remove(&udid);
+                }
+                Task::none()
+            }
             Message::DeviceConnected(device) => {
+                let check = check_developer_mode(&device);
                 if !self.devices.iter().any(|d| d.device_id == device.device_id) {
                     self.devices.push(device.clone());
 
@@ -722,12 +757,15 @@ impl Impactor {
                     self.current_screen = ImpactorScreen::Utilities(
                         utilties::UtilitiesScreen::new(self.selected_device.clone()),
                     );
-                    return Task::done(Message::UtilitiesScreen(utilties::Message::RefreshApps(
-                        rppairing_enabled,
-                    )));
+                    return Task::batch([
+                        check,
+                        Task::done(Message::UtilitiesScreen(utilties::Message::RefreshApps(
+                            rppairing_enabled,
+                        ))),
+                    ]);
                 }
 
-                Task::none()
+                check
             }
             Message::DeviceDisconnected(id) => {
                 let udid = self
@@ -2212,13 +2250,17 @@ impl Impactor {
         match &self.current_screen {
             ImpactorScreen::Main(screen) => {
                 let device_name = self.selected_device.as_ref().map(|d| d.name.clone());
+                let is_developer_mode_off = self
+                    .selected_device
+                    .as_ref()
+                    .is_some_and(|d| self.developer_mode_off.contains(&d.udid));
                 let account_email = self
                     .account_store
                     .as_ref()
                     .and_then(|s| s.selected_account())
                     .map(|a| a.email().clone());
                 screen
-                    .view(device_name, account_email)
+                    .view(device_name, is_developer_mode_off, account_email)
                     .map(Message::MainScreen)
             }
             ImpactorScreen::Utilities(screen) => screen.view().map(Message::UtilitiesScreen),
@@ -2580,6 +2622,7 @@ impl Impactor {
                     progress::ProgressContext {
                         app_name: String::new(),
                         device_name: None,
+                        is_developer_mode_off: false,
                         icon: None,
                         export: false,
                         apple_id_signing: false,
@@ -2767,6 +2810,9 @@ impl Impactor {
             let ctx = progress::ProgressContext {
                 app_name: package.get_name().unwrap_or_else(|| "App".to_string()),
                 device_name: device.as_ref().map(|d| d.name.clone()),
+                is_developer_mode_off: device
+                    .as_ref()
+                    .is_some_and(|d| self.developer_mode_off.contains(&d.udid)),
                 icon: installer.icon_handle().cloned(),
                 export: matches!(options.install_mode, SignerInstallMode::Export),
                 apple_id_signing: matches!(options.mode, SignerMode::Pem),

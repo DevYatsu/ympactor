@@ -165,6 +165,7 @@ impl GeneralScreen {
     pub fn view(
         &self,
         device_name: Option<String>,
+        is_developer_mode_off: bool,
         // The sidebar already shows the signed-in email; kept in the signature
         // because mod.rs passes it.
         _account_email: Option<String>,
@@ -199,6 +200,11 @@ impl GeneralScreen {
             t!("drag_and_drop")
         };
 
+        let developer_mode = device_name
+            .as_ref()
+            .filter(|_| is_developer_mode_off)
+            .map(components::developer_mode_hint);
+
         // The phone only looks alive when there is one to install on.
         let (phone, readiness) = match device_name {
             Some(name) => (
@@ -225,6 +231,7 @@ impl GeneralScreen {
             column![
                 scene::view(phone, is_hovering),
                 readiness,
+                developer_mode,
                 text(headline)
                     .font(appearance::bold_font())
                     .size(appearance::FONT_TITLE)
