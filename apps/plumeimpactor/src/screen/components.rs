@@ -1,6 +1,6 @@
 use iced::Length::Fill;
 use iced::widget::{
-    button, column, container, opaque, progress_bar, row, rule, scrollable, text, tooltip,
+    button, column, container, image, opaque, progress_bar, row, rule, scrollable, text, tooltip,
 };
 use iced::{Alignment, Element, Length, Theme};
 use rust_i18n::t;
@@ -190,11 +190,36 @@ pub fn list_row_widget<'a, M: 'a>(
     .into()
 }
 
+/// An app's icon, or its first letter when it has none that can be read.
+pub fn app_icon<'a, M: 'a>(icon: Option<&image::Handle>, name: &str, size: f32) -> Element<'a, M> {
+    if let Some(icon) = icon {
+        return image(icon.clone()).width(size).height(size).into();
+    }
+    let letter = name.chars().next().unwrap_or('?').to_uppercase();
+    container(
+        text(letter.to_string())
+            .size(appearance::FONT_SUBHEAD)
+            .style(|theme: &Theme| text::Style {
+                color: Some(appearance::muted_text(theme)),
+            }),
+    )
+    .center(size)
+    .style(|theme: &Theme| container::Style {
+        border: iced::Border {
+            width: 1.0,
+            color: appearance::border_color(theme),
+            radius: appearance::RADIUS_M.into(),
+        },
+        ..Default::default()
+    })
+    .into()
+}
+
 /// A list of rows with a thin divider between each pair. Wrap in [`card`] for
 /// the surfaced variant.
 #[allow(dead_code)] // used by screens restyled in later phases
 pub fn list<'a, M: 'a>(rows: Vec<Element<'a, M>>) -> Element<'a, M> {
-    let mut col = iced::widget::Column::new();
+    let mut col = iced::widget::Column::new().spacing(appearance::SPACE_S);
     for (index, row) in rows.into_iter().enumerate() {
         if index > 0 {
             col = col.push(divider());

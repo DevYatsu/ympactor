@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use iced::widget::{button, checkbox, column, progress_bar, row, text};
+use iced::widget::{button, checkbox, column, image, progress_bar, row, text};
 use iced::{Element, Task};
 use plume_store::GsaAccount;
 use plume_utils::{Device, Package, PlistInfoTrait, SignerInstallMode, SignerOptions};
@@ -48,6 +48,7 @@ enum JobState {
 struct Job {
     package: Package,
     options: SignerOptions,
+    icon: Option<image::Handle>,
     device: Option<Device>,
     account: Option<GsaAccount>,
 }
@@ -173,6 +174,7 @@ impl QueueScreen {
                 let job = Job {
                     package: item.selected_package.clone()?,
                     options: item.options.clone(),
+                    icon: item.icon_handle().cloned(),
                     device: device.cloned(),
                     account: account.cloned(),
                 };
@@ -306,9 +308,10 @@ impl QueueScreen {
             .into_iter()
             .flatten()
             .collect();
+            let name = app_name(package, &item.options);
             components::list_row(
-                None,
-                app_name(package, &item.options),
+                Some(components::app_icon(item.icon_handle(), &name, 40.0)),
+                name,
                 Some(details.join(" · ")),
                 Some(actions.into()),
             )
@@ -385,9 +388,10 @@ impl QueueScreen {
                 (Some(device), SignerInstallMode::Install) => device.name.clone(),
                 _ => t!("options_install_mode_export").to_string(),
             };
+            let name = app_name(Some(&job.package), &job.options);
             let mut content = column![components::list_row(
-                None,
-                app_name(Some(&job.package), &job.options),
+                Some(components::app_icon(job.icon.as_ref(), &name, 40.0)),
+                name,
                 Some(device),
                 Some(components::status_pill(kind, label)),
             )];

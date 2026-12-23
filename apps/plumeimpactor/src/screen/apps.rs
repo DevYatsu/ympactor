@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
-use iced::widget::{button, column, container, image, progress_bar, row, text};
+use iced::widget::{button, column, image, progress_bar, row, text};
 use iced::{Alignment, Element, Length, Task, Theme};
 use plume_store::{AccountStore, RefreshApp, RefreshDevice};
 use rust_i18n::t;
@@ -407,44 +407,11 @@ impl AppsScreen {
             .or_else(|| app.bundle_id.clone())
             .unwrap_or_else(|| t!("apps_app_fallback").to_string());
 
-        // App icon on the left, 40x40 like the install screen's icon. A rounded
-        // placeholder with the app's first letter keeps rows aligned when the
-        // bundle has no decodable icon.
-        const ROW_ICON_SIZE: f32 = 40.0;
-        let first_letter = title
-            .chars()
-            .next()
-            .unwrap_or('?')
-            .to_uppercase()
-            .to_string();
-        let icon: Element<'_, Message> = match self.icon_handles.get(&app.path) {
-            Some(Some(handle)) => container(
-                image(handle.clone())
-                    .width(ROW_ICON_SIZE)
-                    .height(ROW_ICON_SIZE),
-            )
-            .width(ROW_ICON_SIZE)
-            .height(ROW_ICON_SIZE)
-            .into(),
-            _ => container(text(first_letter).size(appearance::FONT_SUBHEAD).style(
-                |theme: &Theme| text::Style {
-                    color: Some(appearance::muted_text(theme)),
-                },
-            ))
-            .width(ROW_ICON_SIZE)
-            .height(ROW_ICON_SIZE)
-            .align_x(Alignment::Center)
-            .align_y(Alignment::Center)
-            .style(|theme: &Theme| container::Style {
-                border: iced::Border {
-                    width: 1.0,
-                    color: appearance::border_color(theme),
-                    radius: appearance::RADIUS_M.into(),
-                },
-                ..Default::default()
-            })
-            .into(),
-        };
+        let icon = components::app_icon(
+            self.icon_handles.get(&app.path).and_then(Option::as_ref),
+            &title,
+            40.0,
+        );
 
         let mut info_parts: Vec<String> = Vec::new();
         if let Some(expires_at) = app.expires_at {
@@ -614,7 +581,7 @@ impl AppsScreen {
             );
         }
 
-        col.padding(iced::Padding::ZERO.vertical(appearance::SPACE_M))
+        col.padding(iced::Padding::ZERO.vertical(appearance::SPACE_XS))
             .into()
     }
 }
