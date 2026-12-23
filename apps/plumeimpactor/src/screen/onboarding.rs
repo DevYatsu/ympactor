@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use iced::widget::{button, column, container, row, text};
+use iced::widget::{button, column, container, progress_bar, row, scrollable, text};
 use iced::{Alignment, Element, Fill, Task};
 use plume_utils::Device;
 use rust_i18n::t;
@@ -8,6 +8,7 @@ use rust_i18n::t;
 use crate::appearance;
 use crate::screen::components;
 use crate::screen::login;
+use crate::screen::progress;
 use crate::screen::scene;
 use crate::screen::settings;
 
@@ -156,6 +157,18 @@ impl OnboardingScreen {
             Step::Device => (3, self.view_device(device)),
         };
 
+        // The way to the phone, as on the install page: it gets there once one is paired.
+        let has_phone = self.step == Step::Device && self.is_paired(device);
+        let way = row![
+            scene::logo(48.0),
+            progress_bar(0.0..=4.0, if has_phone { 4.0 } else { n as f32 })
+                .girth(8)
+                .style(appearance::s_progress),
+            progress::phone(has_phone),
+        ]
+        .spacing(appearance::SPACE_L)
+        .align_y(Alignment::Center);
+
         let card_content = column![
             container(
                 text(t!("onboarding_step_indicator", current = n, total = 3))
@@ -174,11 +187,22 @@ impl OnboardingScreen {
 
         // Center the card both horizontally and vertically in the full-window layout.
         // The max_width caps the card at ~440px for readability.
-        container(container(card).max_width(440.0).width(Fill))
+        let content = column![way, card].spacing(appearance::SPACE_XL);
+        // A long sign-in error must not push the buttons out of a small window.
+        let content = scrollable(
+            container(content).padding(iced::Padding::ZERO.horizontal(appearance::SCROLLBAR_GUTTER)),
+        )
+        .direction(appearance::thin_scrollbar())
+        .style(appearance::s_scrollable);
+        container(container(content).max_width(440.0 + 2.0 * appearance::SCROLLBAR_GUTTER))
             .width(Fill)
             .height(Fill)
             .center(Fill)
             .into()
+    }
+
+    fn is_paired(&self, device: Option<&Device>) -> bool {
+        device.is_some() && matches!(self.pair_result, Some(Ok(())))
     }
 
     fn view_welcome(&self) -> Element<'_, Message> {
@@ -298,6 +322,10 @@ impl OnboardingScreen {
             team_buttons = team_buttons.push(team_button);
         }
 
+        let heading = text(t!("settings_team"))
+            .font(appearance::bold_font())
+            .size(appearance::FONT_SUBHEAD);
+
         let helper = text(t!("onboarding_team_helper"))
             .size(appearance::FONT_CAPTION)
             .style(|theme: &iced::Theme| text::Style {
@@ -308,7 +336,7 @@ impl OnboardingScreen {
             .on_press_maybe(self.selected_team_id.clone().map(Message::ContinueTeam))
             .style(appearance::p_button);
 
-        column![team_buttons, helper, continue_button,]
+        column![heading, team_buttons, helper, continue_button]
             .spacing(appearance::SPACE_M)
             .align_x(Alignment::Center)
             .into()
@@ -319,12 +347,27 @@ impl OnboardingScreen {
             .font(appearance::bold_font())
             .size(appearance::FONT_SUBHEAD);
 
+        let is_paired = self.is_paired(device);
+        let check = |number, is_done: bool, label| {
+            row![
+                components::marker(
+                    if is_done { "✓" } else { number },
+                    |theme| theme.palette().primary,
+                    is_done,
+                ),
+                text(label),
+            ]
+            .spacing(appearance::SPACE_M)
+            .align_y(Alignment::Center)
+        };
+        // Only pairing tells that the device was unlocked.
         let checklist = column![
-            text(t!("onboarding_device_checklist_1")),
-            text(t!("onboarding_device_checklist_2")),
-            text(t!("onboarding_device_checklist_3")),
+            check("1", device.is_some(), t!("onboarding_device_checklist_1")),
+            check("2", is_paired, t!("onboarding_device_checklist_2")),
+            check("3", is_paired, t!("onboarding_device_checklist_3")),
         ]
-        .spacing(appearance::SPACE_S);
+        .spacing(appearance::SPACE_M)
+        .width(Fill);
 
         let status_line = match device {
             None => {
@@ -336,7 +379,7 @@ impl OnboardingScreen {
         };
 
         let mut trust_button = None;
-        if device.is_some() {
+        if device.is_some() && !is_paired {
             let label = if self.pairing_in_progress {
                 t!("onboarding_pairing").to_string()
             } else {
@@ -349,7 +392,7 @@ impl OnboardingScreen {
                     } else {
                         Some(Message::TrustDevice)
                     })
-                    .style(appearance::s_button),
+                    .style(appearance::p_button),
             );
         }
 
@@ -372,19 +415,18 @@ impl OnboardingScreen {
             }
         }
 
-        let buttons = row![
-            button(text(t!("onboarding_skip_for_now")))
-                .on_press(Message::Finish)
-                .style(appearance::s_button),
-            container(text("")).width(Fill),
-            button(text(t!("onboarding_finish")))
-                .on_press(Message::Finish)
-                .style(appearance::p_button),
-        ]
-        .spacing(appearance::SPACE_S)
-        .align_y(Alignment::Center);
+        // Until the device trusts this computer, the way out is a choice and not the main action.
+        // One that already does needs no pairing, so it can be left too.
+        let (label, style): (_, fn(&iced::Theme, button::Status) -> button::Style) = if is_paired {
+            (t!("onboarding_finish"), appearance::p_button)
+        } else {
+            (t!("onboarding_skip_for_now"), appearance::s_button)
+        };
+        let buttons = container(button(text(label)).on_press(Message::Finish).style(style))
+            .width(Fill)
+            .align_x(Alignment::End);
 
-        let mut content = column![heading, checklist, status_line].spacing(appearance::SPACE_M);
+        let mut content = column![heading, checklist, status_line].spacing(appearance::SPACE_L);
 
         if let Some(tb) = trust_button {
             content = content.push(tb);

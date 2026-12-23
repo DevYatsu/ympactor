@@ -513,7 +513,7 @@ fn glyph_tile<'a, M: 'a>(glyph: &'static str) -> Element<'a, M> {
 }
 
 /// A phone that lights up when the app lands on it.
-fn phone<'a, M: 'a>(has_landed: bool) -> Element<'a, M> {
+pub fn phone<'a, M: 'a>(has_landed: bool) -> Element<'a, M> {
     let speaker = container(text(""))
         .width(12)
         .height(3)
