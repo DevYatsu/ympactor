@@ -345,6 +345,7 @@ mod tests {
             udid: String::new(),
             device_id: 0,
             usbmuxd_device: None,
+            wifi_address: None,
             is_mac: false,
         });
         let lines = (0..MAX_LOG_LINES + 10).map(|i| format!("App line {i}"));

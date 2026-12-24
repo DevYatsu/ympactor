@@ -1,4 +1,6 @@
-use iced::widget::{button, column, container, row, text};
+use std::time::Instant;
+
+use iced::widget::{button, column, container, progress_bar, row, scrollable, text};
 use iced::{Alignment, Element, Fill, Task};
 use plume_utils::Device;
 use rust_i18n::t;
@@ -6,6 +8,8 @@ use rust_i18n::t;
 use crate::appearance;
 use crate::screen::components;
 use crate::screen::login;
+use crate::screen::progress;
+use crate::screen::scene;
 use crate::screen::settings;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,6 +22,8 @@ pub enum Step {
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    /// Moves the scene of the first page.
+    Frame(Instant),
     GetStarted,
     /// Handled by the root, which owns the reset confirmation dialog.
     ResetAnisette,
@@ -34,6 +40,8 @@ pub enum Message {
 
 pub struct OnboardingScreen {
     step: Step,
+    scene_start: Option<Instant>,
+    scene_seconds: f32,
     login_form: login::LoginForm,
     teams: Vec<settings::Team>,
     teams_loading: bool,
@@ -47,6 +55,8 @@ impl OnboardingScreen {
     pub fn new() -> Self {
         Self {
             step: Step::Welcome,
+            scene_start: None,
+            scene_seconds: 0.0,
             login_form: login::LoginForm::new(),
             teams: Vec::new(),
             teams_loading: false,
@@ -57,8 +67,18 @@ impl OnboardingScreen {
         }
     }
 
+    /// Whether the scene of the first page still plays.
+    pub fn is_moving(&self) -> bool {
+        self.step == Step::Welcome && self.scene_seconds < scene::SECONDS
+    }
+
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::Frame(now) => {
+                let start = *self.scene_start.get_or_insert(now);
+                self.scene_seconds = now.duration_since(start).as_secs_f32();
+                Task::none()
+            }
             Message::ResetAnisette => Task::none(),
             Message::GetStarted => {
                 self.step = Step::SignIn;
@@ -130,69 +150,136 @@ impl OnboardingScreen {
     }
 
     pub fn view(&self, device: Option<&Device>) -> Element<'_, Message> {
-        let step_indicator = match self.step {
-            Step::Welcome => None,
-            Step::SignIn => Some(1),
-            Step::Team => Some(2),
-            Step::Device => Some(3),
+        let (n, step_content) = match self.step {
+            Step::Welcome => return self.view_welcome(),
+            Step::SignIn => (1, self.view_signin()),
+            Step::Team => (2, self.view_team()),
+            Step::Device => (3, self.view_device(device)),
         };
 
-        let step_content = match self.step {
-            Step::Welcome => self.view_welcome(),
-            Step::SignIn => self.view_signin(),
-            Step::Team => self.view_team(),
-            Step::Device => self.view_device(device),
-        };
+        // The way to the phone, as on the install page: it gets there once one is paired.
+        let has_phone = self.step == Step::Device && self.is_paired(device);
+        let way = row![
+            scene::logo(48.0),
+            progress_bar(0.0..=4.0, if has_phone { 4.0 } else { n as f32 })
+                .girth(8)
+                .style(appearance::s_progress),
+            progress::phone(has_phone),
+        ]
+        .spacing(appearance::SPACE_L)
+        .align_y(Alignment::Center);
 
-        let mut card_content = column![].spacing(appearance::SPACE_L);
-
-        if let Some(n) = step_indicator {
-            card_content = card_content.push(
-                container(
-                    text(t!("onboarding_step_indicator", current = n, total = 3))
-                        .size(appearance::FONT_CAPTION)
-                        .style(|theme: &iced::Theme| text::Style {
-                            color: Some(appearance::muted_text(theme)),
-                        }),
-                )
-                .width(Fill)
-                .align_x(Alignment::Center),
-            );
-        }
-
-        card_content = card_content.push(step_content);
+        let card_content = column![
+            container(
+                text(t!("onboarding_step_indicator", current = n, total = 3))
+                    .size(appearance::FONT_CAPTION)
+                    .style(|theme: &iced::Theme| text::Style {
+                        color: Some(appearance::muted_text(theme)),
+                    }),
+            )
+            .width(Fill)
+            .align_x(Alignment::Center),
+            step_content,
+        ]
+        .spacing(appearance::SPACE_L);
 
         let card = components::card(card_content.into());
 
         // Center the card both horizontally and vertically in the full-window layout.
         // The max_width caps the card at ~440px for readability.
-        container(container(card).max_width(440.0).width(Fill))
+        let content = column![way, card].spacing(appearance::SPACE_XL);
+        // A long sign-in error must not push the buttons out of a small window.
+        let content = scrollable(
+            container(content).padding(iced::Padding::ZERO.horizontal(appearance::SCROLLBAR_GUTTER)),
+        )
+        .direction(appearance::thin_scrollbar())
+        .style(appearance::s_scrollable);
+        container(container(content).max_width(440.0 + 2.0 * appearance::SCROLLBAR_GUTTER))
             .width(Fill)
             .height(Fill)
             .center(Fill)
             .into()
     }
 
+    fn is_paired(&self, device: Option<&Device>) -> bool {
+        device.is_some() && matches!(self.pair_result, Some(Ok(())))
+    }
+
     fn view_welcome(&self) -> Element<'_, Message> {
-        let heading = text(t!("onboarding_app_name"))
-            .font(appearance::bold_font())
-            .size(appearance::FONT_TITLE);
+        let muted = |theme: &iced::Theme| text::Style {
+            color: Some(appearance::muted_text(theme)),
+        };
 
-        let paragraphs = column![
-            text(t!("onboarding_welcome_what")),
-            text(t!("onboarding_welcome_why")),
-            text(t!("onboarding_welcome_expiry")),
+        let heading = column![
+            text(t!("onboarding_app_name"))
+                .font(appearance::bold_font())
+                .size(28),
+            text(t!("onboarding_welcome_what"))
+                .size(appearance::FONT_SUBHEAD)
+                .style(muted),
         ]
-        .spacing(appearance::SPACE_M);
+        .spacing(appearance::SPACE_S)
+        .align_x(Alignment::Center);
 
-        let get_started = button(text(t!("onboarding_get_started")))
-            .on_press(Message::GetStarted)
-            .style(appearance::p_button);
+        let point = |number, title, body| {
+            column![
+                row![
+                    components::marker(number, |theme| theme.palette().primary, false),
+                    text(title).font(appearance::bold_font()),
+                ]
+                .spacing(appearance::SPACE_S)
+                .align_y(Alignment::Center),
+                text(body).size(appearance::FONT_CAPTION).style(muted),
+            ]
+            .spacing(appearance::SPACE_S)
+            .width(Fill)
+        };
+        let points = row![
+            point(
+                "1",
+                t!("onboarding_welcome_pick_title"),
+                t!("onboarding_welcome_pick"),
+            ),
+            point(
+                "2",
+                t!("onboarding_welcome_why_title"),
+                t!("onboarding_welcome_why"),
+            ),
+            point(
+                "3",
+                t!("onboarding_welcome_expiry_title"),
+                t!("onboarding_welcome_expiry"),
+            ),
+        ]
+        .spacing(appearance::SPACE_XL);
 
-        column![heading, paragraphs, get_started]
-            .spacing(appearance::SPACE_L)
+        let get_started = button(
+            text(t!("onboarding_get_started"))
+                .font(appearance::bold_font())
+                .size(appearance::FONT_SUBHEAD),
+        )
+        .on_press(Message::GetStarted)
+        .padding(
+            iced::Padding::ZERO
+                .vertical(appearance::SPACE_M)
+                .horizontal(appearance::SPACE_XL * 2.0),
+        )
+        .style(appearance::p_button);
+
+        container(
+            column![
+                scene::view(self.scene_seconds, false),
+                heading,
+                points,
+                get_started,
+            ]
+            .spacing(appearance::SPACE_XL)
             .align_x(Alignment::Center)
-            .into()
+            .max_width(appearance::CONTENT_MAX_WIDTH),
+        )
+        .padding(iced::Padding::ZERO.horizontal(appearance::SPACE_M))
+        .center(Fill)
+        .into()
     }
 
     fn view_signin(&self) -> Element<'_, Message> {
@@ -235,6 +322,10 @@ impl OnboardingScreen {
             team_buttons = team_buttons.push(team_button);
         }
 
+        let heading = text(t!("settings_team"))
+            .font(appearance::bold_font())
+            .size(appearance::FONT_SUBHEAD);
+
         let helper = text(t!("onboarding_team_helper"))
             .size(appearance::FONT_CAPTION)
             .style(|theme: &iced::Theme| text::Style {
@@ -245,7 +336,7 @@ impl OnboardingScreen {
             .on_press_maybe(self.selected_team_id.clone().map(Message::ContinueTeam))
             .style(appearance::p_button);
 
-        column![team_buttons, helper, continue_button,]
+        column![heading, team_buttons, helper, continue_button]
             .spacing(appearance::SPACE_M)
             .align_x(Alignment::Center)
             .into()
@@ -256,12 +347,27 @@ impl OnboardingScreen {
             .font(appearance::bold_font())
             .size(appearance::FONT_SUBHEAD);
 
+        let is_paired = self.is_paired(device);
+        let check = |number, is_done: bool, label| {
+            row![
+                components::marker(
+                    if is_done { "✓" } else { number },
+                    |theme| theme.palette().primary,
+                    is_done,
+                ),
+                text(label),
+            ]
+            .spacing(appearance::SPACE_M)
+            .align_y(Alignment::Center)
+        };
+        // Only pairing tells that the device was unlocked.
         let checklist = column![
-            text(t!("onboarding_device_checklist_1")),
-            text(t!("onboarding_device_checklist_2")),
-            text(t!("onboarding_device_checklist_3")),
+            check("1", device.is_some(), t!("onboarding_device_checklist_1")),
+            check("2", is_paired, t!("onboarding_device_checklist_2")),
+            check("3", is_paired, t!("onboarding_device_checklist_3")),
         ]
-        .spacing(appearance::SPACE_S);
+        .spacing(appearance::SPACE_M)
+        .width(Fill);
 
         let status_line = match device {
             None => {
@@ -273,7 +379,7 @@ impl OnboardingScreen {
         };
 
         let mut trust_button = None;
-        if device.is_some() {
+        if device.is_some() && !is_paired {
             let label = if self.pairing_in_progress {
                 t!("onboarding_pairing").to_string()
             } else {
@@ -286,7 +392,7 @@ impl OnboardingScreen {
                     } else {
                         Some(Message::TrustDevice)
                     })
-                    .style(appearance::s_button),
+                    .style(appearance::p_button),
             );
         }
 
@@ -309,19 +415,18 @@ impl OnboardingScreen {
             }
         }
 
-        let buttons = row![
-            button(text(t!("onboarding_skip_for_now")))
-                .on_press(Message::Finish)
-                .style(appearance::s_button),
-            container(text("")).width(Fill),
-            button(text(t!("onboarding_finish")))
-                .on_press(Message::Finish)
-                .style(appearance::p_button),
-        ]
-        .spacing(appearance::SPACE_S)
-        .align_y(Alignment::Center);
+        // Until the device trusts this computer, the way out is a choice and not the main action.
+        // One that already does needs no pairing, so it can be left too.
+        let (label, style): (_, fn(&iced::Theme, button::Status) -> button::Style) = if is_paired {
+            (t!("onboarding_finish"), appearance::p_button)
+        } else {
+            (t!("onboarding_skip_for_now"), appearance::s_button)
+        };
+        let buttons = container(button(text(label)).on_press(Message::Finish).style(style))
+            .width(Fill)
+            .align_x(Alignment::End);
 
-        let mut content = column![heading, checklist, status_line].spacing(appearance::SPACE_M);
+        let mut content = column![heading, checklist, status_line].spacing(appearance::SPACE_L);
 
         if let Some(tb) = trust_button {
             content = content.push(tb);

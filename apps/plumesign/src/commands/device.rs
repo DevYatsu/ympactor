@@ -55,6 +55,7 @@ pub async fn execute(args: DeviceArgs) -> Result<()> {
                     udid: String::new(),
                     device_id: 0,
                     usbmuxd_device: None,
+                    wifi_address: None,
                     is_mac: true,
                 }
             } else {
@@ -109,7 +110,7 @@ pub async fn install_app(device: &Device, app_path: &PathBuf) -> Result<()> {
     } else {
         device
             .install_app(app_path, |progress| async move {
-                log::info!("Installation progress: {}%", progress);
+                log::info!("Installation progress: {progress:?}");
             })
             .await?;
     }

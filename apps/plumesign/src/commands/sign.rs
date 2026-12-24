@@ -133,6 +133,7 @@ pub async fn execute(args: SignArgs) -> Result<()> {
                     udid,
                     device_id: 0,
                     usbmuxd_device: None,
+                    wifi_address: None,
                     is_mac: true,
                 })
             } else {

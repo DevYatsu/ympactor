@@ -16,13 +16,21 @@ Some distributions (like Bazzite) may need you to run `sudo update-crypto-polici
 
 ## Screenshots
 
-| Install | My Apps |
-|---------|---------|
-| ![Install](screenshots/install.png) | ![My Apps](screenshots/my-apps.png) |
+![The welcome screen: apps fly from Ympactor to an iPhone](screenshots/welcome.png)
 
-| Device tools | Settings |
-|--------------|----------|
-| ![Device tools](screenshots/device-tools.png) | ![Settings](screenshots/settings.png) |
+A free Apple ID is enough. Pick an app, sign it as yours, and Ympactor keeps it running.
+
+| Watch every step | Forget the 7-day limit |
+|------------------|------------------------|
+| ![An app being sent to an iPhone](screenshots/install.png) | ![My Apps, with the time each app has left](screenshots/my-apps.png) |
+| Drop in an `.ipa`, over USB or Wi-Fi. You can keep using Ympactor while it installs. | See how long each app has left. Ympactor re-signs them in the background before they expire. |
+
+| Browse app sources | Make it yours |
+|--------------------|---------------|
+| ![The apps of a source, ready to install](screenshots/sources.png) | ![The options of an app before it is installed](screenshots/options.png) |
+| Add an AltStore-style source and install its apps in one click, or paste a direct link. | Change the name, icon and version, add tweaks, or turn on file sharing and 120 Hz. |
+
+<sub>The apps, source and account shown are made up.</sub>
 
 ## About this fork
 

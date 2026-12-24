@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use auto_launcher::AutoLaunchBuilder;
+use rust_i18n::t;
 
 #[cfg(target_os = "linux")]
 use auto_launcher::LinuxLaunchMode;
@@ -26,20 +27,97 @@ pub(crate) fn files_from_args() -> Vec<PathBuf> {
         .collect()
 }
 
+/// Whether the system will really start the app: the user can also turn it off in the
+/// system's own settings, which leaves our entry in place.
 pub(crate) fn auto_start_enabled() -> bool {
     build_auto_launcher()
         .and_then(|launcher| launcher.is_enabled().map_err(|e| e.to_string()))
         .unwrap_or(false)
+        && !is_blocked_by_system()
 }
 
 pub(crate) fn set_auto_start_enabled(enabled: bool) -> Result<(), String> {
     let launcher = build_auto_launcher()?;
 
-    if enabled {
-        launcher.enable().map_err(|e| e.to_string())
-    } else {
-        launcher.disable().map_err(|e| e.to_string())
+    if !enabled {
+        return launcher.disable().map_err(|e| e.to_string());
     }
+    launcher.enable().map_err(|e| e.to_string())?;
+    if auto_start_enabled() {
+        return Ok(());
+    }
+    // Only the user can lift the block, so take them to the right place.
+    #[cfg(target_os = "macos")]
+    let _ = open::that("x-apple.systempreferences:com.apple.LoginItems-Settings.extension");
+    Err(t!("auto_start_blocked").to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn launch_agent_path() -> Option<PathBuf> {
+    let file = format!("Library/LaunchAgents/{}.plist", crate::APP_NAME);
+    Some(PathBuf::from(std::env::var_os("HOME")?).join(file))
+}
+
+/// Off in System Settings › Login Items, or left behind by a copy that was moved or deleted.
+#[cfg(target_os = "macos")]
+fn is_blocked_by_system() -> bool {
+    let Some(path) = launch_agent_path() else {
+        return false;
+    };
+    !agent_program(&path).is_some_and(|program| program.exists()) || needs_approval(&path)
+}
+
+#[cfg(target_os = "macos")]
+fn needs_approval(agent: &std::path::Path) -> bool {
+    use objc2::{msg_send, rc::Retained, runtime::AnyClass};
+    use objc2_foundation::{NSString, NSURL};
+
+    #[link(name = "ServiceManagement", kind = "framework")]
+    unsafe extern "C" {}
+    /// `SMAppServiceStatusRequiresApproval`
+    const REQUIRES_APPROVAL: isize = 2;
+
+    // Missing before macOS 13, which has no such setting.
+    let Some(service) = AnyClass::get(c"SMAppService") else {
+        return false;
+    };
+    let url: Retained<NSURL> =
+        NSURL::fileURLWithPath(&NSString::from_str(&agent.to_string_lossy()));
+    // SAFETY: a class method that takes an NSURL and returns an NSInteger enum.
+    let status: isize = unsafe { msg_send![service, statusForLegacyURL: &*url] };
+    status == REQUIRES_APPROVAL
+}
+
+/// The program a launch agent starts.
+#[cfg(target_os = "macos")]
+fn agent_program(path: &std::path::Path) -> Option<PathBuf> {
+    let agent = plist::Value::from_file(path).ok()?;
+    let arguments = agent.as_dictionary()?.get("ProgramArguments")?.as_array()?;
+    Some(arguments.first()?.as_string()?.into())
+}
+
+/// Desktops turn an autostart entry off by marking it, not by deleting it.
+#[cfg(target_os = "linux")]
+fn is_blocked_by_system() -> bool {
+    let Some(home) = std::env::var_os("HOME") else {
+        return false;
+    };
+    let file = format!(".config/autostart/{}.desktop", crate::APP_NAME);
+    std::fs::read_to_string(PathBuf::from(home).join(file)).is_ok_and(|entry| is_turned_off(&entry))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn is_turned_off(entry: &str) -> bool {
+    entry.lines().any(|line| {
+        let line = line.replace(' ', "");
+        line == "Hidden=true" || line == "X-GNOME-Autostart-enabled=false"
+    })
+}
+
+/// The launcher library already reads the switch in Task Manager.
+#[cfg(target_os = "windows")]
+fn is_blocked_by_system() -> bool {
+    false
 }
 
 fn build_auto_launcher() -> Result<auto_launcher::AutoLaunch, String> {
@@ -64,5 +142,42 @@ fn build_auto_launcher() -> Result<auto_launcher::AutoLaunch, String> {
 }
 
 fn resolve_app_path() -> Result<PathBuf, std::io::Error> {
-    std::env::current_exe()
+    // An AppImage runs from a mount that is gone after a restart.
+    let exe = std::env::current_exe()?;
+    match (std::env::var_os("APPIMAGE"), std::env::var_os("APPDIR")) {
+        // An app started from another AppImage inherits these variables from it.
+        (Some(file), Some(mount)) if exe.starts_with(&mount) => Ok(file.into()),
+        _ => Ok(exe),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_desktop_entry_can_be_turned_off() {
+        let entry = "[Desktop Entry]\nExec=/opt/Impactor --tray\n";
+        assert!(!is_turned_off(entry));
+        assert!(is_turned_off(&format!("{entry}Hidden=true")));
+        assert!(is_turned_off(&format!(
+            "{entry}X-GNOME-Autostart-enabled = false\n"
+        )));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_program_of_an_agent_is_its_first_argument() {
+        let path = std::env::temp_dir().join(format!("ympactor-agent-{}", std::process::id()));
+        std::fs::write(
+            &path,
+            r#"<?xml version="1.0"?><plist version="1.0"><dict><key>ProgramArguments</key>
+            <array><string>/a/b c</string><string>--tray</string></array></dict></plist>"#,
+        )
+        .unwrap();
+        let program = agent_program(&path);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(program, Some(PathBuf::from("/a/b c")));
+        assert_eq!(agent_program(&path), None);
+    }
 }

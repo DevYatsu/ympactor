@@ -1,7 +1,7 @@
 use iced::{Subscription, window};
-use idevice::usbmuxd::{UsbmuxdConnection, UsbmuxdListenEvent};
+use idevice::usbmuxd::{Connection, UsbmuxdConnection, UsbmuxdDevice, UsbmuxdListenEvent};
 use rust_i18n::t;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::Arc;
 use tray_icon::{TrayIconEvent, menu::MenuEvent};
 
@@ -9,7 +9,7 @@ use crate::{
     defaults::get_data_path,
     screen::{Message, general},
 };
-use plume_utils::{Bundle, Device, PlistInfoTrait};
+use plume_utils::{Bundle, Device, InstallProgress, PlistInfoTrait};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InstallStep {
@@ -22,6 +22,16 @@ pub(crate) enum InstallStep {
     Install,
     Export,
     SaveForRefresh,
+}
+
+impl InstallStep {
+    /// The step and the overall percentage while the app goes to the device.
+    pub(crate) fn of(progress: InstallProgress) -> (Self, i32) {
+        match progress {
+            InstallProgress::Sending(percent) => (Self::Send, 70 + percent * 15 / 100),
+            InstallProgress::Installing(percent) => (Self::Install, 85 + percent / 10),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -91,18 +101,23 @@ pub(crate) fn device_listener() -> Subscription<Message> {
                                     udid: mac_udid,
                                     device_id: u32::MAX,
                                     usbmuxd_device: None,
+                                    wifi_address: None,
                                     is_mac: true,
                                 }));
                             }
                         }
 
+                        let seen = crate::wifi::SeenDevices::default();
+                        tokio::spawn(crate::wifi::watch(seen.clone(), tx.clone()));
+
                         // usbmuxd may be missing at launch or restart later, so keep trying.
-                        let mut known = HashSet::new();
+                        let mut known = HashMap::new();
                         loop {
-                            if let Err(e) = watch_devices(&tx, &mut known).await {
+                            if let Err(e) = watch_devices(&tx, &mut known, &seen).await {
                                 log::debug!("Lost the usbmuxd connection: {e}");
                             }
-                            for id in known.drain() {
+                            for (id, report) in known.drain() {
+                                report.abort();
                                 let _ = tx.unbounded_send(Message::DeviceDisconnected(id));
                             }
                             if tx.is_closed() {
@@ -121,36 +136,56 @@ pub(crate) fn device_listener() -> Subscription<Message> {
     })
 }
 
-/// Reports device changes until the usbmuxd connection fails. `known` holds the IDs
-/// reported as connected.
+/// Reports device changes until the usbmuxd connection fails. `known` holds the connected
+/// devices, by ID, with the task that reports each of them.
 async fn watch_devices(
     tx: &iced::futures::channel::mpsc::UnboundedSender<Message>,
-    known: &mut HashSet<u32>,
+    known: &mut HashMap<u32, tokio::task::JoinHandle<()>>,
+    seen: &crate::wifi::SeenDevices,
 ) -> Result<(), idevice::IdeviceError> {
     use iced::futures::StreamExt;
 
     let mut muxer = UsbmuxdConnection::default().await?;
-    for dev in muxer.get_devices().await? {
-        known.insert(dev.device_id);
-        let _ = tx.unbounded_send(Message::DeviceConnected(Device::new(dev).await));
-    }
-
+    // Listening starts by replaying the devices that are already connected.
     let mut stream = muxer.listen().await?;
     while let Some(event) = stream.next().await {
         match event? {
-            // Listening starts by replaying the devices that are already connected.
+            // In its own task: a device that does not answer must not hide the others.
             UsbmuxdListenEvent::Connected(dev) => {
-                if known.insert(dev.device_id) {
-                    let _ = tx.unbounded_send(Message::DeviceConnected(Device::new(dev).await));
+                if let Ok(mut seen) = seen.lock() {
+                    seen.insert(dev.udid.clone());
                 }
+                known
+                    .entry(dev.device_id)
+                    .or_insert_with(|| tokio::spawn(report_device(dev, tx.clone())));
             }
             UsbmuxdListenEvent::Disconnected(id) => {
-                known.remove(&id);
+                if let Some(report) = known.remove(&id) {
+                    report.abort();
+                }
                 let _ = tx.unbounded_send(Message::DeviceDisconnected(id));
             }
         }
     }
     Ok(())
+}
+
+/// Reports a device once it answers. usbmuxd announces a phone on Wi-Fi only once, even if it
+/// is asleep, so keep asking until it wakes up.
+async fn report_device(
+    dev: UsbmuxdDevice,
+    tx: iced::futures::channel::mpsc::UnboundedSender<Message>,
+) {
+    let is_wifi = matches!(dev.connection_type, Connection::Network(_));
+    loop {
+        let device = Device::new(dev.clone()).await;
+        if !is_wifi || !device.name.is_empty() {
+            let _ = tx.unbounded_send(Message::DeviceConnected(device));
+            return;
+        }
+        log::debug!("{} is on Wi-Fi but does not answer yet", dev.udid);
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    }
 }
 
 pub(crate) fn tray_subscription() -> Subscription<Message> {
@@ -223,6 +258,24 @@ pub(crate) fn macos_activation_subscription() -> Subscription<Message> {
 
                 while let Some(message) = rx.next().await {
                     let _ = output.send(message).await;
+                }
+            },
+        )
+    })
+}
+
+pub(crate) fn refreshes_subscription() -> Subscription<Message> {
+    Subscription::run(|| {
+        iced::stream::channel(
+            10,
+            |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
+                use iced::futures::SinkExt;
+                let mut refreshes = crate::refresh::watch_refreshes();
+                // One may have started already.
+                refreshes.mark_changed();
+                while refreshes.changed().await.is_ok() {
+                    let list = refreshes.borrow_and_update().clone();
+                    let _ = output.send(Message::RefreshesChanged(list)).await;
                 }
             },
         )
@@ -515,15 +568,13 @@ pub(crate) async fn run_installation(
 
                 if !dev.is_mac {
                     let tx_clone = tx.clone();
-                    dev.install_app(package_file.bundle_dir(), move |progress: i32| {
+                    dev.install_app(package_file.bundle_dir(), move |progress| {
                         let tx = tx_clone.clone();
                         // Some libraries expect this future to be processed.
                         // We ensure it sends and resolves immediately.
                         Box::pin(async move {
-                            let _ = tx.send(InstallEvent::Step(
-                                InstallStep::Install,
-                                70 + (progress / 5),
-                            ));
+                            let (step, percent) = InstallStep::of(progress);
+                            let _ = tx.send(InstallEvent::Step(step, percent));
                         })
                     })
                     .await

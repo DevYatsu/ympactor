@@ -45,7 +45,7 @@ pub fn p_button(theme: &Theme, status: button::Status) -> button::Style {
             background: Some(Background::Color(
                 lighten(palette.primary, 0.05).scale_alpha(0.2),
             )),
-            text_color: palette.background.scale_alpha(0.5),
+            text_color: palette.text.scale_alpha(0.5),
             border: Border {
                 color: Color::TRANSPARENT,
                 width: 0.0,
@@ -99,7 +99,7 @@ pub fn d_button(theme: &Theme, status: button::Status) -> button::Style {
             background: Some(Background::Color(
                 lighten(palette.danger, 0.05).scale_alpha(0.2),
             )),
-            text_color: palette.background.scale_alpha(0.5),
+            text_color: palette.text.scale_alpha(0.5),
             border: Border {
                 color: Color::TRANSPARENT,
                 width: 0.0,

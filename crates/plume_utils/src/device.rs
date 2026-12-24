@@ -1,21 +1,28 @@
 use std::fmt;
+use std::net::IpAddr;
 use std::path::{Component, Path, PathBuf};
+use std::pin::Pin;
 
 use idevice::core_device_proxy::CoreDeviceProxy;
 use idevice::installation_proxy::InstallationProxyClient;
 use idevice::lockdown::LockdownClient;
 use idevice::misagent::MisagentClient;
-use idevice::provider::UsbmuxdProvider;
+use idevice::pairing_file::PairingFile;
+use idevice::provider::{IdeviceProvider, UsbmuxdProvider};
 use idevice::remote_pairing::{RemotePairingClient, RpPairingFile};
 use idevice::rsd::RsdHandshake;
 use idevice::usbmuxd::{Connection, UsbmuxdAddr, UsbmuxdDevice};
-use idevice::utils::installation;
-use idevice::{IdeviceService, RemoteXpcClient};
+use idevice::heartbeat::HeartbeatClient;
+use idevice::{Idevice, IdeviceError, IdeviceService, RemoteXpcClient};
 use plume_core::{MobileProvision, write_private};
 
 use crate::Error;
 use crate::options::SignerAppReal;
+use crate::upload::{archive_in_background, upload_archive};
+use crate::{Bundle, PlistInfoTrait};
+use idevice::afc::AfcClient;
 use idevice::afc::opcode::AfcFopenMode;
+use idevice::amfi::AmfiClient;
 use idevice::house_arrest::HouseArrestClient;
 use idevice::usbmuxd::UsbmuxdConnection;
 use plist::Value;
@@ -23,6 +30,9 @@ use plist::Value;
 pub const CONNECTION_LABEL: &str = "plume_info";
 pub const INSTALLATION_LABEL: &str = "plume_install";
 pub const HOUSE_ARREST_LABEL: &str = "plume_house_arrest";
+const STAGING_DIR: &str = "PublicStaging";
+const NAME_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+const WIFI_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 macro_rules! get_dict_string {
     ($dict:expr, $key:expr) => {
@@ -35,15 +45,57 @@ macro_rules! get_dict_string {
     };
 }
 
+/// Reaches a device through usbmuxd, or directly when it has a network address.
+#[derive(Debug, Clone)]
+pub(crate) struct DeviceProvider {
+    usbmuxd: UsbmuxdProvider,
+    wifi_address: Option<IpAddr>,
+}
+
+impl IdeviceProvider for DeviceProvider {
+    fn connect(
+        &self,
+        port: u16,
+    ) -> Pin<Box<dyn Future<Output = Result<Idevice, IdeviceError>> + Send>> {
+        let Some(address) = self.wifi_address else {
+            return self.usbmuxd.connect(port);
+        };
+        let label = self.usbmuxd.label.clone();
+        Box::pin(async move {
+            let stream = tokio::net::TcpStream::connect((address, port)).await?;
+            Ok(Idevice::new(Box::new(stream), label))
+        })
+    }
+
+    fn label(&self) -> &str {
+        self.usbmuxd.label()
+    }
+
+    fn get_pairing_file(
+        &self,
+    ) -> Pin<Box<dyn Future<Output = Result<PairingFile, IdeviceError>> + Send>> {
+        self.usbmuxd.get_pairing_file()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Device {
     pub name: String,
     pub udid: String,
     pub device_id: u32,
     pub usbmuxd_device: Option<UsbmuxdDevice>,
+    /// Set for a device we found on the network ourselves, which usbmuxd cannot reach.
+    pub wifi_address: Option<IpAddr>,
     // On x86_64 macs, `is_mac` variable should never be true
     // since its only true if the device is added manually.
     pub is_mac: bool,
+}
+
+/// How far an install is, in percent of each phase.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum InstallProgress {
+    Sending(i32),
+    Installing(i32),
 }
 
 /// An app the user installed on a device.
@@ -85,17 +137,71 @@ impl InstalledApp {
 
 impl Device {
     pub async fn new(usbmuxd_device: UsbmuxdDevice) -> Self {
-        let name = Self::get_name_from_usbmuxd_device(&usbmuxd_device)
-            .await
-            .unwrap_or_default();
+        // A device that sleeps on Wi-Fi may never answer.
+        let name = tokio::time::timeout(
+            NAME_TIMEOUT,
+            Self::get_name_from_usbmuxd_device(&usbmuxd_device),
+        )
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default();
 
         Device {
             name,
             udid: usbmuxd_device.udid.clone(),
             device_id: usbmuxd_device.device_id,
             usbmuxd_device: Some(usbmuxd_device),
+            wifi_address: None,
             is_mac: false,
         }
+    }
+
+    /// Connects to the device at a network address, if it is one of `udids` and paired with
+    /// this computer. It drops its connections once the heartbeat is no longer answered.
+    pub async fn connect_wifi(
+        address: IpAddr,
+        device_id: u32,
+        udids: impl IntoIterator<Item = String>,
+    ) -> Option<(Self, HeartbeatClient)> {
+        for udid in udids {
+            let mut device = Device {
+                name: String::new(),
+                udid: udid.clone(),
+                device_id,
+                usbmuxd_device: Some(UsbmuxdDevice {
+                    connection_type: Connection::Network(address),
+                    udid,
+                    device_id,
+                }),
+                wifi_address: Some(address),
+                is_mac: false,
+            };
+            match tokio::time::timeout(WIFI_TIMEOUT, device.open_wifi()).await {
+                Ok(Ok((name, heartbeat))) => {
+                    device.name = name;
+                    return Some((device, heartbeat));
+                }
+                Ok(Err(e)) => log::debug!("No device we know at {address}: {e}"),
+                Err(_) => {
+                    log::debug!("{address} does not answer");
+                    return None;
+                }
+            }
+        }
+        None
+    }
+
+    async fn open_wifi(&self) -> Result<(String, HeartbeatClient), Error> {
+        let provider = self.provider(CONNECTION_LABEL)?;
+        let mut lockdown = LockdownClient::connect(&provider).await?;
+        // Fails when the pairing is that of another device.
+        lockdown
+            .start_session(&provider.get_pairing_file().await?)
+            .await?;
+        let values = lockdown.get_value(None, None).await?;
+        let heartbeat = HeartbeatClient::connect(&provider).await?;
+        Ok((get_dict_string!(values, "DeviceName"), heartbeat))
     }
 
     async fn get_name_from_usbmuxd_device(device: &UsbmuxdDevice) -> Result<String, Error> {
@@ -107,15 +213,7 @@ impl Device {
     }
 
     pub async fn installed_apps(&self) -> Result<Vec<SignerAppReal>, Error> {
-        let device = match &self.usbmuxd_device {
-            Some(dev) => dev,
-            None => return Err(Error::Other("Device is not connected via USB".to_string())),
-        };
-
-        let provider = device.to_provider(
-            UsbmuxdAddr::from_env_var().unwrap_or_default(),
-            INSTALLATION_LABEL,
-        );
+        let provider = self.provider(INSTALLATION_LABEL)?;
 
         let mut ic = InstallationProxyClient::connect(&provider).await?;
         let apps = ic.get_apps(Some("User"), None).await?;
@@ -181,24 +279,19 @@ impl Device {
         Ok(())
     }
 
-    pub(crate) fn provider(&self, label: &str) -> Result<UsbmuxdProvider, Error> {
+    pub(crate) fn provider(&self, label: &str) -> Result<DeviceProvider, Error> {
         let device = self
             .usbmuxd_device
             .as_ref()
             .ok_or_else(|| Error::Other("Device is not connected via USB".to_string()))?;
-        Ok(device.to_provider(UsbmuxdAddr::from_env_var().unwrap_or_default(), label))
+        Ok(DeviceProvider {
+            usbmuxd: device.to_provider(UsbmuxdAddr::from_env_var().unwrap_or_default(), label),
+            wifi_address: self.wifi_address,
+        })
     }
 
     pub async fn is_app_installed(&self, bundle_id: &str) -> Result<bool, Error> {
-        let device = match &self.usbmuxd_device {
-            Some(dev) => dev,
-            None => return Err(Error::Other("Device is not connected via USB".to_string())),
-        };
-
-        let provider = device.to_provider(
-            UsbmuxdAddr::from_env_var().unwrap_or_default(),
-            INSTALLATION_LABEL,
-        );
+        let provider = self.provider(INSTALLATION_LABEL)?;
 
         let mut ic = InstallationProxyClient::connect(&provider).await?;
         let apps = ic
@@ -209,14 +302,7 @@ impl Device {
     }
 
     pub async fn install_profile(&self, profile: &MobileProvision) -> Result<(), Error> {
-        if self.usbmuxd_device.is_none() {
-            return Err(Error::Other("Device is not connected via USB".to_string()));
-        }
-
-        let provider = self.usbmuxd_device.clone().unwrap().to_provider(
-            UsbmuxdAddr::from_env_var().unwrap_or_default(),
-            INSTALLATION_LABEL,
-        );
+        let provider = self.provider(INSTALLATION_LABEL)?;
 
         let mut mc = MisagentClient::connect(&provider).await?;
         mc.install(profile.data.clone()).await?;
@@ -225,16 +311,8 @@ impl Device {
     }
 
     pub async fn pair(&self) -> Result<(), Error> {
-        if self.usbmuxd_device.is_none() {
-            return Err(Error::Other("Device is not connected via USB".to_string()));
-        }
-
+        let provider = self.provider(INSTALLATION_LABEL)?;
         let mut usbmuxd = UsbmuxdConnection::default().await?;
-
-        let provider = self.usbmuxd_device.clone().unwrap().to_provider(
-            UsbmuxdAddr::from_env_var().unwrap_or_default(),
-            INSTALLATION_LABEL,
-        );
 
         let mut lc = LockdownClient::connect(&provider).await?;
         let id = uuid::Uuid::new_v4().to_string().to_uppercase();
@@ -253,16 +331,8 @@ impl Device {
         identifier: &String,
         path: &str,
     ) -> Result<(), Error> {
-        if self.usbmuxd_device.is_none() {
-            return Err(Error::Other("Device is not connected via USB".to_string()));
-        }
-
+        let provider = self.provider(HOUSE_ARREST_LABEL)?;
         let mut usbmuxd = UsbmuxdConnection::default().await?;
-        let provider = self
-            .usbmuxd_device
-            .clone()
-            .unwrap()
-            .to_provider(UsbmuxdAddr::default(), HOUSE_ARREST_LABEL);
         let mut pairing_file = usbmuxd.get_pair_record(&self.udid).await?;
 
         // saving pairing record requires enabling wifi debugging
@@ -288,15 +358,7 @@ impl Device {
         path: &str,
         path_to_store: PathBuf,
     ) -> Result<(), Error> {
-        if self.usbmuxd_device.is_none() {
-            return Err(Error::Other("Device is not connected via USB".to_string()));
-        }
-
-        let provider = self
-            .usbmuxd_device
-            .clone()
-            .unwrap()
-            .to_provider(UsbmuxdAddr::default(), HOUSE_ARREST_LABEL);
+        let provider = self.provider(HOUSE_ARREST_LABEL)?;
 
         let pairing_file = self.get_rsd_pairing_file(&provider, path_to_store).await?;
 
@@ -305,7 +367,7 @@ impl Device {
 
     async fn get_rsd_pairing_file(
         &self,
-        provider: &UsbmuxdProvider,
+        provider: &DeviceProvider,
         path: PathBuf,
     ) -> Result<RpPairingFile, Error> {
         let pairing_file_path = path.join(format!("plume_{}.plist", self.udid));
@@ -371,37 +433,101 @@ impl Device {
         progress_callback: F,
     ) -> Result<(), Error>
     where
-        F: FnMut(i32) -> Fut + Send + Clone + 'static,
+        F: FnMut(InstallProgress) -> Fut + Send + Clone + 'static,
         Fut: std::future::Future<Output = ()> + Send,
     {
-        if self.usbmuxd_device.is_none() {
-            return Err(Error::Other("Device is not connected via USB".to_string()));
-        }
+        let archive =
+            std::env::temp_dir().join(format!("plume_upload_{}.ipa", uuid::Uuid::new_v4()));
+        let result = self
+            .install_archived(app_path, &archive, progress_callback)
+            .await;
+        tokio::fs::remove_file(&archive).await.ok();
+        result
+    }
 
-        let provider = self.usbmuxd_device.clone().unwrap().to_provider(
-            UsbmuxdAddr::from_env_var().unwrap_or_default(),
-            INSTALLATION_LABEL,
-        );
+    /// Sends the app as one compressed file: an app can have thousands of files, and each of
+    /// them costs several round trips when sent on its own.
+    async fn install_archived<F, Fut>(
+        &self,
+        app_path: &Path,
+        archive: &Path,
+        progress_callback: F,
+    ) -> Result<(), Error>
+    where
+        F: FnMut(InstallProgress) -> Fut + Send + Clone + 'static,
+        Fut: std::future::Future<Output = ()> + Send,
+    {
+        let provider = self.provider(INSTALLATION_LABEL)?;
+        let bundle_id = Bundle::new(app_path)?
+            .get_bundle_identifier()
+            .ok_or(Error::BundleInfoPlistMissing)?;
+        let app_name = app_path
+            .file_name()
+            .ok_or_else(|| Error::Other("Invalid app path".to_string()))?
+            .to_string_lossy()
+            .into_owned();
 
-        let callback = move |(progress, _): (u64, ())| {
+        let mut afc = AfcClient::connect(&provider).await?;
+        afc.mk_dir(STAGING_DIR).await.ok();
+        let remote = format!("{STAGING_DIR}/{app_name}.ipa");
+        let mut on_sent = progress_callback.clone();
+        let name = format!("Payload/{app_name}");
+        let (archived, archiving) = archive_in_background(app_path.to_path_buf(), name, archive)?;
+        let sent = upload_archive(&mut afc, archive, archived, &remote, |percent| {
+            on_sent(InstallProgress::Sending(percent))
+        })
+        .await;
+        let archiving = archiving.await;
+        sent?;
+        // What was sent is incomplete if this failed.
+        archiving.map_err(|e| Error::Other(e.to_string()))??;
+
+        let options = plist::Dictionary::from_iter([("CFBundleIdentifier", bundle_id)]);
+        let callback = move |(percent, _): (u64, ())| {
             let mut cb = progress_callback.clone();
-            async move {
-                cb(progress as i32).await;
-            }
+            async move { cb(InstallProgress::Installing(percent as i32)).await }
         };
+        let result = InstallationProxyClient::connect(&provider)
+            .await?
+            .upgrade_with_callback(remote.as_str(), Some(options.into()), callback, ())
+            .await;
+        // A new connection: the first one may have been closed while the app was installed.
+        if let Ok(mut afc) = AfcClient::connect(&provider).await {
+            afc.remove(remote).await.ok();
+        }
+        Ok(result?)
+    }
 
-        let state = ();
-
-        installation::install_package_with_callback(&provider, app_path, None, callback, state)
+    /// Whether the device still refuses to open the apps we install. The switch is hidden in
+    /// its settings until a computer asks for it, so this also makes it appear.
+    pub async fn needs_developer_mode(&self) -> Result<bool, Error> {
+        let provider = self.provider(CONNECTION_LABEL)?;
+        let mut lockdown = LockdownClient::connect(&provider).await?;
+        lockdown
+            .start_session(&provider.get_pairing_file().await?)
             .await?;
-
-        Ok(())
+        // Missing before iOS 16, which has no such mode.
+        let is_on = lockdown
+            .get_value(
+                Some("DeveloperModeStatus"),
+                Some("com.apple.security.mac.amfi"),
+            )
+            .await?
+            .as_boolean();
+        let is_off = is_on == Some(false);
+        if is_off {
+            AmfiClient::connect(&provider)
+                .await?
+                .reveal_developer_mode_option_in_ui()
+                .await?;
+        }
+        Ok(is_off)
     }
 }
 
 /// Writes a file into an app's documents, creating its parent directories.
 async fn write_app_file(
-    provider: &UsbmuxdProvider,
+    provider: &DeviceProvider,
     identifier: &str,
     path: &str,
     contents: &[u8],
@@ -583,6 +709,27 @@ mod tests {
         assert_eq!(parse(&[]), None);
     }
 
+    #[tokio::test]
+    async fn a_device_with_an_address_is_reached_without_usbmuxd() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let device = Device {
+            name: String::new(),
+            udid: String::new(),
+            device_id: 0,
+            usbmuxd_device: Some(UsbmuxdDevice {
+                connection_type: Connection::Network(address.ip()),
+                udid: String::new(),
+                device_id: 0,
+            }),
+            wifi_address: Some(address.ip()),
+            is_mac: false,
+        };
+        let provider = device.provider("test").unwrap();
+        provider.connect(address.port()).await.unwrap();
+        listener.accept().await.unwrap();
+    }
+
     #[test]
     fn only_devices_with_the_same_name_get_a_udid_suffix() {
         let device = |name: &str, udid: &str| Device {
@@ -590,6 +737,7 @@ mod tests {
             udid: udid.to_string(),
             device_id: 0,
             usbmuxd_device: None,
+            wifi_address: None,
             is_mac: false,
         };
         let (a, b, c) = (

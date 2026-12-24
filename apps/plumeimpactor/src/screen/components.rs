@@ -1,5 +1,7 @@
 use iced::Length::Fill;
-use iced::widget::{button, column, container, opaque, row, rule, scrollable, text, tooltip};
+use iced::widget::{
+    button, column, container, image, opaque, progress_bar, row, rule, scrollable, text, tooltip,
+};
 use iced::{Alignment, Element, Length, Theme};
 use rust_i18n::t;
 
@@ -30,9 +32,9 @@ fn page_header<'a, M: 'a>(
     }
 
     row![
-        title_col,
-        // Spacer pushes the actions to the right edge of the content column.
-        container(text("")).width(Fill),
+        // Fill pushes the actions to the right edge, and wraps a long subtitle instead of
+        // pushing them out of the page.
+        title_col.width(Fill),
         row(actions).spacing(appearance::SPACE_S),
     ]
     .width(Fill)
@@ -46,8 +48,14 @@ pub fn page<'a, M: 'a>(
     actions: Vec<Element<'a, M>>,
     body: Element<'a, M>,
 ) -> Element<'a, M> {
-    let header = page_header(title, subtitle, actions);
+    page_with_header(page_header(title, subtitle, actions), body)
+}
 
+/// [`page`] with a header of its own.
+pub fn page_with_header<'a, M: 'a>(
+    header: Element<'a, M>,
+    body: Element<'a, M>,
+) -> Element<'a, M> {
     // Two nested containers: the outer fills the scrollable viewport and centers
     // its child; the inner is capped at CONTENT_MAX_WIDTH, so wide windows keep
     // the content column centered instead of left-aligned. The right padding
@@ -188,11 +196,36 @@ pub fn list_row_widget<'a, M: 'a>(
     .into()
 }
 
+/// An app's icon, or its first letter when it has none that can be read.
+pub fn app_icon<'a, M: 'a>(icon: Option<&image::Handle>, name: &str, size: f32) -> Element<'a, M> {
+    if let Some(icon) = icon {
+        return image(icon.clone()).width(size).height(size).into();
+    }
+    let letter = name.chars().next().unwrap_or('?').to_uppercase();
+    container(
+        text(letter.to_string())
+            .size(appearance::FONT_SUBHEAD)
+            .style(|theme: &Theme| text::Style {
+                color: Some(appearance::muted_text(theme)),
+            }),
+    )
+    .center(size)
+    .style(|theme: &Theme| container::Style {
+        border: iced::Border {
+            width: 1.0,
+            color: appearance::border_color(theme),
+            radius: appearance::RADIUS_M.into(),
+        },
+        ..Default::default()
+    })
+    .into()
+}
+
 /// A list of rows with a thin divider between each pair. Wrap in [`card`] for
 /// the surfaced variant.
 #[allow(dead_code)] // used by screens restyled in later phases
 pub fn list<'a, M: 'a>(rows: Vec<Element<'a, M>>) -> Element<'a, M> {
-    let mut col = iced::widget::Column::new();
+    let mut col = iced::widget::Column::new().spacing(appearance::SPACE_S);
     for (index, row) in rows.into_iter().enumerate() {
         if index > 0 {
             col = col.push(divider());
@@ -264,24 +297,29 @@ pub fn status_pill<'a, M: 'a>(kind: StatusKind, label: String) -> Element<'a, M>
     .into()
 }
 
-/// A centered empty-state block: large icon, title, muted body, optional action.
+/// Keeps the text of an empty state in short, centred lines. The scene fits in it.
+const EMPTY_MAX_WIDTH: f32 = 460.0;
+
+/// A centered empty-state block: a drawing, title, muted body, optional action.
 pub fn empty_state<'a, M: 'a>(
-    icon: &'static str,
+    drawing: Element<'a, M>,
     title: String,
     body: String,
     action: Option<Element<'a, M>>,
 ) -> Element<'a, M> {
     let mut col = column![
-        text(icon).font(appearance::icon_font()).size(28.0),
+        drawing,
         text(title)
             .font(appearance::bold_font())
             .size(appearance::FONT_SUBHEAD),
         text(body)
             .size(appearance::FONT_BODY)
+            .align_x(Alignment::Center)
             .style(|theme: &Theme| text::Style {
                 color: Some(appearance::muted_text(theme)),
             }),
     ]
+    .max_width(EMPTY_MAX_WIDTH)
     .spacing(appearance::SPACE_M)
     .align_x(Alignment::Center);
 
@@ -308,9 +346,9 @@ pub fn nav_item<'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     let mut content = row![
         appearance::icon(icon),
-        text(label).size(appearance::FONT_BODY),
-        // Spacer pushes the badge to the right edge.
-        container(text("")).width(Fill),
+        // Fill pushes the badge to the right edge, and wraps a long label instead of
+        // squeezing the badge.
+        text(label).size(appearance::FONT_BODY).width(Fill),
     ]
     .spacing(appearance::SPACE_S)
     .align_y(Alignment::Center)
@@ -498,7 +536,85 @@ impl Banner {
     }
 }
 
-/// A full-width inline banner with a colored border, prefix glyph, and dismiss button.
+/// An install or a refresh in progress.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Activity {
+    pub title: String,
+    /// What it is doing right now.
+    pub step: Option<String>,
+    pub percent: i32,
+}
+
+/// The strip at the top of the window while something runs in the background.
+pub fn activity_bar<'a, M: 'a>(activity: Activity) -> Element<'a, M> {
+    let mut line = row![
+        text(activity.title)
+            .font(appearance::bold_font())
+            .size(appearance::FONT_CAPTION)
+            .wrapping(text::Wrapping::None)
+    ]
+    .spacing(appearance::SPACE_S)
+    .align_y(Alignment::Center);
+    if let Some(step) = activity.step {
+        line = line.push(
+            text(step)
+                .size(appearance::FONT_CAPTION)
+                .wrapping(text::Wrapping::None)
+                .style(|theme: &Theme| text::Style {
+                    color: Some(appearance::muted_text(theme)),
+                }),
+        );
+    }
+    let percent = text(format!("{}%", activity.percent))
+        .size(appearance::FONT_CAPTION)
+        .style(|theme: &Theme| text::Style {
+            color: Some(theme.palette().primary),
+        });
+
+    container(column![
+        row![container(line).width(Fill).clip(true), percent]
+            .spacing(appearance::SPACE_M)
+            .padding(iced::Padding::ZERO
+                    .vertical(appearance::SPACE_S)
+                    .horizontal(appearance::SPACE_L)),
+        progress_bar(0.0..=100.0, activity.percent as f32)
+            .girth(3)
+            .style(appearance::s_progress),
+    ])
+    .style(|theme: &Theme| container::Style {
+        background: Some(appearance::surface_sidebar(theme).into()),
+        ..Default::default()
+    })
+    .into()
+}
+
+/// A small round marker for steps and messages: filled for a result, outlined before that.
+pub fn marker<'a, M: 'a>(
+    glyph: &'static str,
+    color: fn(&Theme) -> iced::Color,
+    is_filled: bool,
+) -> Element<'a, M> {
+    let glyph = text(glyph)
+        .size(11)
+        .style(move |theme: &Theme| text::Style {
+            color: Some(if is_filled {
+                theme.palette().background
+            } else {
+                color(theme)
+            }),
+        });
+    container(glyph)
+        .center(18)
+        .style(move |theme: &Theme| container::Style {
+            background: is_filled.then(|| color(theme).into()),
+            border: iced::border::rounded(9).width(1.5).color(color(theme)),
+            ..Default::default()
+        })
+        .into()
+}
+
+/// A message docked at the top of the content, tinted by its kind. It lines up with
+/// [`activity_bar`], which may sit right above it.
 pub fn banner_view<'a, M: Clone + 'a>(banner: &'a Banner, on_dismiss: M) -> Element<'a, M> {
     let (glyph, kind): (&str, fn(&Theme) -> iced::Color) = match banner.kind {
         BannerKind::Success => ("✓", |theme| theme.palette().success),
@@ -506,30 +622,20 @@ pub fn banner_view<'a, M: Clone + 'a>(banner: &'a Banner, on_dismiss: M) -> Elem
         BannerKind::Error => ("!", |theme| theme.palette().danger),
     };
 
-    let container_style = move |theme: &Theme| container::Style {
-        background: Some(iced::Background::Color(appearance::surface_card(theme))),
-        border: iced::Border {
-            width: 1.0,
-            color: kind(theme),
-            radius: appearance::RADIUS_M.into(),
-        },
-        ..Default::default()
-    };
-
-    let glyph_text = text(glyph)
-        .size(appearance::FONT_BODY)
-        .style(move |theme: &Theme| text::Style {
-            color: Some(kind(theme)),
+    let dismiss = button(text("×").size(appearance::FONT_SUBHEAD))
+        .on_press(on_dismiss)
+        .padding(iced::Padding::ZERO.horizontal(appearance::SPACE_XS))
+        .style(|theme: &Theme, status| button::Style {
+            text_color: match status {
+                button::Status::Hovered | button::Status::Pressed => theme.palette().text,
+                _ => appearance::muted_text(theme),
+            },
+            ..Default::default()
         });
 
-    let dismiss = button(text("×"))
-        .on_press(on_dismiss)
-        .style(appearance::s_button)
-        .padding(2);
-
     let content = row![
-        glyph_text,
-        super::selectable_text::selectable_text(banner.text.clone()),
+        marker(glyph, kind, true),
+        super::selectable_text::selectable_text(banner.text.clone()).size(appearance::FONT_CAPTION),
         dismiss,
     ]
     .spacing(appearance::SPACE_M)
@@ -537,8 +643,13 @@ pub fn banner_view<'a, M: Clone + 'a>(banner: &'a Banner, on_dismiss: M) -> Elem
 
     container(content)
         .width(Fill)
-        .padding(appearance::SPACE_M)
-        .style(container_style)
+        .padding(iced::Padding::ZERO
+                    .vertical(appearance::SPACE_S)
+                    .horizontal(appearance::SPACE_L))
+        .style(move |theme: &Theme| container::Style {
+            background: Some(kind(theme).scale_alpha(0.14).into()),
+            ..Default::default()
+        })
         .into()
 }
 
@@ -547,6 +658,17 @@ pub fn copyable_error<'a, M: 'a>(message: String, size: f32) -> Element<'a, M> {
     super::selectable_text::selectable_text(message)
         .size(size)
         .danger()
+        .into()
+}
+
+/// Shown for a device that would not open the apps installed on it.
+pub fn developer_mode_hint<'a, M: 'a>(device: &String) -> Element<'a, M> {
+    text(t!("developer_mode_needed", device = device).to_string())
+        .size(appearance::FONT_CAPTION)
+        .align_x(iced::Center)
+        .style(|theme: &Theme| text::Style {
+            color: Some(theme.palette().warning),
+        })
         .into()
 }
 

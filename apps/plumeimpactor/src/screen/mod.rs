@@ -9,6 +9,7 @@ pub(crate) mod onboarding;
 mod package;
 mod progress;
 mod queue;
+mod scene;
 mod selectable_text;
 mod sensitive_text;
 pub(crate) mod settings;
@@ -16,7 +17,7 @@ mod signing_assets;
 mod sources;
 mod utilties;
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 use iced::Length::Fill;
 use iced::event::{self, Event, Status};
@@ -72,6 +73,8 @@ pub enum Message {
     ComboBoxSelected(String),
     DeviceConnected(Device),
     DeviceDisconnected(u32),
+    /// The UDID of a device, and whether its Developer Mode is off.
+    DeveloperModeChecked(String, bool),
 
     // Tray
     TrayMenuClicked(tray_icon::menu::MenuId),
@@ -106,6 +109,7 @@ pub enum Message {
         package: Result<plume_utils::Package, String>,
     },
     RefreshAllNow,
+    RefreshesChanged(Vec<crate::refresh::Refreshing>),
     RefreshFinished {
         total: usize,
         failed: usize,
@@ -113,6 +117,8 @@ pub enum Message {
     UpdateTrayMenu,
 
     // Window management
+    /// The user may come back from the system's settings, so what depends on them is redrawn.
+    WindowFocused,
     /// Another launch of the app, with the files it was asked to open.
     RelaunchRequested(Vec<std::path::PathBuf>),
     ShowWindow,
@@ -204,8 +210,11 @@ pub struct Impactor {
     /// The progress screen of an install that keeps running while another screen is shown.
     background_install: Option<progress::ProgressScreen>,
     queue: Option<queue::QueueScreen>,
+    refreshes: Vec<crate::refresh::Refreshing>,
     devices: Vec<Device>,
     selected_device: Option<Device>,
+    /// UDIDs of the devices whose Developer Mode is off.
+    developer_mode_off: HashSet<String>,
     tray: Option<ImpactorTray>,
     main_window: Option<window::Id>,
     account_store: Option<AccountStore>,
@@ -245,6 +254,27 @@ enum ImpactorScreen {
     Onboarding(onboarding::OnboardingScreen),
 }
 
+fn check_developer_mode(device: &Device) -> Task<Message> {
+    if device.is_mac {
+        return Task::none();
+    }
+    let (device, udid) = (device.clone(), device.udid.clone());
+    crate::subscriptions::run_in_background(
+        move || async move {
+            device
+                .needs_developer_mode()
+                .await
+                .map_err(|e| e.to_string())
+        },
+        move |result| {
+            if let Err(e) = &result {
+                log::debug!("Can't tell whether Developer Mode is on: {e}");
+            }
+            Message::DeveloperModeChecked(udid, result == Ok(true))
+        },
+    )
+}
+
 impl Impactor {
     pub fn new() -> (Self, Task<Message>) {
         let mut tray = ImpactorTray::new();
@@ -277,8 +307,10 @@ impl Impactor {
                 installer_screen: None,
                 background_install: None,
                 queue: None,
+                refreshes: Vec::new(),
                 devices: Vec::new(),
                 selected_device: None,
+                developer_mode_off: HashSet::new(),
                 tray: Some(tray),
                 main_window,
                 account_store: Some(store),
@@ -348,9 +380,21 @@ impl Impactor {
         let Some(devices) = REFRESH_DAEMON_DEVICES.get().cloned() else {
             return Task::none();
         };
-        let total = targets.len();
+        let store = Self::init_account_store_sync();
+        let queue: Vec<_> = targets
+            .iter()
+            .filter_map(|(udid, path)| {
+                let device = store.get_refresh_device(udid)?;
+                let app = device.apps.iter().find(|app| app.path == *path)?;
+                crate::refresh::QueuedRefresh::new(device, app)
+            })
+            .collect();
+        let total = queue.len();
+        if total == 0 {
+            return Task::none();
+        }
         subscriptions::run_in_background(
-            move || async move { Ok(crate::refresh::refresh_now(devices, targets).await) },
+            move || async move { Ok(crate::refresh::refresh_now(devices, queue).await) },
             move |result| Message::RefreshFinished {
                 total,
                 failed: result.unwrap_or(total),
@@ -474,7 +518,61 @@ impl Impactor {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.handle(message);
+        let activity = self.install_activity().or_else(|| self.refresh_activity());
+        if let Some(tray) = &mut self.tray
+            && tray.set_activity(activity, &self.refreshes)
+            && let Some(store) = &self.account_store
+        {
+            tray.update_refresh_apps(store);
+        }
+        task
+    }
+
+    fn install_activity(&self) -> Option<components::Activity> {
+        let install = match &self.current_screen {
+            ImpactorScreen::Progress(progress) => Some(progress),
+            _ => self.background_install.as_ref(),
+        };
+        if let Some(install) = install.filter(|install| install.is_installing) {
+            return Some(install.activity());
+        }
+        let queue = self.queue.as_ref().filter(|queue| queue.is_running());
+        queue.map(|queue| queue.activity())
+    }
+
+    fn refresh_activity(&self) -> Option<components::Activity> {
+        let current = self.refreshes.iter().max_by_key(|r| r.percent)?;
+        let step = current.step.map(progress::step_label);
+        let step = step.unwrap_or_else(|| t!("queue_waiting").to_string());
+        let (title, step) = match self.refreshes.len() {
+            1 => (
+                t!(
+                    "refresh_one_started",
+                    app = current.app,
+                    device = current.device
+                ),
+                step,
+            ),
+            count => (
+                t!("refresh_all_started", count = count),
+                format!("{} · {step}", current.app),
+            ),
+        };
+        Some(components::Activity {
+            title: title.to_string(),
+            step: Some(step),
+            percent: current.percent,
+        })
+    }
+
+    fn handle(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::WindowFocused => Task::none(),
+            Message::RefreshesChanged(refreshes) => {
+                self.refreshes = refreshes;
+                Task::none()
+            }
             Message::SystemThemeChanged(mode) => {
                 self.theme = appearance::PlumeTheme::from_mode(mode);
                 Task::none()
@@ -628,7 +726,16 @@ impl Impactor {
 
                 Task::none()
             }
+            Message::DeveloperModeChecked(udid, is_off) => {
+                if is_off {
+                    self.developer_mode_off.insert(udid);
+                } else {
+                    self.developer_mode_off.remove(&udid);
+                }
+                Task::none()
+            }
             Message::DeviceConnected(device) => {
+                let check = check_developer_mode(&device);
                 if !self.devices.iter().any(|d| d.device_id == device.device_id) {
                     self.devices.push(device.clone());
 
@@ -650,12 +757,15 @@ impl Impactor {
                     self.current_screen = ImpactorScreen::Utilities(
                         utilties::UtilitiesScreen::new(self.selected_device.clone()),
                     );
-                    return Task::done(Message::UtilitiesScreen(utilties::Message::RefreshApps(
-                        rppairing_enabled,
-                    )));
+                    return Task::batch([
+                        check,
+                        Task::done(Message::UtilitiesScreen(utilties::Message::RefreshApps(
+                            rppairing_enabled,
+                        ))),
+                    ]);
                 }
 
-                Task::none()
+                check
             }
             Message::DeviceDisconnected(id) => {
                 let udid = self
@@ -1751,13 +1861,7 @@ impl Impactor {
                         t!("refresh_all_none").to_string(),
                     )));
                 }
-                let banner = components::Banner::info(
-                    t!("refresh_all_started", count = targets.len()).to_string(),
-                );
-                Task::batch([
-                    Task::done(Message::ShowBanner(banner)),
-                    Self::refresh_targets(targets),
-                ])
+                Self::refresh_targets(targets)
             }
             Message::RefreshFinished { total, failed } => {
                 let mut tasks = vec![Task::done(Message::UpdateTrayMenu)];
@@ -2019,15 +2123,23 @@ impl Impactor {
             }
         });
 
+        let frame_subscription = match &self.current_screen {
+            ImpactorScreen::Progress(progress) if progress.is_moving() => {
+                window::frames().map(|_| Message::ProgressScreen(progress::Message::Frame))
+            }
+            ImpactorScreen::Onboarding(onboarding) if onboarding.is_moving() => window::frames()
+                .map(|now| Message::OnboardingScreen(onboarding::Message::Frame(now))),
+            _ => Subscription::none(),
+        };
+
         let tray_menu_refresh_subscription = subscriptions::tray_menu_refresh_subscription();
         let certificate_reset_subscription = subscriptions::certificate_reset_subscription();
         let relaunch_subscription = subscriptions::relaunch_subscription();
 
-        let close_subscription = iced::event::listen_with(|event, _status, _id| {
-            if let iced::Event::Window(window::Event::CloseRequested) = event {
-                return Some(Message::HideWindow);
-            }
-            None
+        let window_subscription = iced::event::listen_with(|event, _status, _id| match event {
+            Event::Window(window::Event::CloseRequested) => Some(Message::HideWindow),
+            Event::Window(window::Event::Focused) => Some(Message::WindowFocused),
+            _ => None,
         });
 
         #[cfg(target_os = "macos")]
@@ -2048,7 +2160,9 @@ impl Impactor {
             tray_menu_refresh_subscription,
             certificate_reset_subscription,
             relaunch_subscription,
-            close_subscription,
+            window_subscription,
+            frame_subscription,
+            subscriptions::refreshes_subscription(),
             tab_subscription,
             shortcut_subscription,
             iced::system::theme_changes().map(Message::SystemThemeChanged),
@@ -2073,28 +2187,43 @@ impl Impactor {
             } else {
                 let sidebar = self.view_sidebar();
 
-                // The banner sits at the top of the content area, not over the sidebar.
-                let mut content_children = Vec::new();
-                if let Some(banner) = &self.banner {
-                    content_children.push(components::banner_view(banner, Message::DismissBanner));
+                // What runs, then the last message, at the top of the content area and not
+                // over the sidebar. The install pages have their own progress bar.
+                let shows_install = matches!(
+                    self.current_screen,
+                    ImpactorScreen::Progress(_) | ImpactorScreen::Queue
+                );
+                let install = self.install_activity().filter(|_| !shows_install);
+                let mut content = column![];
+                for activity in install.into_iter().chain(self.refresh_activity()) {
+                    content = content.push(components::activity_bar(activity));
                 }
-                content_children.push(self.view_current_screen());
+                if let Some(banner) = &self.banner {
+                    content = content.push(components::banner_view(banner, Message::DismissBanner));
+                }
+                content = content.push(self.view_current_screen());
 
-                let content =
-                    container(column(content_children).spacing(appearance::THEME_PADDING))
-                        .width(Fill)
-                        .height(Fill);
+                let content = container(content).width(Fill).height(Fill);
 
                 row![sidebar, content].width(Fill).height(Fill).into()
             };
 
         // The transparent titlebar keeps native dragging but loses
         // double-click-to-zoom, so a strip over the titlebar area restores it.
+        // It takes every click, so it leaves the sides to buttons such as a banner's.
         #[cfg(target_os = "macos")]
         let base: Element<'_, Message> = stack![
             base,
-            mouse_area(container(text("")).width(Fill).height(SIDEBAR_TOP_INSET))
+            row![
+                container(text("")).width(iced::Length::FillPortion(1)),
+                mouse_area(
+                    container(text(""))
+                        .width(iced::Length::FillPortion(4))
+                        .height(SIDEBAR_TOP_INSET),
+                )
                 .on_double_click(Message::ToggleMaximize(window_id)),
+                container(text("")).width(iced::Length::FillPortion(1)),
+            ],
         ]
         .width(Fill)
         .height(Fill)
@@ -2130,13 +2259,17 @@ impl Impactor {
         match &self.current_screen {
             ImpactorScreen::Main(screen) => {
                 let device_name = self.selected_device.as_ref().map(|d| d.name.clone());
+                let is_developer_mode_off = self
+                    .selected_device
+                    .as_ref()
+                    .is_some_and(|d| self.developer_mode_off.contains(&d.udid));
                 let account_email = self
                     .account_store
                     .as_ref()
                     .and_then(|s| s.selected_account())
                     .map(|a| a.email().clone());
                 screen
-                    .view(device_name, account_email)
+                    .view(device_name, is_developer_mode_off, account_email)
                     .map(Message::MainScreen)
             }
             ImpactorScreen::Utilities(screen) => screen.view().map(Message::UtilitiesScreen),
@@ -2156,7 +2289,11 @@ impl Impactor {
                 let connected_udids: Vec<String> =
                     self.devices.iter().map(|d| d.udid.clone()).collect();
                 screen
-                    .view(self.account_store.as_ref(), &connected_udids)
+                    .view(
+                        self.account_store.as_ref(),
+                        &connected_udids,
+                        &self.refreshes,
+                    )
                     .map(Message::AppsScreen)
             }
             ImpactorScreen::Settings(screen) => screen
@@ -2494,6 +2631,8 @@ impl Impactor {
                     progress::ProgressContext {
                         app_name: String::new(),
                         device_name: None,
+                        is_developer_mode_off: false,
+                        icon: None,
                         export: false,
                         apple_id_signing: false,
                         re_signs: false,
@@ -2680,6 +2819,10 @@ impl Impactor {
             let ctx = progress::ProgressContext {
                 app_name: package.get_name().unwrap_or_else(|| "App".to_string()),
                 device_name: device.as_ref().map(|d| d.name.clone()),
+                is_developer_mode_off: device
+                    .as_ref()
+                    .is_some_and(|d| self.developer_mode_off.contains(&d.udid)),
+                icon: installer.icon_handle().cloned(),
                 export: matches!(options.install_mode, SignerInstallMode::Export),
                 apple_id_signing: matches!(options.mode, SignerMode::Pem),
                 re_signs: !matches!(options.mode, SignerMode::None),

@@ -24,6 +24,7 @@ mod startup;
 mod subscriptions;
 mod tray;
 mod updates;
+mod wifi;
 
 // Internal identifier: single-instance lock name and auto-start entry name.
 // Stays "Impactor" so existing installs keep their lock and auto-start entries.

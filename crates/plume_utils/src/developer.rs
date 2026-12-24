@@ -12,13 +12,14 @@ use idevice::dvt::remote_server::RemoteServerClient;
 use idevice::dvt::screenshot::ScreenshotClient;
 use idevice::lockdown::LockdownClient;
 use idevice::mobile_image_mounter::ImageMounter;
-use idevice::provider::{IdeviceProvider, UsbmuxdProvider};
+use idevice::provider::IdeviceProvider;
 use idevice::rsd::RsdHandshake;
 use idevice::screenshotr::ScreenshotService;
 use idevice::syslog_relay::SyslogRelayClient;
 use idevice::tcp::handle::AdapterHandle;
 use idevice::{Idevice, IdeviceError, IdeviceService, ReadWrite, RsdService};
 
+use crate::device::DeviceProvider;
 use crate::{Device, Error};
 
 const DEVELOPER_LABEL: &str = "plume_developer";
@@ -180,7 +181,7 @@ impl Device {
     }
 }
 
-async fn ios_version(provider: &UsbmuxdProvider) -> Result<(u32, u32), Error> {
+async fn ios_version(provider: &DeviceProvider) -> Result<(u32, u32), Error> {
     let mut lockdown = LockdownClient::connect(provider).await?;
     let version = lockdown.get_value(Some("ProductVersion"), None).await?;
     version
@@ -204,7 +205,7 @@ fn image_type(version: (u32, u32)) -> &'static str {
 
 /// From iOS 17 the developer services are only reachable through a tunnel.
 async fn open_tunnel(
-    provider: &UsbmuxdProvider,
+    provider: &DeviceProvider,
 ) -> Result<(AdapterHandle, RsdHandshake), Error> {
     let proxy = CoreDeviceProxy::connect(provider)
         .await
