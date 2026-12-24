@@ -269,7 +269,7 @@ jobs:
           shopt -s globstar
           mv prepare/**/*.dmg upload/
           mv prepare/**/*.appimage upload/
-          mv prepare/**/*.exe upload/
+          mv prepare/**/*-setup.exe upload/
           mv prepare/**/plumesign* upload/
 
       - name: Extract Version
