@@ -522,6 +522,7 @@ queue_waits = "Đã thêm vào hàng đợi, sẽ mở sau khi cài đặt hiệ
 queue_finished = "Hàng đợi đã xong: %{done}/%{total} thành công."
 device_apps_title = "Ứng dụng trên thiết bị này"
 device_apps_none = "Chưa cài ứng dụng nào."
+device_apps_show_all = "Hiển thị tất cả %{count} ứng dụng"
 device_apps_uninstall = "Gỡ cài đặt"
 device_apps_uninstalled = "Đã gỡ cài đặt %{name}."
 device_apps_uninstall_failed = "Không thể gỡ %{name}: %{error}"

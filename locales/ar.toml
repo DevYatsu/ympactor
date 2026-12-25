@@ -522,6 +522,7 @@ queue_waits = "أُضيف إلى قائمة الانتظار التي تُفتح
 queue_finished = "انتهت قائمة التثبيت: نجح %{done} من %{total}."
 device_apps_title = "التطبيقات على هذا الجهاز"
 device_apps_none = "لا توجد تطبيقات مثبتة."
+device_apps_show_all = "عرض كل التطبيقات (%{count})"
 device_apps_uninstall = "إلغاء التثبيت"
 device_apps_uninstalled = "تم إلغاء تثبيت %{name}."
 device_apps_uninstall_failed = "تعذر إلغاء تثبيت %{name}: %{error}"

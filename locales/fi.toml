@@ -522,6 +522,7 @@ queue_waits = "Lisätty jonoon, joka avautuu käynnissä olevan asennuksen jälk
 queue_finished = "Asennusjono valmis: %{done}/%{total} onnistui."
 device_apps_title = "Tämän laitteen sovellukset"
 device_apps_none = "Ei asennettuja sovelluksia."
+device_apps_show_all = "Näytä kaikki %{count} appia"
 device_apps_uninstall = "Poista asennus"
 device_apps_uninstalled = "%{name} poistettiin."
 device_apps_uninstall_failed = "Sovelluksen %{name} poisto epäonnistui: %{error}"

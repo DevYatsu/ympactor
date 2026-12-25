@@ -522,6 +522,7 @@ queue_waits = "Añadido a la cola, que se abre después de la instalación en cu
 queue_finished = "Cola terminada: %{done} de %{total} con éxito."
 device_apps_title = "Apps en este dispositivo"
 device_apps_none = "No hay apps instaladas."
+device_apps_show_all = "Mostrar las %{count} apps"
 device_apps_uninstall = "Desinstalar"
 device_apps_uninstalled = "Se desinstaló %{name}."
 device_apps_uninstall_failed = "No se pudo desinstalar %{name}: %{error}"

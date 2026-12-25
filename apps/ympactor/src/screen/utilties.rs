@@ -46,11 +46,15 @@ pub enum Message {
     CopyUdid(String),
     /// The apps of the device with this UDID.
     AllAppsLoaded(String, Result<Vec<InstalledApp>, String>),
+    ShowAllApps,
     /// The root asks for confirmation first.
     Uninstall(Device, InstalledApp),
     /// For the device with this UDID.
     Developer(String, developer::Message),
 }
+
+/// The largest apps, which leaves the other tools in sight.
+const APPS_SHOWN: usize = 5;
 
 #[derive(Debug, Clone)]
 pub struct UtilitiesScreen {
@@ -58,6 +62,7 @@ pub struct UtilitiesScreen {
     installed_apps: Vec<SignerAppReal>,
     /// `None` while loading.
     all_apps: Option<Result<Vec<InstalledApp>, String>>,
+    shows_all_apps: bool,
     status_message: Option<StatusMessage>,
     app_statuses: HashMap<String, StatusMessage>,
     developer: Option<DeveloperTools>,
@@ -76,6 +81,7 @@ impl UtilitiesScreen {
             device,
             installed_apps: Vec::new(),
             all_apps: None,
+            shows_all_apps: false,
             status_message: None,
             app_statuses: HashMap::new(),
             loading: false,
@@ -278,6 +284,10 @@ impl UtilitiesScreen {
                 }
                 Task::none()
             }
+            Message::ShowAllApps => {
+                self.shows_all_apps = true;
+                Task::none()
+            }
             Message::Developer(udid, message) => match &mut self.developer {
                 Some(tools) if self.device.as_ref().is_some_and(|d| d.udid == udid) => tools
                     .update(message)
@@ -326,6 +336,10 @@ impl UtilitiesScreen {
         // Device card at the top, or a centered empty state when no device is connected.
         body = body.push(self.view_device_card(to_unlock));
 
+        if let Some(device) = self.device.as_ref().filter(|d| !d.is_mac) {
+            body = body.push(self.view_all_apps_section(device));
+        }
+
         // Trust section (only when device present and not mac)
         if let Some(ref device) = self.device
             && !device.is_mac {
@@ -347,7 +361,6 @@ impl UtilitiesScreen {
                         .map(move |m| Message::Developer(udid.clone(), m)),
                 );
             }
-            body = body.push(self.view_all_apps_section(device));
         }
 
         // Status message
@@ -596,7 +609,12 @@ impl UtilitiesScreen {
             Some(Ok(apps)) if apps.is_empty() => note(t!("device_apps_none")).into(),
             Some(Ok(apps)) => {
                 let can_enable_jit = self.developer.as_ref().is_some_and(|d| d.is_ready());
-                let rows = apps.iter().map(|app| {
+                let shown = if self.shows_all_apps {
+                    apps.len()
+                } else {
+                    APPS_SHOWN
+                };
+                let rows = apps.iter().take(shown).map(|app| {
                     let details: Vec<String> = [
                         app.size.map(super::package::format_size),
                         app.version.clone(),
@@ -630,11 +648,25 @@ impl UtilitiesScreen {
                         ),
                     )
                 });
-                components::list(rows.collect())
+                let show_all = (apps.len() > shown).then(|| {
+                    button(text(t!("device_apps_show_all", count = apps.len())))
+                        .on_press(Message::ShowAllApps)
+                        .style(appearance::s_button)
+                });
+                column![components::list(rows.collect()), show_all]
+                    .spacing(appearance::SPACE_M)
+                    .into()
             }
         };
+        let mut title = t!("device_apps_title").to_string();
+        if let Some(Ok(apps)) = &self.all_apps
+            && !apps.is_empty()
+        {
+            let total = apps.iter().filter_map(|app| app.size).sum();
+            title = format!("{title} · {}", super::package::format_size(total));
+        }
         components::section(
-            t!("device_apps_title").to_string(),
+            title,
             components::card(content),
         )
     }
