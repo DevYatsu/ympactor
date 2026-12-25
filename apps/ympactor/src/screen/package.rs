@@ -1,4 +1,4 @@
-use iced::widget::{button, checkbox, column, container, image, pick_list, row, text, text_input};
+use iced::widget::{button, column, container, image, row, text, text_input};
 use iced::{Alignment, Center, Element, Fill, Task, Theme};
 use plume_utils::{Package, PlistInfoTrait, SignerInstallMode, SignerMode, SignerOptions};
 use rust_i18n::t;
@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use tiny_skia::{FillRule, Mask, Path, PathBuilder, Transform};
 
 use super::components;
+use super::select::select;
 use crate::appearance;
 use crate::subscriptions::own_certificate_dir;
 
@@ -636,16 +637,14 @@ impl PackageScreen {
         let install_field = components::field(
             t!("options_mode").to_string(),
             Some(install_helper),
-            pick_list(
+            select(
                 Some(InstallChoice(self.options.install_mode)),
-                &[
+                [
                     InstallChoice(SignerInstallMode::Install),
                     InstallChoice(SignerInstallMode::Export),
-                ][..],
-                ToString::to_string,
+                ],
+                |choice| Message::UpdateInstallMode(choice.0),
             )
-            .on_select(|choice| Message::UpdateInstallMode(choice.0))
-            .style(appearance::s_pick_list)
             .into(),
         );
         // Only an app that an Apple ID signed can be signed again.
@@ -834,13 +833,9 @@ impl PackageScreen {
         components::field(
             t!("options_signing_desc").to_string(),
             Some(signing_helper),
-            pick_list(
-                Some(self.signing_choice(self.options.mode)),
-                choices,
-                ToString::to_string,
-            )
-            .on_select(|choice| Message::UpdateSignerMode(choice.mode))
-            .style(appearance::s_pick_list)
+            select(Some(self.signing_choice(self.options.mode)), choices, |choice| {
+                Message::UpdateSignerMode(choice.mode)
+            })
             .into(),
         )
     }
@@ -1083,7 +1078,7 @@ pub(crate) fn format_size(bytes: u64) -> String {
     }
 }
 
-/// Helper text under a checkbox: small, muted (70% text color).
+/// Helper text: small, muted (70% text color).
 fn muted_text<'a, M: 'a>(content: impl Into<String>) -> Element<'a, M> {
     text(content.into())
         .size(appearance::THEME_FONT_SIZE_SMALL)
@@ -1103,19 +1098,19 @@ fn error_text<'a, M: 'a>(content: impl Into<String>) -> Element<'a, M> {
         .into()
 }
 
-/// A feature checkbox with its helper text underneath.
+/// A switch at the end of a row that tells what it does.
 fn feature_toggle<'a>(
     checked: bool,
     label: impl Into<String>,
     helper: impl Into<String>,
     on_toggle: fn(bool) -> Message,
 ) -> Element<'a, Message> {
-    column![
-        checkbox(checked).label(label.into()).on_toggle(on_toggle),
-        muted_text(helper),
-    ]
-    .spacing(2)
-    .into()
+    components::list_row(
+        None,
+        label.into(),
+        Some(helper.into()),
+        Some(components::switch(checked, on_toggle)),
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

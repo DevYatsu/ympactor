@@ -1,5 +1,5 @@
 use iced::futures::SinkExt;
-use iced::widget::{button, checkbox, column, container, row, text, text_input};
+use iced::widget::{button, column, container, row, text, text_input};
 use iced::{Alignment, Element, Fill, Task, Theme};
 use plume_core::auth::{TwoFactorAction, TwoFactorMethod, TwoFactorRequest};
 use plume_core::auth::Account;
@@ -334,15 +334,17 @@ impl LoginForm {
             password_input = password_input.on_submit(Message::LoginSubmit);
         }
 
-        let show_password_checkbox = checkbox(self.show_password)
-            .label(t!("login_show_password"))
-            .on_toggle(Message::ToggleShowPassword);
+        let show_password_checkbox = components::check(
+            self.show_password,
+            t!("login_show_password").to_string(),
+            Message::ToggleShowPassword,
+        );
 
         let email_field =
             components::field(t!("login_email").to_string(), None, email_input.into());
 
         let mut password_field_content =
-            column![password_input, show_password_checkbox,].spacing(appearance::SPACE_XS);
+            column![password_input, show_password_checkbox].spacing(appearance::SPACE_S);
 
         if let Some(error) = &self.login_error {
             password_field_content = password_field_content.push(components::copyable_error(

@@ -2,8 +2,8 @@ use std::borrow::Cow;
 
 use iced::Length::Fill;
 use iced::widget::{
-    button, column, container, image, opaque, progress_bar, rich_text, row, rule, scrollable, span,
-    text, tooltip,
+    button, checkbox, column, container, image, opaque, progress_bar, rich_text, row, rule,
+    scrollable, span, text, toggler, tooltip,
 };
 use iced::{Alignment, Element, Length, Theme};
 use rust_i18n::t;
@@ -454,28 +454,7 @@ pub fn nav_item<'a, M: Clone + 'a>(
         .height(36.0)
         .padding(iced::Padding::ZERO.horizontal(appearance::SPACE_M))
         .on_press_maybe(msg)
-        .style(move |theme: &Theme, status: button::Status| {
-            let palette = theme.seed();
-            let (background, text_color) = match status {
-                button::Status::Disabled => {
-                    (iced::Color::TRANSPARENT, appearance::muted_text(theme))
-                }
-                _ if selected => (palette.text.scale_alpha(0.10), palette.text),
-                button::Status::Hovered | button::Status::Pressed => {
-                    (palette.text.scale_alpha(0.06), palette.text)
-                }
-                button::Status::Active => (iced::Color::TRANSPARENT, palette.text),
-            };
-            button::Style {
-                background: Some(iced::Background::Color(background)),
-                text_color,
-                border: iced::Border {
-                    radius: appearance::RADIUS_M.into(),
-                    ..Default::default()
-                },
-                ..Default::default()
-            }
-        })
+        .style(move |theme: &Theme, status| appearance::s_row(theme, status, selected))
         .into()
 }
 
@@ -852,6 +831,36 @@ pub fn field<'a, M: 'a>(
     }
 
     col.into()
+}
+
+/// Turns a setting on or off.
+pub fn switch<'a, M: 'a>(is_on: bool, on_toggle: impl Fn(bool) -> M + 'a) -> Element<'a, M> {
+    toggler(is_on)
+        .size(20)
+        .on_toggle(on_toggle)
+        .style(appearance::s_switch)
+        .into()
+}
+
+/// Picks one or more of several things.
+pub fn check<'a, M: 'a>(
+    is_checked: bool,
+    label: String,
+    on_toggle: impl Fn(bool) -> M + 'a,
+) -> Element<'a, M> {
+    checkbox(is_checked)
+        .label(label)
+        .size(18)
+        .icon(checkbox::Icon {
+            font: appearance::icon_font(),
+            code_point: appearance::CHECK.chars().next().unwrap_or_default(),
+            size: Some(11.0.into()),
+            line_height: None,
+            shaping: text::Shaping::Basic,
+        })
+        .on_toggle(on_toggle)
+        .style(appearance::s_checkbox)
+        .into()
 }
 
 /// A bold section title.

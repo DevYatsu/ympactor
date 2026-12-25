@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use iced::widget::{button, checkbox, column, image, progress_bar, row, text};
+use iced::widget::{button, column, image, progress_bar, row, text};
 use iced::{Element, Task};
 use plume_store::GsaAccount;
 use plume_utils::{Device, Package, PlistInfoTrait, SignerInstallMode, SignerOptions};
@@ -385,10 +385,9 @@ impl QueueScreen {
             .into()
         } else {
             column(devices.into_iter().map(|(label, udid)| {
-                checkbox(self.selected_devices.contains(&udid))
-                    .label(label)
-                    .on_toggle(move |on| Message::ToggleDevice(udid.clone(), on))
-                    .into()
+                components::check(self.selected_devices.contains(&udid), label, move |on| {
+                    Message::ToggleDevice(udid.clone(), on)
+                })
             }))
             .spacing(appearance::SPACE_S)
             .into()

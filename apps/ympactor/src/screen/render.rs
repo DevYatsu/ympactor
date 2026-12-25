@@ -104,12 +104,20 @@ pub(super) fn app() -> Ympactor {
 }
 
 fn shot(app: &Ympactor, name: &str) {
+    shot_open(app, name, None);
+}
+
+/// With the list open that shows this text.
+fn shot_open(app: &Ympactor, name: &str, list: Option<&str>) {
     let folder = std::env::var("SHOTS").expect("SHOTS is the folder for the pictures");
     let size = std::env::var("SIZE").unwrap_or("1120x780".to_string());
     let (width, height) = size.split_once('x').unwrap();
     let size = iced::Size::new(width.parse().unwrap(), height.parse().unwrap());
     let view = app.view(window::Id::unique());
     let mut ui = iced_test::Simulator::with_size(defaults::default_settings(), size, view);
+    if let Some(list) = list {
+        ui.click(list).unwrap();
+    }
     let path = Path::new(&folder).join(name);
     // It would only compare with a picture that is there already.
     let _ = std::fs::remove_file(path.with_file_name(format!("{name}-wgpu.png")));
@@ -128,11 +136,29 @@ fn a_click_on_the_badge_opens_the_list_of_devices() {
     let view = app.view(window::Id::unique());
     let mut ui = iced_test::simulator(view);
     ui.click("USB").unwrap();
-    // The list opens over the picker, with one row for each connection.
-    let badge = ui.find("USB").unwrap().visible_bounds().unwrap().center();
-    ui.point_at((badge.x, badge.y - 32.0));
-    ui.simulate(iced_test::simulator::click());
+    // The list opens with one row for each connection.
+    ui.click("Wi-Fi").unwrap();
     assert!(ui.into_messages().any(|m| matches!(&m, Message::ComboBoxSelected(label) if label == "Sam's iPhone (Wi-Fi)")));
+}
+
+#[test]
+fn a_click_outside_or_escape_only_closes_a_list() {
+    use iced::keyboard::key::Named;
+
+    let mut app = app();
+    app.devices.push(device("Living room iPad", 2));
+    let mut ui = iced_test::simulator(app.view(window::Id::unique()));
+    ui.click("USB").unwrap();
+    // The page under the list must not react.
+    ui.click(&*t!("nav_settings")).unwrap();
+    assert!(ui.find("Living room iPad").is_err());
+
+    ui.click("USB").unwrap();
+    assert!(ui.find("Living room iPad").is_ok());
+    assert_eq!(ui.tap_key(Named::Escape), Status::Captured);
+    assert!(ui.find("Living room iPad").is_err());
+    assert_eq!(ui.tap_key(Named::Escape), Status::Ignored);
+    assert_eq!(ui.into_messages().count(), 0);
 }
 
 pub(super) fn progress(app: &mut Ympactor, events: Vec<InstallEvent>) {
@@ -218,6 +244,11 @@ fn screens() {
     app.devices = vec![device("Living room iPad", 2)];
     app.selected_device = app.devices.first().cloned();
     shot(&app, "home-wifi");
+    let mut on_wifi = device("Sam's iPhone", 2);
+    on_wifi.udid = phone.as_ref().unwrap().udid.clone();
+    app.devices = Vec::from_iter(phone.clone().into_iter().chain([on_wifi, device("Living room iPad", 3)]));
+    app.selected_device = phone.clone();
+    shot_open(&app, "home-devices", Some("USB"));
     app.devices = Vec::from_iter(phone.clone());
     app.selected_device = phone.clone();
 
@@ -274,6 +305,7 @@ fn screens() {
     shot(&app, "options");
     use package::{Message as Options, Section};
     let sections = [Section::App, Section::Features, Section::Signing, Section::Tweaks];
+    shot_open(&app, "options-list", Some(&t!("options_install_mode_install")));
     let changes = sections.map(Options::ToggleSection);
     let changes = [Options::ToggleGameMode(true), Options::ToggleFileSharing(true)]
         .into_iter()
@@ -377,6 +409,9 @@ fn screens() {
     let _ = settings.update(settings::Message::AssetsLoaded(Ok(assets())));
     app.current_screen = YmpactorScreen::Settings(settings);
     shot(&app, "settings");
+    app.selected_locale = Some("en".to_string());
+    shot_open(&app, "settings-list", Some("English"));
+    app.selected_locale = None;
     for (tab, name) in [
         (settings::Tab::Account, "settings-account"),
         (settings::Tab::Signing, "settings-signing"),

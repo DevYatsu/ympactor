@@ -2,15 +2,16 @@ use iced::{Color, Theme, color};
 
 mod button;
 mod fonts;
-mod picklist;
+mod toggles;
 
-pub(crate) use button::{d_button, p_button, q_button, s_button};
+pub(crate) use button::{d_button, p_button, q_button, s_button, s_row};
 #[allow(unused)]
 pub(crate) use fonts::{
     APPS, CHECK, CHEVRON_BACK, CHEVRON_DOWN, CHEVRON_RIGHT, CLOSE, DOWNLOAD, FILE, GEAR, MINUS,
     PLUS, SHARE, WRENCH, chevron, icon, icon_font, icon_text, load_fonts,
 };
-pub(crate) use picklist::s_pick_list;
+
+pub(crate) use toggles::{s_checkbox, s_switch};
 
 pub(crate) const THEME_FONT_SIZE: f32 = 14.0;
 pub(crate) const THEME_FONT_SIZE_SMALL: f32 = 12.0;
@@ -168,6 +169,15 @@ pub(crate) fn surface_sidebar(theme: &Theme) -> Color {
     mix(theme.seed().background, theme.seed().text, 0.08)
 }
 
+/// What opens over a card or the sidebar, and must stand out from both.
+pub(crate) fn surface_menu(theme: &Theme) -> Color {
+    if theme.palette().is_dark {
+        mix(theme.seed().background, theme.seed().text, 0.13)
+    } else {
+        theme.seed().background
+    }
+}
+
 /// How much of its colour a pill has behind its text.
 pub(crate) const PILL_TINT: f32 = 0.12;
 
@@ -222,6 +232,11 @@ pub(crate) fn s_text_input(
 
     let mut style = default(theme, status);
     style.border.radius = RADIUS_M.into();
+    style.border.color = match status {
+        Status::Focused { .. } => theme.seed().primary,
+        Status::Hovered => theme.seed().text.scale_alpha(0.40),
+        Status::Active | Status::Disabled => theme.seed().text.scale_alpha(0.20),
+    };
     style.placeholder = muted_text(theme);
     if status == Status::Disabled {
         return style;
