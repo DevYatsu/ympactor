@@ -1,8 +1,9 @@
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use iced::widget::{button, checkbox, column, pick_list, row, text, text_input};
 use iced::{Element, Task};
-use plume_core::{AnisetteServer, DEFAULT_ANISETTE_URL};
+use plume_core::{AnisetteServer, DEFAULT_ANISETTE_URL, own_certificate};
 use plume_store::AccountStore;
 use rust_i18n::t;
 
@@ -12,6 +13,7 @@ use crate::screen::components;
 use crate::screen::install_error;
 use crate::screen::sensitive_text::{Mask, sensitive_text};
 use crate::signing_assets::{Removal, SigningAssets};
+use crate::subscriptions::{own_certificate_dir, own_certificate_error, run_in_background};
 use crate::updates::Release;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +48,13 @@ pub enum Message {
     SelectAccount(usize),
     RemoveAccount(usize),
     ExportP12,
+    ChooseCertificate,
+    /// The .p12 file and its provisioning profile.
+    CertificateChosen(Vec<PathBuf>),
+    EditCertificatePassword(String),
+    ImportCertificate,
+    CertificateImported(Result<(), String>),
+    RemoveCertificate,
     SelectTeam(String, String),
     FetchTeams(String),
     TeamsLoaded(String, Result<Vec<Team>, String>),
@@ -152,6 +161,28 @@ fn server_address(input: &str) -> Option<String> {
         .then(|| url.as_str().trim_end_matches('/').to_string())
 }
 
+fn own_certificate_label() -> Option<String> {
+    let profile = own_certificate::profile(&own_certificate_dir())?;
+    let expires_at = std::time::SystemTime::from(*profile.expiration_date());
+    let expires = signing_assets::expires_on(expires_at.into());
+    Some(format!("{} · {expires}", profile.name()))
+}
+
+/// The .p12 file and the provisioning profile, when both were picked.
+fn certificate_files(paths: &[PathBuf]) -> Option<(&Path, &Path)> {
+    let find = |extensions: &[&str]| {
+        paths.iter().map(PathBuf::as_path).find(|path| {
+            path.extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|e| extensions.iter().any(|known| e.eq_ignore_ascii_case(known)))
+        })
+    };
+    Some((find(P12_EXTENSIONS)?, find(PROFILE_EXTENSIONS)?))
+}
+
+const P12_EXTENSIONS: &[&str] = &["p12", "pfx"];
+const PROFILE_EXTENSIONS: &[&str] = &["mobileprovision"];
+
 #[derive(Debug)]
 pub struct SettingsScreen {
     teams: HashMap<String, Vec<Team>>,
@@ -159,6 +190,12 @@ pub struct SettingsScreen {
     loading_teams: Option<String>,
     /// The address being typed.
     server_input: String,
+    /// The name and expiry of the user's own certificate, once imported.
+    own_certificate: Option<String>,
+    /// The files to import, until their password is entered.
+    certificate_files: Vec<PathBuf>,
+    certificate_password: String,
+    certificate_error: Option<String>,
     pub assets: AssetsState,
 }
 
@@ -169,6 +206,10 @@ impl SettingsScreen {
             teams_errors: HashMap::new(),
             loading_teams: None,
             server_input: String::new(),
+            own_certificate: own_certificate_label(),
+            certificate_files: Vec::new(),
+            certificate_password: String::new(),
+            certificate_error: None,
             assets: AssetsState::default(),
         }
     }
@@ -210,6 +251,68 @@ impl SettingsScreen {
             }
             Message::SelectAnisetteServer(_) => {
                 self.server_input.clear();
+                Task::none()
+            }
+            Message::ChooseCertificate => {
+                self.certificate_error = None;
+                Task::perform(
+                    async {
+                        let extensions = [P12_EXTENSIONS, PROFILE_EXTENSIONS].concat();
+                        rfd::AsyncFileDialog::new()
+                            .set_title(t!("settings_own_certificate_choose"))
+                            .add_filter(".p12, .mobileprovision", &extensions)
+                            .pick_files()
+                            .await
+                    },
+                    |files| {
+                        let files = files.unwrap_or_default();
+                        Message::CertificateChosen(files.iter().map(|f| f.path().into()).collect())
+                    },
+                )
+            }
+            Message::CertificateChosen(files) => {
+                if certificate_files(&files).is_some() {
+                    self.certificate_files = files;
+                } else if !files.is_empty() {
+                    self.certificate_error = Some(t!("settings_own_certificate_choose").into());
+                }
+                Task::none()
+            }
+            Message::EditCertificatePassword(password) => {
+                self.certificate_password = password;
+                Task::none()
+            }
+            Message::ImportCertificate => {
+                let Some((p12, profile)) = certificate_files(&self.certificate_files) else {
+                    return Task::none();
+                };
+                let (p12, profile) = (p12.to_path_buf(), profile.to_path_buf());
+                let password = self.certificate_password.clone();
+                // The keychain can show a prompt.
+                run_in_background(
+                    move || async move {
+                        let read = |path| std::fs::read(path).map_err(|e| e.to_string());
+                        let (p12, profile) = (read(p12)?, read(profile)?);
+                        own_certificate::import(&own_certificate_dir(), &p12, &password, &profile)
+                            .map_err(own_certificate_error)
+                    },
+                    Message::CertificateImported,
+                )
+            }
+            Message::CertificateImported(result) => {
+                self.certificate_error = result.err();
+                self.certificate_password.clear();
+                // Any other error needs other files.
+                if self.certificate_error.as_deref() != Some(&*t!("certificate_wrong_password")) {
+                    self.certificate_files.clear();
+                }
+                self.own_certificate = own_certificate_label();
+                Task::none()
+            }
+            Message::RemoveCertificate => {
+                let removed = own_certificate::remove(&own_certificate_dir());
+                self.certificate_error = removed.err().map(own_certificate_error);
+                self.own_certificate = own_certificate_label();
                 Task::none()
             }
             Message::OpenLink(url) => {
@@ -448,7 +551,52 @@ impl SettingsScreen {
 
         components::section(
             t!("settings_section_certificate").to_string(),
-            components::card(row),
+            components::card(components::list(vec![row, self.view_own_certificate()])),
+        )
+    }
+
+    fn view_own_certificate(&self) -> Element<'_, Message> {
+        let action: Element<'_, Message> = if !self.certificate_files.is_empty() {
+            row![
+                text_input(
+                    t!("settings_own_certificate_password"),
+                    &self.certificate_password
+                )
+                .style(appearance::s_text_input)
+                .secure(true)
+                .on_input(Message::EditCertificatePassword)
+                .on_submit(Message::ImportCertificate)
+                .padding(8)
+                .width(200),
+                button(text(t!("settings_own_certificate_import")))
+                    .on_press(Message::ImportCertificate)
+                    .style(appearance::p_button),
+            ]
+            .spacing(appearance::SPACE_S)
+            .align_y(iced::Alignment::Center)
+            .into()
+        } else if self.own_certificate.is_some() {
+            button(text(t!("settings_remove_account")))
+                .on_press(Message::RemoveCertificate)
+                .style(appearance::d_button)
+                .into()
+        } else {
+            button(text(t!("settings_own_certificate_import")))
+                .on_press(Message::ChooseCertificate)
+                .style(appearance::s_button)
+                .into()
+        };
+
+        let subtitle = match (&self.certificate_error, &self.own_certificate) {
+            (Some(error), _) => error.clone(),
+            (None, Some(label)) => label.clone(),
+            (None, None) => t!("settings_own_certificate_helper").to_string(),
+        };
+        components::list_row(
+            None,
+            t!("settings_own_certificate").to_string(),
+            Some(subtitle),
+            Some(action),
         )
     }
 
@@ -665,6 +813,14 @@ mod tests {
         assert_eq!(server_choices(&servers, Some("https://a.example")).1.name, "a");
         let own = "http://192.168.1.2:6969";
         assert_eq!(server_choices(&servers, Some(own)).1.name, own);
+    }
+
+    #[test]
+    fn a_certificate_needs_both_of_its_files() {
+        let (p12, profile) = (PathBuf::from("a.P12"), PathBuf::from("b.mobileprovision"));
+        let files = [profile.clone(), p12.clone()];
+        assert_eq!(certificate_files(&files), Some((p12.as_path(), profile.as_path())));
+        assert_eq!(certificate_files(&files[..1]), None);
     }
 
     #[test]

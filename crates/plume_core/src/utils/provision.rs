@@ -12,6 +12,8 @@ pub struct MobileProvision {
     pub data: Vec<u8>,
     entitlements: Dictionary,
     expiration_date: Date,
+    name: String,
+    certificates: Vec<Vec<u8>>,
 }
 
 impl MobileProvision {
@@ -23,12 +25,26 @@ impl MobileProvision {
     }
 
     pub fn load_with_bytes(data: Vec<u8>) -> Result<Self, Error> {
-        let (entitlements, expiration_date) = Self::extract_entitlements_from_prov(&data)?;
+        let mut plist = Self::extract_plist(&data)?;
+        let mut take = |key| plist.remove(key);
 
         Ok(Self {
+            entitlements: take("Entitlements")
+                .and_then(Value::into_dictionary)
+                .ok_or(Error::ProvisioningEntitlementsUnknown)?,
+            expiration_date: take("ExpirationDate")
+                .and_then(|date| date.as_date())
+                .ok_or(Error::ProvisioningEntitlementsUnknown)?,
+            name: take("Name")
+                .and_then(Value::into_string)
+                .unwrap_or_default(),
+            certificates: take("DeveloperCertificates")
+                .and_then(Value::into_array)
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(Value::into_data)
+                .collect(),
             data,
-            entitlements,
-            expiration_date,
         })
     }
 
@@ -41,7 +57,8 @@ impl MobileProvision {
         let binary_entitlements = macho
             .entitlements()
             .clone()
-            .ok_or(Error::ProvisioningEntitlementsUnknown)?;
+            // An app that was never signed has none, but its profile may still have wildcards.
+            .unwrap_or_default();
 
         let new_team_id = self
             .entitlements
@@ -67,6 +84,15 @@ impl MobileProvision {
         &self.expiration_date
     }
 
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The certificates that can sign with this profile, as DER.
+    pub fn certificates(&self) -> &[Vec<u8>] {
+        &self.certificates
+    }
+
     pub fn entitlements_as_bytes(&self) -> Result<Vec<u8>, Error> {
         let mut buf = Vec::new();
         Value::Dictionary(self.entitlements.clone()).to_writer_xml(&mut buf)?;
@@ -85,7 +111,7 @@ impl MobileProvision {
         Some(bundle_id)
     }
 
-    fn extract_entitlements_from_prov(data: &[u8]) -> Result<(Dictionary, Date), Error> {
+    fn extract_plist(data: &[u8]) -> Result<Dictionary, Error> {
         let start = data
             .windows(6)
             .position(|w| w == b"<plist")
@@ -95,24 +121,9 @@ impl MobileProvision {
             .rposition(|w| w == b"</plist>")
             .ok_or(Error::ProvisioningEntitlementsUnknown)?
             + 8;
-        let plist_data = &data[start..end];
-        let plist = plist::Value::from_reader_xml(plist_data)?;
 
-        let expiration_date = plist
-            .as_dictionary()
-            .and_then(|d| d.get("ExpirationDate"))
-            .and_then(|v| v.as_date());
-
-        let entitlements = plist
-            .as_dictionary()
-            .and_then(|d| d.get("Entitlements"))
-            .and_then(|v| v.as_dictionary())
-            .cloned()
-            .ok_or(Error::ProvisioningEntitlementsUnknown);
-
-        Ok((
-            entitlements?,
-            expiration_date.ok_or(Error::ProvisioningEntitlementsUnknown)?,
-        ))
+        plist::Value::from_reader_xml(data.get(start..end).unwrap_or_default())?
+            .into_dictionary()
+            .ok_or(Error::ProvisioningEntitlementsUnknown)
     }
 }

@@ -145,6 +145,8 @@ pub enum SignerMode {
     #[default]
     Pem,
     Adhoc,
+    /// The certificate the user imported.
+    Certificate,
     None,
 }
 
@@ -154,6 +156,7 @@ impl std::fmt::Display for SignerMode {
         match self {
             SignerMode::Pem => write!(f, "Apple ID"),
             SignerMode::Adhoc => write!(f, "Adhoc"),
+            SignerMode::Certificate => write!(f, "Certificate"),
             SignerMode::None => write!(f, "No Modify"),
         }
     }

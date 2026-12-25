@@ -61,6 +61,16 @@ pub fn save(dir: &Path, vault: Option<&dyn Vault>, pem: &str) -> Result<(), Erro
     Ok(())
 }
 
+pub fn remove(dir: &Path, vault: Option<&dyn Vault>) -> Result<(), Error> {
+    let id = read_id(dir)?;
+    remove_if_exists(&dir.join(KEY_FILE))?;
+    remove_if_exists(&dir.join(ID_FILE))?;
+    if let (Some(vault), Some(id)) = (vault, id) {
+        secrets::forget(vault, &id);
+    }
+    Ok(())
+}
+
 fn read_id(dir: &Path) -> Result<Option<String>, Error> {
     match fs::read_to_string(dir.join(ID_FILE)) {
         Ok(id) => Ok(Some(id.trim().to_string())),

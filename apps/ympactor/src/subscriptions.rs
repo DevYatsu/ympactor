@@ -454,6 +454,20 @@ fn take_unsent(stage_dir: &Path, request: &SigningRequest) -> Option<Unsent> {
     (unsent.request == *request && unsent.bundle.bundle_dir().exists()).then_some(unsent)
 }
 
+pub(crate) fn own_certificate_dir() -> std::path::PathBuf {
+    get_data_path().join("keys").join("own")
+}
+
+pub(crate) fn own_certificate_error(error: plume_core::Error) -> String {
+    use plume_core::Error;
+    match error {
+        Error::CertificatePassword => t!("certificate_wrong_password").to_string(),
+        Error::CertificateNotInProfile => t!("certificate_not_in_profile").to_string(),
+        Error::CertificateExpired => t!("certificate_expired").to_string(),
+        error => error.to_string(),
+    }
+}
+
 pub(crate) async fn run_installation(
     package: &plume_utils::Package,
     device: Option<&Device>,
@@ -461,7 +475,7 @@ pub(crate) async fn run_installation(
     account: Option<&plume_store::GsaAccount>,
     tx: &std::sync::mpsc::Sender<InstallEvent>,
 ) -> Result<InstallOutcome, String> {
-    use plume_core::{CertificateIdentity, developer::DeveloperSession};
+    use plume_core::{CertificateIdentity, developer::DeveloperSession, own_certificate};
     use plume_utils::{Signer, SignerInstallMode, SignerMode};
 
     if device.is_none() && options.install_mode == SignerInstallMode::Install {
@@ -582,14 +596,21 @@ pub(crate) async fn run_installation(
             options = signer.options.clone();
             package_file = bundle;
         }
-        (SignerMode::Adhoc | SignerMode::None, None) => {
+        (SignerMode::Adhoc | SignerMode::Certificate | SignerMode::None, None) => {
             send_step(InstallStep::Extract, 50);
 
             let mut signer = Signer::new(None, options.clone());
+            if options.mode == SignerMode::Certificate {
+                let (identity, profile) = own_certificate::load(&own_certificate_dir())
+                    .map_err(own_certificate_error)?
+                    .ok_or_else(|| t!("install_error_no_certificate").to_string())?;
+                signer = Signer::new(Some(identity), options.clone());
+                signer.provisioning_files.push(profile);
+            }
 
             let bundle = package.get_package_bundle().map_err(|e| e.to_string())?;
 
-            if options.mode == SignerMode::Adhoc {
+            if options.mode != SignerMode::None {
                 send_step(InstallStep::Sign, 70);
             }
 

@@ -126,7 +126,7 @@ pub fn view<'a>(
     )
 }
 
-fn expires_on(date: chrono::DateTime<chrono::Utc>) -> String {
+pub(super) fn expires_on(date: chrono::DateTime<chrono::Utc>) -> String {
     t!("assets_expires_on", date = date.format("%Y-%m-%d").to_string()).to_string()
 }
 
