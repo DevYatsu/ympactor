@@ -29,6 +29,7 @@ device_this_mac = "Цей Mac"
 notify_refresh_failed = "Не вдалося оновити %{app} для %{device}: %{error}"
 notify_app_removed = "%{app} видалено з %{device}. Ympactor більше не оновлюватиме його."
 topbar_no_device = "Немає пристрою"
+topbar_device_away = "Очікування: %{name}"
 
 certificate_reset_continue = "Продовжити"
 certificate_reset_required = "Потрібне скидання сертифіката"

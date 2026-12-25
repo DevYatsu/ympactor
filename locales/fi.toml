@@ -29,6 +29,7 @@ device_this_mac = "Tämä Mac"
 notify_refresh_failed = "Epäonnistui %{app}:n päivittäminen laitteelle %{device}: %{error}"
 notify_app_removed = "%{app} poistettiin laitteesta %{device}. Ympactor ei enää päivitä sitä."
 topbar_no_device = "Ei laitetta"
+topbar_device_away = "Odotetaan: %{name}"
 
 certificate_reset_continue = "Jatka"
 certificate_reset_required = "Sertifikaatin nollaus vaaditaan"

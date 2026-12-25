@@ -29,6 +29,7 @@ device_this_mac = "Questo Mac"
 notify_refresh_failed = "Impossibile aggiornare %{app} per %{device}: %{error}"
 notify_app_removed = "%{app} è stata rimossa da %{device}. Ympactor non la aggiornerà più."
 topbar_no_device = "Nessun dispositivo"
+topbar_device_away = "In attesa di %{name}"
 
 certificate_reset_continue = "Continua"
 certificate_reset_required = "Reimpostazione certificato richiesta"
