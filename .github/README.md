@@ -43,7 +43,7 @@ Ympactor is a fork of [Impactor](https://github.com/claration/Impactor) by [clar
 - Sign-in errors say what went wrong and offer a fix.
 
 **Your device**
-- List installed apps with their sizes, and uninstall them.
+- List the apps that don't come from the App Store with their sizes, and uninstall them.
 - Take screenshots, read logs, and turn on JIT for an app.
 
 **The app itself**

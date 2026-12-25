@@ -47,7 +47,6 @@ pub enum Message {
     CopyUdid(String),
     /// The apps of the device with this UDID.
     AllAppsLoaded(String, Result<Vec<InstalledApp>, String>),
-    ShowAllApps,
     EditAddress(String),
     /// Where the device is on another network, or `None` to forget it.
     SaveAddress(Option<String>),
@@ -67,8 +66,6 @@ pub enum Tab {
     Developer,
 }
 
-const APPS_SHOWN: usize = 10;
-
 #[derive(Debug, Clone)]
 pub struct UtilitiesScreen {
     pub tab: Tab,
@@ -77,7 +74,6 @@ pub struct UtilitiesScreen {
     installed_apps_error: Option<String>,
     /// `None` while loading.
     all_apps: Option<Result<Vec<InstalledApp>, String>>,
-    shows_all_apps: bool,
     /// The result of trusting this computer.
     trust_status: Option<StatusMessage>,
     app_statuses: HashMap<String, StatusMessage>,
@@ -111,7 +107,6 @@ impl UtilitiesScreen {
             installed_apps: Vec::new(),
             installed_apps_error: None,
             all_apps: None,
-            shows_all_apps: false,
             trust_status: None,
             app_statuses: HashMap::new(),
             loading: false,
@@ -313,10 +308,6 @@ impl UtilitiesScreen {
                 }
                 Task::none()
             }
-            Message::ShowAllApps => {
-                self.shows_all_apps = true;
-                Task::none()
-            }
             Message::EditAddress(input) => {
                 self.address_input = input;
                 Task::none()
@@ -395,7 +386,7 @@ impl UtilitiesScreen {
         self.all_apps = None;
         let udid = device.udid.clone();
         run_in_background(
-            move || async move { device.list_apps().await.map_err(|e| e.to_string()) },
+            move || async move { device.list_sideloaded_apps().await.map_err(|e| e.to_string()) },
             move |result| Message::AllAppsLoaded(udid, result),
         )
     }
@@ -635,12 +626,7 @@ impl UtilitiesScreen {
             Some(Ok(apps)) if apps.is_empty() => muted(t!("device_apps_none")),
             Some(Ok(apps)) => {
                 let can_enable_jit = self.developer.as_ref().is_some_and(|d| d.is_ready());
-                let shown = if self.shows_all_apps {
-                    apps.len()
-                } else {
-                    APPS_SHOWN
-                };
-                let rows = apps.iter().take(shown).map(|app| {
+                let rows = apps.iter().map(|app| {
                     let details: Vec<String> = [
                         app.size.map(super::package::format_size),
                         app.version.clone(),
@@ -674,14 +660,9 @@ impl UtilitiesScreen {
                         ),
                     )
                 });
-                let show_all = (apps.len() > shown).then(|| {
-                    button(text(t!("device_apps_show_all", count = apps.len())))
-                        .on_press(Message::ShowAllApps)
-                        .style(appearance::s_button)
-                });
                 // Says why the JIT buttons are greyed, and leads to what changes it.
                 let needs_image = self.developer.as_ref().is_some_and(|d| d.needs_image())
-                    && apps.iter().take(shown).any(|app| app.debuggable);
+                    && apps.iter().any(|app| app.debuggable);
                 let jit_hint = needs_image.then(|| {
                     row![
                         container(muted(format!("{}: {}", t!("dev_jit"), t!("dev_needs_image"))))
@@ -700,7 +681,7 @@ impl UtilitiesScreen {
                     .map(|notice| {
                         notice.map(move |m| Message::Developer(device.udid.clone(), m))
                     });
-                column![jit_hint, jit_notice, components::list(rows.collect()), show_all]
+                column![jit_hint, jit_notice, components::list(rows.collect())]
                     .spacing(appearance::SPACE_M)
                     .into()
             }
