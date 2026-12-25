@@ -32,6 +32,13 @@ split-debuginfo = "packed"  # generates a separate *.dwp/*.dSYM so the binary ca
 strip = "symbols"           # See split-debuginfo - allows us to drop the size by ~65%
 incremental = true          # Improves re-compile times
 
+# Compressing an app takes about 20% less CPU with this.
+[profile.release.package]
+crc32fast.opt-level = 3
+flate2.opt-level = 3
+zip.opt-level = 3
+zlib-rs.opt-level = 3
+
 # Compressing an app takes ten times longer without this.
 [profile.dev.package]
 crc32fast.opt-level = 3
