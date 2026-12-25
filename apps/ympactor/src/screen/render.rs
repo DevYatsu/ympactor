@@ -42,7 +42,7 @@ fn package(name: &str, id: &str) -> Package {
     Package::new(path).unwrap()
 }
 
-fn app() -> Ympactor {
+pub(super) fn app() -> Ympactor {
     let now = Utc::now();
     let a = |n: &str, id: &str, exp: Duration, fail: u32, enabled: bool, err: Option<&str>| {
         json!({
@@ -111,7 +111,7 @@ fn shot(app: &Ympactor, name: &str) {
         .unwrap();
 }
 
-fn progress(app: &mut Ympactor, events: Vec<InstallEvent>) {
+pub(super) fn progress(app: &mut Ympactor, events: Vec<InstallEvent>) {
     let mut screen = progress::ProgressScreen::new(progress::ProgressContext {
         app_name: "YouTube".to_string(),
         device_name: Some("Sam's iPhone".to_string()),

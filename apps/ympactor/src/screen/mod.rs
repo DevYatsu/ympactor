@@ -180,7 +180,7 @@ pub enum Message {
 
     // Keyboard
     EscapePressed,
-    /// Cmd/Ctrl+O: open an IPA through the main screen's file dialog flow.
+    /// Cmd/Ctrl+O.
     OpenFileShortcut,
     OpenFiles(Vec<std::path::PathBuf>),
     /// Double-click on the macOS title strip, like a native titlebar.
@@ -208,6 +208,8 @@ pub enum Message {
 #[derive(Debug, Clone)]
 pub enum PendingConfirm {
     RemoveAccount(String), // email
+    /// The user's own certificate.
+    RemoveCertificate,
     /// The user opened another version than the one that is running.
     SwitchVersion(crate::relaunch::OtherVersion),
     ResetAnisette {
@@ -247,6 +249,7 @@ pub struct Ympactor {
     login_sheet: Option<login::LoginForm>,
     banner: Option<components::Banner>,
     banner_generation: u64,
+    /// The install or the queue on screen goes on once signed in.
     pending_installation: bool,
     certificate_reset_queue: VecDeque<crate::certificate_reset::ConfirmationRequest>,
     selected_locale: Option<String>,
@@ -369,6 +372,14 @@ impl Ympactor {
                 Task::done(Message::OpenFiles(crate::startup::files_from_args())),
             ]),
         )
+    }
+
+    /// Starts what waited for the sign-in.
+    fn pending_start(&self) -> Message {
+        match self.current_screen {
+            YmpactorScreen::Queue => Message::QueueScreen(queue::Message::Start),
+            _ => Message::InstallerScreen(package::Message::RequestInstallation),
+        }
     }
 
     fn sign_in_again(&mut self) {
@@ -506,19 +517,6 @@ impl Ympactor {
         email
     }
 
-    async fn fetch_teams_for_account(
-        account: plume_store::GsaAccount,
-    ) -> Result<Vec<settings::Team>, String> {
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let rt = tokio::runtime::Runtime::new().unwrap();
-            let result = rt.block_on(crate::subscriptions::fetch_teams(&account));
-            let _ = tx.send(result);
-        });
-        rx.recv()
-            .unwrap_or_else(|_| Err("Failed to receive teams result".to_string()))
-    }
-
     fn forward_to_onboarding(&mut self, msg: onboarding::Message) -> Task<Message> {
         match &mut self.current_screen {
             YmpactorScreen::Onboarding(screen) => screen.update(msg).map(Message::OnboardingScreen),
@@ -529,10 +527,11 @@ impl Ympactor {
     fn start_teams_fetch(account_store: &Option<AccountStore>, email: String) -> Task<Message> {
         if let Some(store) = account_store
             && let Some(account) = store.accounts().get(&email) {
-                let account_clone = account.clone();
-                return Task::perform(Self::fetch_teams_for_account(account_clone), |result| {
-                    Message::OnboardingScreen(onboarding::Message::TeamsLoaded(result))
-                });
+                let account = account.clone();
+                return subscriptions::run_in_background(
+                    move || async move { subscriptions::fetch_teams(&account).await },
+                    |result| Message::OnboardingScreen(onboarding::Message::TeamsLoaded(result)),
+                );
             }
         Task::none()
     }
@@ -564,12 +563,11 @@ impl Ympactor {
     ) -> Task<Message> {
         if let Some(store) = account_store
             && let Some(account) = store.accounts().get(&email) {
-                let account_clone = account.clone();
-                let email_clone = email.clone();
-                return Task::perform(
-                    Self::fetch_teams_for_account(account_clone),
+                let account = account.clone();
+                return subscriptions::run_in_background(
+                    move || async move { subscriptions::fetch_teams(&account).await },
                     move |result| {
-                        Message::SettingsScreen(settings::Message::TeamsLoaded(email_clone, result))
+                        Message::SettingsScreen(settings::Message::TeamsLoaded(email, result))
                     },
                 );
             }
@@ -1118,9 +1116,7 @@ impl Ympactor {
 
                         if self.pending_installation {
                             self.pending_installation = false;
-                            tasks.push(Task::done(Message::InstallerScreen(
-                                package::Message::RequestInstallation,
-                            )));
+                            tasks.push(Task::done(self.pending_start()));
                         }
 
                         Task::batch(tasks)
@@ -1234,19 +1230,9 @@ impl Ympactor {
                     onboarding::Message::TrustDevice => {
                         if let Some(device) = self.selected_device.clone() {
                             let _ = self.forward_to_onboarding(onboarding::Message::TrustDevice);
-                            let (tx, rx) = futures::channel::oneshot::channel();
-                            std::thread::spawn(move || {
-                                let rt = tokio::runtime::Runtime::new().unwrap();
-                                let result = rt.block_on(async move {
+                            subscriptions::run_in_background(
+                                move || async move {
                                     device.pair().await.map_err(|e| e.to_string())
-                                });
-                                let _ = tx.send(result);
-                            });
-                            Task::perform(
-                                async move {
-                                    rx.await.unwrap_or_else(|_| {
-                                        Err("Failed to receive pairing result".to_string())
-                                    })
                                 },
                                 |result| {
                                     Message::OnboardingScreen(onboarding::Message::PairResult(
@@ -1373,6 +1359,8 @@ impl Ympactor {
                         t!("queue_waits").to_string(),
                     ))));
                 }
+                // The result of the last install would show instead of the files.
+                self.background_install = None;
                 // A new main screen would lose the files that are already loading.
                 if !matches!(self.current_screen, YmpactorScreen::Main(_)) {
                     self.navigate_to_screen(YmpactorScreenType::Main);
@@ -1386,19 +1374,7 @@ impl Ympactor {
                 if matches!(self.current_screen, YmpactorScreen::Onboarding(_)) {
                     return Task::none();
                 }
-                self.discard_finished_queue();
-                if self.install_running() && self.queue.is_none() {
-                    self.navigate_to_screen(YmpactorScreenType::Main);
-                    return Task::none();
-                }
-                if self.queue.is_some() {
-                    self.navigate_to_screen(YmpactorScreenType::Main);
-                    return Task::done(Message::QueueScreen(queue::Message::AddFiles));
-                }
-                // Route through a fresh main screen so the picked file starts the
-                // install flow, exactly like the drop zone's button does.
-                self.navigate_to_screen(YmpactorScreenType::Main);
-                Task::done(Message::MainScreen(general::Message::OpenFileDialog))
+                Task::perform(general::pick_packages(), Message::OpenFiles)
             }
             Message::MainScreen(msg) => {
                 if let YmpactorScreen::Main(ref mut screen) = self.current_screen {
@@ -1672,23 +1648,8 @@ impl Ympactor {
                                 .and_then(|s| s.selected_account().cloned())
                             {
                                 self.exporting_p12 = true;
-                                let (tx, rx) = futures::channel::oneshot::channel();
-                                std::thread::spawn(move || {
-                                    let rt = tokio::runtime::Builder::new_current_thread()
-                                        .enable_all()
-                                        .build()
-                                        .unwrap();
-                                    let result = rt.block_on(async move {
-                                        crate::subscriptions::export_certificate(account).await
-                                    });
-                                    let _ = tx.send(result);
-                                });
-                                return Task::perform(
-                                    async move {
-                                        rx.await.unwrap_or_else(|_| {
-                                            Err("Failed to receive export result".to_string())
-                                        })
-                                    },
+                                return subscriptions::run_in_background(
+                                    move || subscriptions::export_certificate(account),
                                     Message::ExportP12Finished,
                                 );
                             }
@@ -1799,6 +1760,10 @@ impl Ympactor {
                                     removal,
                                 });
                             }
+                            Task::none()
+                        }
+                        settings::Message::RemoveCertificate => {
+                            self.pending_confirm = Some(PendingConfirm::RemoveCertificate);
                             Task::none()
                         }
                         settings::Message::ResetAnisetteData => {
@@ -2094,6 +2059,13 @@ impl Ympactor {
                                 Task::done(Message::UpdateTrayMenu),
                             ]);
                         }
+                        PendingConfirm::RemoveCertificate => {
+                            if let YmpactorScreen::Settings(screen) = &mut self.current_screen {
+                                return screen
+                                    .update(settings::Message::RemoveCertificate)
+                                    .map(Message::SettingsScreen);
+                            }
+                        }
                         PendingConfirm::RemoveAsset {
                             email,
                             team_id,
@@ -2242,10 +2214,12 @@ impl Ympactor {
 
         let tray_subscription = subscriptions::tray_subscription();
 
-        let hover_subscription = if let YmpactorScreen::Main(_) = self.current_screen {
-            subscriptions::file_hover_subscription()
-        } else {
-            Subscription::none()
+        let hover_subscription = match self.current_screen {
+            YmpactorScreen::Main(_) => subscriptions::file_hover_subscription(),
+            _ => window::events().filter_map(|(_id, event)| match event {
+                window::Event::FileDropped(file) => Some(Message::OpenFiles(vec![file])),
+                _ => None,
+            }),
         };
 
         let active_progress = match &self.current_screen {
@@ -2712,6 +2686,14 @@ impl Ympactor {
                     true,
                 )
             }
+            PendingConfirm::RemoveCertificate => components::confirm_dialog(
+                t!("confirm_remove_certificate_title").to_string(),
+                t!("confirm_remove_certificate_body").to_string(),
+                t!("confirm_remove").to_string(),
+                Message::CancelPending,
+                Message::ConfirmPending,
+                true,
+            ),
             PendingConfirm::RemoveAsset { removal, .. } => {
                 use crate::signing_assets::Removal;
                 let (title, body, action) = match removal {
@@ -3002,6 +2984,7 @@ impl Ympactor {
             .iter()
             .any(|item| item.options.mode == plume_utils::SignerMode::Pem);
         if needs_account && account.is_none() {
+            self.pending_installation = true;
             self.login_sheet = Some(login::LoginForm::new());
             return Task::none();
         }
@@ -3126,6 +3109,43 @@ fn becomes_selected(device: &Device, away: Option<&Device>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_queue_that_needs_an_account_goes_on_after_the_sign_in() {
+        let mut app = render::app();
+        app.account_store = None;
+        let item = package::PackageScreen::new(None, SignerOptions::default());
+        app.queue = Some(queue::QueueScreen::new(vec![item], Vec::new(), None));
+        app.current_screen = YmpactorScreen::Queue;
+
+        let _ = app.start_queue();
+        assert!(app.login_sheet.is_some() && app.pending_installation);
+        assert!(matches!(
+            app.pending_start(),
+            Message::QueueScreen(queue::Message::Start)
+        ));
+    }
+
+    #[test]
+    fn files_open_over_the_result_of_an_install() {
+        let mut app = render::app();
+        render::progress(&mut app, Vec::new());
+        app.navigate_to_screen(YmpactorScreenType::Apps);
+        app.background_install.as_mut().unwrap().is_installing = false;
+        let _ = app.update(Message::OpenFiles(vec!["/tmp/none.ipa".into()]));
+        assert!(matches!(app.current_screen, YmpactorScreen::Main(_)));
+    }
+
+    #[test]
+    fn removing_the_own_certificate_asks_first() {
+        let mut app = render::app();
+        app.current_screen = YmpactorScreen::Settings(settings::SettingsScreen::new());
+        let _ = app.update(Message::SettingsScreen(settings::Message::RemoveCertificate));
+        assert!(matches!(
+            app.pending_confirm,
+            Some(PendingConfirm::RemoveCertificate)
+        ));
+    }
 
     #[test]
     fn only_the_device_that_left_takes_its_place_back() {
