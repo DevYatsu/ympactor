@@ -91,10 +91,13 @@ pub(crate) fn remember_team_devices(account: GsaAccount, teams: Vec<String>) -> 
 
 pub(crate) async fn watch(tx: UnboundedSender<Message>) {
     // Dropping the daemon does not stop it, so it lives as long as the app.
-    let search = ServiceDaemon::new().and_then(|daemon| Ok((daemon.browse(SERVICE)?, daemon)));
-    let (mut events, daemon) = match search {
-        Ok(search) => search,
-        Err(e) => return log::warn!("Can't look for devices on Wi-Fi: {e}"),
+    let (mut events, daemon) = loop {
+        match ServiceDaemon::new().and_then(|daemon| Ok((daemon.browse(SERVICE)?, daemon))) {
+            Ok(search) => break search,
+            // The network may not be ready yet, such as when the app starts at login.
+            Err(e) => log::warn!("Can't look for devices on Wi-Fi: {e}"),
+        }
+        tokio::time::sleep(SEARCH_INTERVAL).await;
     };
 
     let mut next_id = FIRST_DEVICE_ID;
@@ -104,7 +107,11 @@ pub(crate) async fn watch(tx: UnboundedSender<Message>) {
             // Starts over with the devices found so far.
             events = match daemon.browse(SERVICE) {
                 Ok(events) => events,
-                Err(e) => return log::warn!("Stopped looking for devices on Wi-Fi: {e}"),
+                Err(e) => {
+                    log::warn!("Can't look for devices on Wi-Fi: {e}");
+                    tokio::time::sleep(SEARCH_INTERVAL).await;
+                    continue;
+                }
             };
             continue;
         };
@@ -155,6 +162,7 @@ async fn follow(address: IpAddr, id: u32, tx: UnboundedSender<Message>) {
         } else if let Some((device, mut heartbeat)) =
             Device::connect_wifi(address, id, candidates().await).await
         {
+            log::debug!("Connected to a device at {address}");
             let _ = tx.unbounded_send(Message::DeviceConnected(device));
             let mut interval = 15;
             let error = loop {
