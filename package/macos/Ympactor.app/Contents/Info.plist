@@ -9,9 +9,9 @@
 	<key>CFBundleDisplayName</key>
 	<string>Ympactor</string>
 	<key>CFBundleExecutable</key>
-	<string>Impactor</string>
+	<string>Ympactor</string>
 	<key>CFBundleIdentifier</key>
-	<string>dev.khcrysalis.PlumeImpactor</string>
+	<string>dev.khcrysalis.Ympactor</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>

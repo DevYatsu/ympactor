@@ -45,7 +45,7 @@ pub fn logo<'a, M: 'a>(size: f32) -> Element<'a, M> {
     static LOGO: OnceLock<Option<image::Handle>> = OnceLock::new();
     let logo = LOGO.get_or_init(|| {
         super::package::icon_handle_from_bytes(include_bytes!(
-            "../../../../package/linux/icons/hicolor/256x256/apps/dev.khcrysalis.PlumeImpactor.png"
+            "../../../../package/linux/icons/hicolor/256x256/apps/dev.khcrysalis.Ympactor.png"
         ))
     });
     match logo {

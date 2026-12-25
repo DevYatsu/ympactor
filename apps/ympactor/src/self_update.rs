@@ -252,33 +252,33 @@ mod tests {
         assert_eq!(
             detect(
                 "macos",
-                "/Applications/Ympactor.app/Contents/MacOS/Impactor",
+                "/Applications/Ympactor.app/Contents/MacOS/Ympactor",
                 None
             ),
             Some(Installation::Bundle("/Applications/Ympactor.app".into()))
         );
         assert_eq!(
-            detect("macos", "/src/target/debug/plumeimpactor", None),
+            detect("macos", "/src/target/debug/ympactor", None),
             None
         );
 
         let image = Some(("/home/a/Ympactor.appimage", "/tmp/.mount_a"));
         assert_eq!(
-            detect("linux", "/tmp/.mount_a/usr/bin/plumeimpactor", image),
+            detect("linux", "/tmp/.mount_a/usr/bin/ympactor", image),
             Some(Installation::AppImage("/home/a/Ympactor.appimage".into()))
         );
         // Started from a terminal that is itself an AppImage.
-        assert_eq!(detect("linux", "/usr/bin/plumeimpactor", image), None);
-        assert_eq!(detect("linux", "/usr/bin/plumeimpactor", None), None);
+        assert_eq!(detect("linux", "/usr/bin/ympactor", image), None);
+        assert_eq!(detect("linux", "/usr/bin/ympactor", None), None);
     }
 
     #[test]
     fn windows_copies_need_the_setup_program() {
         let dir = TestDir::new();
         let detect = |name: &str| Installation::detect("windows", &dir.0.join(name), None);
-        assert_eq!(detect("plumeimpactor.exe"), None);
+        assert_eq!(detect("ympactor.exe"), None);
         std::fs::write(dir.0.join("Uninstall.exe"), "").unwrap();
-        assert_eq!(detect("plumeimpactor.exe"), Some(Installation::Setup));
+        assert_eq!(detect("ympactor.exe"), Some(Installation::Setup));
     }
 
     #[test]

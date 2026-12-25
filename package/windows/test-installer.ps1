@@ -22,7 +22,7 @@ function RawPath {
 }
 function UninstallKey {
     # The installer is a 32-bit program.
-    Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\PlumeImpactor' -ErrorAction SilentlyContinue
+    Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Ympactor' -ErrorAction SilentlyContinue
 }
 function OpensIpa { (Get-Item "$classes\.ipa" -ErrorAction SilentlyContinue).GetValue('') }
 
@@ -30,22 +30,22 @@ $originalPath = RawPath
 New-Item "$classes\.ipa" -Force -Value 'Other.App' | Out-Null
 
 Check ((Run $Setup '/S /PATH=1 /IPA=1') -eq 0) 'installs'
-Check (Test-Path "$first\plumeimpactor.exe") 'the app is installed'
+Check (Test-Path "$first\ympactor.exe") 'the app is installed'
 Check (Test-Path "$first\plumesign.exe") 'the command line tool is installed'
 Check (Test-Path $desktopLink) 'the desktop shortcut exists by default'
 Check (Test-Path "$programs\Ympactor\Ympactor.lnk") 'the Start menu shortcut exists'
 Check ((RawPath) -eq "$($originalPath.TrimEnd(';'));$first") 'the PATH only gained the folder'
 Check ((OpensIpa) -eq 'Ympactor.ipa') '.ipa files open with the app'
 $command = (Get-Item "$classes\Ympactor.ipa\shell\open\command").GetValue('')
-Check ($command -eq "`"$first\plumeimpactor.exe`" `"%1`"") 'the open command is quoted'
+Check ($command -eq "`"$first\ympactor.exe`" `"%1`"") 'the open command is quoted'
 Check ((UninstallKey).InstallLocation -eq $first) 'the app is listed for removal'
 
-$lock = [IO.File]::Open("$first\plumeimpactor.exe", 'Open', 'Read', 'Read')
+$lock = [IO.File]::Open("$first\ympactor.exe", 'Open', 'Read', 'Read')
 Check ((Run $Setup '/S') -eq 2) 'refuses to update a running app'
 $lock.Close()
 Check (Test-Path $desktopLink) 'a refused update changes nothing'
 
-$lock = [IO.File]::Open("$first\plumeimpactor.exe", 'Open', 'Read', 'Read')
+$lock = [IO.File]::Open("$first\ympactor.exe", 'Open', 'Read', 'Read')
 $update = Start-Process $Setup -ArgumentList '/S /UPDATE' -PassThru
 $null = $update.Handle # Without it, the exit code is not available later.
 Start-Sleep 5
@@ -60,7 +60,7 @@ Set-ItemProperty (UninstallKey).PSPath StartMenuFolder 'My Tools'
 Rename-Item "$programs\Ympactor" 'My Tools'
 Check ((Run $Setup "/S /DESKTOP=0 /D=$second") -eq 0) 'updates into another folder'
 Check (-not (Test-Path $first)) 'the previous folder is gone'
-Check (Test-Path "$second\plumeimpactor.exe") 'the app is in the new folder'
+Check (Test-Path "$second\ympactor.exe") 'the app is in the new folder'
 Check (-not (Test-Path $desktopLink)) 'the desktop shortcut was turned off'
 Check (Test-Path "$programs\My Tools\Ympactor.lnk") 'the Start menu folder is remembered'
 Check (-not (Test-Path "$programs\Ympactor")) 'there is no second Start menu folder'
@@ -69,8 +69,23 @@ Check ((OpensIpa) -eq 'Ympactor.ipa') 'the association is remembered'
 
 # "_?=" keeps the uninstaller from continuing in a copy of itself.
 Check ((Run "$second\Uninstall.exe" "/S _?=$second") -eq 0) 'uninstalls'
-Check (-not (Test-Path "$second\plumeimpactor.exe")) 'the app is gone'
+Check (-not (Test-Path "$second\ympactor.exe")) 'the app is gone'
 Check (-not (Test-Path "$programs\My Tools")) 'the Start menu folder is gone'
 Check ((RawPath) -eq $originalPath.TrimEnd(';')) 'the PATH is as before'
 Check ((OpensIpa) -eq 'Other.App') '.ipa files open with the earlier app again'
 Check ($null -eq (UninstallKey)) 'the app is no longer listed'
+
+# Versions up to 1.4.0 had another name for the program and the registry key.
+$old = 'C:\Old Ympactor'
+$oldKey = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\PlumeImpactor'
+New-Item $old -ItemType Directory | Out-Null
+Copy-Item "$env:SystemRoot\System32\where.exe" "$old\plumeimpactor.exe"
+New-Item $oldKey | Out-Null
+Set-ItemProperty $oldKey InstallLocation $old
+Set-ItemProperty $oldKey DesktopShortcut 0 -Type DWord
+Check ((Run $Setup '/S') -eq 0) 'updates a version with the old name'
+Check (Test-Path "$old\ympactor.exe") 'it stays in its folder'
+Check (-not (Test-Path "$old\plumeimpactor.exe")) 'the old program is gone'
+Check (-not (Test-Path $oldKey)) 'it is not listed twice'
+Check ((UninstallKey).InstallLocation -eq $old) 'it is listed under the new name'
+Check (-not (Test-Path $desktopLink)) 'its choices are remembered'

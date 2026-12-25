@@ -11,7 +11,7 @@ pub(crate) fn build_tray_icon(menu: &Menu) -> TrayIcon {
     let icon = load_icon();
     TrayIconBuilder::new()
         .with_menu(Box::new(menu.clone()))
-        .with_tooltip(crate::APP_DISPLAY_NAME)
+        .with_tooltip(crate::APP_NAME)
         .with_icon(icon)
         .with_icon_as_template(true)
         .build()
@@ -40,7 +40,7 @@ pub enum TrayAction {
     ForgetApp { udid: String, app_path: String },
 }
 
-pub(crate) struct ImpactorTray {
+pub(crate) struct YmpactorTray {
     icon: Option<TrayIcon>,
     menu: Menu,
     show_item_id: MenuId,
@@ -60,12 +60,12 @@ fn activity_label(activity: &Activity) -> String {
     format!("{}{step} · {}%", activity.title, activity.percent)
 }
 
-impl ImpactorTray {
+impl YmpactorTray {
     pub(crate) fn new() -> Self {
         let tray_menu = Menu::new();
         let show_item = MenuItem::new(&t!("tray_open"), true, None);
         let quit_item = MenuItem::new(
-            &t!("tray_quit", app = crate::APP_DISPLAY_NAME),
+            &t!("tray_quit", app = crate::APP_NAME),
             true,
             None,
         );
@@ -120,7 +120,7 @@ impl ImpactorTray {
             let percent = activity.as_ref().map(|a| format!(" {}%", a.percent));
             if let Some(icon) = &self.icon {
                 icon.set_title(Some(percent.unwrap_or_default()));
-                let _ = icon.set_tooltip(Some(label.as_deref().unwrap_or(crate::APP_DISPLAY_NAME)));
+                let _ = icon.set_tooltip(Some(label.as_deref().unwrap_or(crate::APP_NAME)));
             }
             self.activity_item.set_text(label.unwrap_or_default());
             self.activity = activity;
@@ -232,7 +232,7 @@ impl ImpactorTray {
         }
 
         let quit_item = MenuItem::new(
-            &t!("tray_quit", app = crate::APP_DISPLAY_NAME),
+            &t!("tray_quit", app = crate::APP_NAME),
             true,
             None,
         );

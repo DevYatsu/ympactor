@@ -13,6 +13,9 @@ fn main() -> io::Result<()> {
             _ => panic!("unsupported env"),
         };
         res.set_icon("../../package/windows/icon.ico");
+        // Shown by Windows for the running program.
+        res.set("FileDescription", "Ympactor")
+            .set("ProductName", "Ympactor");
         res.compile()?;
     }
     Ok(())

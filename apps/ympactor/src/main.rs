@@ -26,11 +26,7 @@ mod tray;
 mod updates;
 mod wifi;
 
-// Internal identifier: single-instance lock name and auto-start entry name.
-// Stays "Impactor" so existing installs keep their lock and auto-start entries.
-pub const APP_NAME: &str = "Impactor";
-/// User-visible product name.
-pub const APP_DISPLAY_NAME: &str = "Ympactor";
+pub const APP_NAME: &str = "Ympactor";
 pub const APP_NAME_VERSIONED: &str = concat!("Ympactor", " - Version ", env!("CARGO_PKG_VERSION"));
 
 fn main() -> iced::Result {
@@ -66,6 +62,7 @@ fn main() -> iced::Result {
 
     // Only now: another instance may be using them.
     std::thread::spawn(startup::delete_leftover_packages);
+    startup::move_old_auto_start();
 
     // For tray on linux.
     #[cfg(target_os = "linux")]
@@ -76,7 +73,7 @@ fn main() -> iced::Result {
     // For notifications on macOS.
     #[cfg(target_os = "macos")]
     {
-        notify_rust::set_application("dev.khcrysalis.PlumeImpactor").ok();
+        notify_rust::set_application("dev.khcrysalis.Ympactor").ok();
     }
 
     plume_core::secrets::enable();
@@ -136,13 +133,13 @@ fn check_gpu() {
 
 fn run_daemon() -> iced::Result {
     iced::daemon(
-        screen::Impactor::new,
-        screen::Impactor::update,
-        screen::Impactor::view,
+        screen::Ympactor::new,
+        screen::Ympactor::update,
+        screen::Ympactor::view,
     )
-    .subscription(screen::Impactor::subscription)
+    .subscription(screen::Ympactor::subscription)
     .title(APP_NAME_VERSIONED)
-    .theme(|state: &screen::Impactor, _window| state.theme())
+    .theme(|state: &screen::Ympactor, _window| state.theme())
     .settings(defaults::default_settings())
     .run()
 }
