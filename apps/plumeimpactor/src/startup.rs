@@ -1,4 +1,5 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use auto_launcher::AutoLaunchBuilder;
 use rust_i18n::t;
@@ -25,6 +26,42 @@ pub(crate) fn files_from_args() -> Vec<PathBuf> {
         // The instance that opens it may have another working directory.
         .filter_map(|path| std::path::absolute(path).ok())
         .collect()
+}
+
+/// Deletes the packages left in the temporary folder by a run that was stopped or crashed.
+/// `plumesign` uses the same names, so recent ones may still be in use.
+pub(crate) fn delete_leftover_packages() {
+    let day_ago = SystemTime::now() - Duration::from_secs(24 * 60 * 60);
+    delete_leftovers(&std::env::temp_dir(), day_ago);
+}
+
+fn delete_leftovers(dir: &Path, before: SystemTime) {
+    const PREFIXES: [&str; 4] = [
+        "plume_stage_",
+        "plume_upload_",
+        "plume_download_",
+        "plume_mac_stage_",
+    ];
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let is_ours = PREFIXES
+            .iter()
+            .any(|prefix| name.to_string_lossy().starts_with(prefix));
+        let is_old = |metadata: &std::fs::Metadata| {
+            metadata.modified().is_ok_and(|modified| modified < before)
+        };
+        let Some(metadata) = entry.metadata().ok().filter(|m| is_ours && is_old(m)) else {
+            continue;
+        };
+        let deleted = if metadata.is_dir() {
+            std::fs::remove_dir_all(entry.path())
+        } else {
+            std::fs::remove_file(entry.path())
+        };
+        if let Err(e) = deleted {
+            log::warn!("Failed to delete leftover {:?}: {e}", entry.path());
+        }
+    }
 }
 
 /// Whether the system will really start the app: the user can also turn it off in the
@@ -154,6 +191,26 @@ fn resolve_app_path() -> Result<PathBuf, std::io::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_old_packages_are_leftovers() {
+        let dir = std::env::temp_dir().join(format!("ympactor-leftovers-{}", std::process::id()));
+        let (stage, upload) = (dir.join("plume_stage_A"), dir.join("plume_upload_B.ipa"));
+        let other = dir.join("other_app");
+        std::fs::create_dir_all(stage.join("Payload")).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(&upload, "").unwrap();
+
+        let hour = Duration::from_secs(60 * 60);
+        delete_leftovers(&dir, SystemTime::now() - hour);
+        assert!(stage.exists() && upload.exists());
+
+        delete_leftovers(&dir, SystemTime::now() + hour);
+        assert!(!stage.exists() && !upload.exists());
+        assert!(other.exists());
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn a_desktop_entry_can_be_turned_off() {
