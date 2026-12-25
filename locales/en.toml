@@ -176,6 +176,7 @@ settings_reset_adi_done = "Anisette data reset."
 settings_anisette_server = "Anisette server"
 settings_anisette_server_helper = "The server that creates this data. If it doesn't answer, Ympactor uses another public one. After a change, Apple may ask you to sign in again."
 settings_anisette_default = "Default"
+settings_anisette_local = "This Mac (no server)"
 settings_anisette_custom = "Your own server"
 settings_anisette_use = "Use"
 

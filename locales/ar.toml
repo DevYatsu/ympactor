@@ -170,6 +170,7 @@ settings_reset_adi_done = "تمت إعادة تعيين بيانات Anisette."
 settings_anisette_server = "خادم Anisette"
 settings_anisette_server_helper = "الخادم الذي ينشئ هذه البيانات. إذا لم يستجب، يستخدم Ympactor خادماً عاماً آخر. بعد التغيير، قد تطلب منك Apple تسجيل الدخول مرة أخرى."
 settings_anisette_default = "افتراضي"
+settings_anisette_local = "هذا الـ Mac (بدون خادم)"
 settings_anisette_custom = "خادمك الخاص"
 settings_anisette_use = "استخدام"
 

@@ -170,6 +170,7 @@ settings_reset_adi_done = "Données Anisette réinitialisées."
 settings_anisette_server = "Serveur Anisette"
 settings_anisette_server_helper = "Le serveur qui crée ces données. S'il ne répond pas, Ympactor en utilise un autre, public. Après un changement, Apple peut vous demander de vous reconnecter."
 settings_anisette_default = "Par défaut"
+settings_anisette_local = "Ce Mac (sans serveur)"
 settings_anisette_custom = "Votre propre serveur"
 settings_anisette_use = "Utiliser"
 

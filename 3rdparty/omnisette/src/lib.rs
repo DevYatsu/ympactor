@@ -15,6 +15,8 @@ pub mod adi_proxy;
 pub mod anisette_headers_provider;
 pub mod store_services_core;
 
+#[cfg(all(target_os = "macos", feature = "remote-anisette-v3"))]
+pub mod local_anisette;
 #[cfg(feature = "remote-anisette-v3")]
 pub mod remote_anisette_v3;
 
@@ -139,6 +141,15 @@ impl AnisetteHeaders {
     pub fn get_anisette_headers_provider(
         configuration: AnisetteConfiguration,
     ) -> Result<AnisetteHeadersProviderRes, AnisetteError> {
+        #[cfg(all(target_os = "macos", feature = "remote-anisette-v3"))]
+        if configuration.anisette_url == local_anisette::LOCAL_ANISETTE {
+            return Ok(AnisetteHeadersProviderRes::local(Box::new(
+                local_anisette::LocalAnisetteProvider {
+                    serial: configuration.macos_serial,
+                },
+            )));
+        }
+
         // TODO: handle Err because it will just go to remote anisette and not tell the user anything
         if let Ok(ssc_anisette_headers_provider) =
             AnisetteHeaders::get_ssc_anisette_headers_provider(configuration.clone())
