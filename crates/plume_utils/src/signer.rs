@@ -82,7 +82,7 @@ impl Signer {
 
         if self.options.mode != SignerMode::Adhoc && self.options.custom_identifier.is_none()
             && let (Some(identifier), Some(team_id)) = (identifier.as_ref(), team_id.as_ref()) {
-                self.options.custom_identifier = Some(format!("{identifier}.{team_id}"));
+                self.options.custom_identifier = Some(team_identifier(identifier, team_id));
             }
 
         if let Some(new_identifier) = self.options.custom_identifier.as_ref()
@@ -497,6 +497,16 @@ impl Signer {
     }
 }
 
+/// The identifier of an app for a team. An app that was exported for this team already has it, and
+/// another one would use up an App ID.
+fn team_identifier(identifier: &str, team_id: &str) -> String {
+    let suffix = format!(".{team_id}");
+    match identifier.ends_with(&suffix) {
+        true => identifier.to_string(),
+        false => identifier.to_string() + &suffix,
+    }
+}
+
 /// Apple may refuse an identifier that the team's list does not show, such as one that differs
 /// from a registered one only by its case. Nothing refers to an extension by its identifier, so
 /// it can have another, always the same: free accounts can only register a few each week.
@@ -532,6 +542,13 @@ mod tests {
         );
         assert_eq!(free(9401, BundleType::App), None);
         assert_eq!(free(35, BundleType::AppExtension), None);
+    }
+
+    #[test]
+    fn an_app_signed_for_the_team_keeps_its_identifier() {
+        assert_eq!(team_identifier("a.b", "TEAM"), "a.b.TEAM");
+        assert_eq!(team_identifier("a.b.TEAM", "TEAM"), "a.b.TEAM");
+        assert_eq!(team_identifier("a.b.OTHER", "TEAM"), "a.b.OTHER.TEAM");
     }
 
     #[test]
