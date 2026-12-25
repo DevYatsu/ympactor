@@ -16,11 +16,15 @@ pub(crate) fn load_fonts() -> Vec<std::borrow::Cow<'static, [u8]>> {
 pub(crate) const GEAR: &str = "\u{e800}";
 pub(crate) const CHEVRON_BACK: &str = "\u{e801}";
 pub(crate) const DOWNLOAD: &str = "\u{e802}";
-pub(crate) const STAR: &str = "\u{e803}";
 pub(crate) const WRENCH: &str = "\u{e804}";
 pub(crate) const PLUS: &str = "\u{e805}";
 pub(crate) const MINUS: &str = "\u{e806}";
 pub(crate) const SHARE: &str = "\u{e807}";
+pub(crate) const CLOSE: &str = "\u{e808}";
+pub(crate) const CHEVRON_RIGHT: &str = "\u{e809}";
+pub(crate) const CHEVRON_DOWN: &str = "\u{e80a}";
+pub(crate) const CHECK: &str = "\u{e80b}";
+pub(crate) const APPS: &str = "\u{e80c}";
 pub(crate) const FILE: &str = "\u{f15b}";
 
 pub(crate) fn icon_font() -> Font {
@@ -55,6 +59,11 @@ pub(crate) fn icon_text<M: 'static>(
     row = row.push(label_widget);
 
     row.into()
+}
+
+/// Points right while something is folded, and down once it is open.
+pub(crate) fn chevron(is_open: bool) -> Text<'static> {
+    icon(if is_open { CHEVRON_DOWN } else { CHEVRON_RIGHT }).size(11)
 }
 
 pub(crate) fn icon(icon: &'static str) -> Text<'static> {

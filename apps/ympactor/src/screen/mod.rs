@@ -2561,7 +2561,7 @@ impl Ympactor {
                 nav_msg(YmpactorScreenType::Main),
             ),
             components::nav_item(
-                appearance::STAR,
+                appearance::APPS,
                 t!("nav_my_apps").to_string(),
                 apps_selected,
                 self.account_store.as_ref().and_then(|store| {
@@ -2643,12 +2643,15 @@ impl Ympactor {
         };
 
         let content = column![
-            container(
+            row![
+                scene::logo(26.0),
                 text("Ympactor")
                     .font(appearance::bold_font())
                     .size(appearance::FONT_SUBHEAD),
-            )
-            .center_x(Fill),
+            ]
+            .spacing(appearance::SPACE_S)
+            .padding(iced::Padding::ZERO.left(appearance::SPACE_S))
+            .align_y(iced::Center),
             nav,
             // Spacer pushes the device picker and account row to the bottom.
             container(text("")).width(Fill).height(Fill),
