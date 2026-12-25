@@ -31,6 +31,8 @@ notify_refresh_failed = "فشل تحديث %{app} لـ %{device}: %{error}"
 notify_app_removed = "تمت إزالة %{app} من %{device}. لن يحدّثه Ympactor بعد الآن."
 topbar_no_device = "لا يوجد جهاز"
 topbar_device_away = "في انتظار %{name}"
+topbar_unlock_device = "افتح قفل %{name}"
+unlock_device = "%{name} مقفل. افتح قفله قبل تثبيت تطبيق، وأبقِه على شبكة Wi-Fi هذه."
 
 certificate_reset_continue = "متابعة"
 certificate_reset_required = "إعادة تعيين الشهادة مطلوبة"

@@ -31,6 +31,8 @@ notify_refresh_failed = "%{device}の%{app}の更新に失敗しました: %{err
 notify_app_removed = "%{app}は%{device}から削除されました。Ympactorは今後更新しません。"
 topbar_no_device = "デバイスなし"
 topbar_device_away = "%{name}を待機中"
+topbar_unlock_device = "%{name}のロックを解除"
+unlock_device = "%{name}はロックされています。アプリをインストールする前にロックを解除し、このWi-Fiネットワークに接続したままにしてください。"
 
 certificate_reset_continue = "続行"
 certificate_reset_required = "証明書のリセットが必要"

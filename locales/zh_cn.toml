@@ -31,6 +31,8 @@ notify_refresh_failed = "无法刷新 %{device} 的 %{app}：%{error}"
 notify_app_removed = "%{app} 已从 %{device} 中移除。Ympactor 将不再刷新它。"
 topbar_no_device = "无设备"
 topbar_device_away = "正在等待 %{name}"
+topbar_unlock_device = "请解锁 %{name}"
+unlock_device = "%{name} 已锁定。请先解锁再安装应用，并让它保持连接此 Wi-Fi 网络。"
 
 certificate_reset_continue = "继续"
 certificate_reset_required = "需要重置证书"

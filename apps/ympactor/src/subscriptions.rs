@@ -183,9 +183,12 @@ async fn report_device(
     let is_wifi = matches!(dev.connection_type, Connection::Network(_));
     loop {
         let device = Device::new(dev.clone()).await;
-        if !is_wifi || !device.name.is_empty() {
+        if !is_wifi {
             let _ = tx.unbounded_send(Message::DeviceConnected(device));
             return;
+        }
+        if !device.name.is_empty() {
+            return crate::wifi::report(device, &tx).await;
         }
         log::debug!("{} is on Wi-Fi but does not answer yet", dev.udid);
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;

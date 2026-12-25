@@ -391,6 +391,7 @@ impl PackageScreen {
         &self,
         has_device: bool,
         device_name: Option<String>,
+        to_unlock: Option<&str>,
     ) -> Element<'_, Message> {
         let Some(pkg) = &self.selected_package else {
             return self.view_no_package();
@@ -418,7 +419,7 @@ impl PackageScreen {
         // pinned below it.
         column![
             components::page_with_header(self.view_header(pkg, name, ver, id), body),
-            self.view_footer(has_device, device_name),
+            self.view_footer(has_device, device_name, to_unlock),
         ]
         .spacing(appearance::SPACE_XS)
         .into()
@@ -763,6 +764,7 @@ impl PackageScreen {
         &self,
         has_device: bool,
         device_name: Option<String>,
+        to_unlock: Option<&str>,
     ) -> Element<'_, Message> {
         let pkg_id = self
             .selected_package
@@ -790,7 +792,10 @@ impl PackageScreen {
             && !has_device
             && !self.in_queue
         {
-            Some(t!("options_reason_no_device"))
+            Some(components::no_device_text(
+                to_unlock,
+                t!("options_reason_no_device"),
+            ))
         } else if !bundle_id_valid {
             Some(t!("options_reason_bundle_id"))
         } else {

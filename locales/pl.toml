@@ -31,6 +31,8 @@ notify_refresh_failed = "Nie udało się odświeżyć %{app} dla %{device}: %{er
 notify_app_removed = "Usunięto %{app} z %{device}. Ympactor nie będzie już odświeżać tej aplikacji."
 topbar_no_device = "Brak urządzenia"
 topbar_device_away = "Oczekiwanie na: %{name}"
+topbar_unlock_device = "Odblokuj: %{name}"
+unlock_device = "Urządzenie %{name} jest zablokowane. Odblokuj je przed instalacją aplikacji i pozostaw w tej sieci Wi-Fi."
 
 certificate_reset_continue = "Kontynuuj"
 certificate_reset_required = "Wymagane zresetowanie certyfikatu"

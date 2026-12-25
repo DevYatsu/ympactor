@@ -31,6 +31,8 @@ notify_refresh_failed = "Error al actualizar %{app} para %{device}: %{error}"
 notify_app_removed = "%{app} se eliminó de %{device}. Ympactor ya no la actualizará."
 topbar_no_device = "Sin dispositivo"
 topbar_device_away = "Esperando a %{name}"
+topbar_unlock_device = "Desbloquea %{name}"
+unlock_device = "%{name} está bloqueado. Desbloquéalo antes de instalar una app y mantenlo en esta red Wi-Fi."
 
 certificate_reset_continue = "Continuar"
 certificate_reset_required = "Restablecimiento de certificado requerido"

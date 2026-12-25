@@ -311,20 +311,20 @@ impl UtilitiesScreen {
         )
     }
 
-    pub fn view(&self) -> Element<'_, Message> {
+    pub fn view(&self, to_unlock: Option<&str>) -> Element<'_, Message> {
         // Every tool below needs a device, so show only the centered empty state.
         if self.device.is_none() {
             return components::page_empty(
                 t!("nav_device_tools").to_string(),
                 None,
-                self.view_device_card(),
+                self.view_device_card(to_unlock),
             );
         }
 
         let mut body = column![].spacing(appearance::SPACE_L);
 
         // Device card at the top, or a centered empty state when no device is connected.
-        body = body.push(self.view_device_card());
+        body = body.push(self.view_device_card(to_unlock));
 
         // Trust section (only when device present and not mac)
         if let Some(ref device) = self.device
@@ -373,7 +373,7 @@ impl UtilitiesScreen {
         )
     }
 
-    fn view_device_card(&self) -> Element<'_, Message> {
+    fn view_device_card(&self, to_unlock: Option<&str>) -> Element<'_, Message> {
         match &self.device {
             Some(device) => {
                 let name = text(&device.name)
@@ -450,7 +450,7 @@ impl UtilitiesScreen {
             None => components::empty_state(
                 super::scene::phone(false),
                 t!("utilities_no_device_connected").to_string(),
-                t!("devices_empty_body").to_string(),
+                components::no_device_text(to_unlock, t!("devices_empty_body")).into_owned(),
                 None,
             ),
         }

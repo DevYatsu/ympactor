@@ -31,6 +31,8 @@ notify_refresh_failed = "Échec de l'actualisation de %{app} pour %{device} : %{
 notify_app_removed = "%{app} a été supprimée de %{device}. Ympactor ne l'actualise plus."
 topbar_no_device = "Aucun appareil"
 topbar_device_away = "En attente de %{name}"
+topbar_unlock_device = "Déverrouillez %{name}"
+unlock_device = "%{name} est verrouillé. Déverrouillez-le avant d'installer une app, et gardez-le sur ce réseau Wi-Fi."
 
 certificate_reset_continue = "Continuer"
 certificate_reset_required = "Réinitialisation du certificat requise"

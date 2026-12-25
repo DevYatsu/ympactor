@@ -31,6 +31,8 @@ notify_refresh_failed = "無法重新整理 %{device} 的 %{app}：%{error}"
 notify_app_removed = "%{app} 已從 %{device} 中移除。Ympactor 將不再重新整理它。"
 topbar_no_device = "無裝置"
 topbar_device_away = "正在等待 %{name}"
+topbar_unlock_device = "請解鎖 %{name}"
+unlock_device = "%{name} 已鎖定。請先解鎖再安裝 App，並讓它保持連接此 Wi-Fi 網路。"
 
 certificate_reset_continue = "繼續"
 certificate_reset_required = "需要重置憑證"

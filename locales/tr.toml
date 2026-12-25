@@ -31,6 +31,8 @@ notify_refresh_failed = "%{device} için %{app} yenilenemedi: %{error}"
 notify_app_removed = "%{app}, %{device} cihazından kaldırıldı. Ympactor artık onu yenilemeyecek."
 topbar_no_device = "Cihaz Yok"
 topbar_device_away = "Bekleniyor: %{name}"
+topbar_unlock_device = "%{name} kilidini açın"
+unlock_device = "%{name} kilitli. Uygulama yüklemeden önce kilidini açın ve bu Wi-Fi ağında tutun."
 
 certificate_reset_continue = "Devam"
 certificate_reset_required = "Sertifika sıfırlama gerekli"

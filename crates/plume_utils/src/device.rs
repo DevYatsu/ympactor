@@ -220,6 +220,25 @@ impl Device {
             .is_some_and(|d| matches!(d.connection_type, Connection::Network(_)))
     }
 
+    /// Whether the user has to enter the passcode. A locked device soon falls asleep and drops
+    /// its connections over Wi-Fi.
+    pub async fn is_locked(&self) -> Result<bool, Error> {
+        let provider = self.provider(CONNECTION_LABEL)?;
+        let ask = async {
+            let pairing = provider.get_pairing_file().await?;
+            let mut lockdown = LockdownClient::connect(&provider).await?;
+            lockdown.start_session(&pairing).await?;
+            match lockdown.get_value(Some("PasswordProtected"), None).await {
+                Ok(locked) => Ok(locked.as_boolean() == Some(true)),
+                Err(e @ IdeviceError::Socket(_)) => Err(e),
+                // Not every kind of device has a passcode.
+                Err(_) => Ok(false),
+            }
+        };
+        let locked = tokio::time::timeout(WIFI_TIMEOUT, ask).await;
+        Ok(locked.map_err(|_| Error::Other("The device does not answer".to_string()))??)
+    }
+
     /// Keeps a device on Wi-Fi awake while the result is held. Work goes on without it.
     pub async fn keep_awake(&self) -> Option<KeepAwake> {
         if !self.is_on_wifi() {
