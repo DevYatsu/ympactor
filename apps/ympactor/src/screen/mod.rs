@@ -567,7 +567,7 @@ impl Ympactor {
 
     fn refresh_activity(&self) -> Option<components::Activity> {
         let current = self.refreshes.iter().max_by_key(|r| r.percent)?;
-        let step = current.step.map(progress::step_label);
+        let step = current.step.map(|step| progress::step_status(step, current.speed));
         let step = step.unwrap_or_else(|| t!("queue_waiting").to_string());
         let (title, step) = match self.refreshes.len() {
             1 => (

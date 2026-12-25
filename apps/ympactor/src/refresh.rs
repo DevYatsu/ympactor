@@ -37,6 +37,8 @@ pub struct Refreshing {
     /// `None` while it waits for its device or for another refresh.
     pub step: Option<InstallStep>,
     pub percent: i32,
+    /// In bytes per second, while the app is sent.
+    pub speed: Option<u64>,
 }
 
 impl Refreshing {
@@ -54,10 +56,15 @@ pub(crate) fn watch_refreshes() -> watch::Receiver<Vec<Refreshing>> {
 }
 
 fn report(udid: &str, path: &Path, step: InstallStep, percent: i32) {
+    report_speed(udid, path, step, percent, None);
+}
+
+fn report_speed(udid: &str, path: &Path, step: InstallStep, percent: i32, speed: Option<u64>) {
     REFRESHES.send_modify(|list| {
         if let Some(entry) = list.iter_mut().find(|entry| entry.is(udid, path)) {
             entry.step = Some(step);
             entry.percent = percent;
+            entry.speed = speed;
         }
     });
 }
@@ -81,6 +88,7 @@ impl QueuedRefresh {
                     device: device.name.clone(),
                     step: None,
                     percent: 0,
+                    speed: None,
                 });
             }
             is_new
@@ -637,8 +645,8 @@ impl RefreshDaemon {
             let (udid, path) = (device.udid.clone(), app.path.clone());
             device
                 .install_app(&app.path, move |progress| {
-                    let (step, percent) = InstallStep::of(progress);
-                    report(&udid, &path, step, percent);
+                    let (step, percent, speed) = InstallStep::of(progress);
+                    report_speed(&udid, &path, step, percent, speed);
                     async {}
                 })
                 .await

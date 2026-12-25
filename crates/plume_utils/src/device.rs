@@ -134,7 +134,10 @@ impl KeepAwake {
 /// How far an install is, in percent of each phase.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum InstallProgress {
-    Sending(i32),
+    Sending {
+        percent: i32,
+        bytes_per_second: u64,
+    },
     Installing(i32),
 }
 
@@ -570,8 +573,8 @@ impl Device {
         let mut on_sent = progress_callback.clone();
         let name = format!("Payload/{app_name}");
         let (archived, archiving) = archive_in_background(app_path.to_path_buf(), name, archive)?;
-        let sent = upload_archive(&mut afc, archive, archived, &remote, |percent| {
-            on_sent(InstallProgress::Sending(percent))
+        let sent = upload_archive(&mut afc, archive, archived, &remote, |percent, bytes_per_second| {
+            on_sent(InstallProgress::Sending { percent, bytes_per_second })
         })
         .await;
         let archiving = archiving.await;

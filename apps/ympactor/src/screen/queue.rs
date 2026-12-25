@@ -12,7 +12,7 @@ use rust_i18n::t;
 
 use super::components::{self, StatusKind};
 use super::install_error;
-use super::package::PackageScreen;
+use super::package::{PackageScreen, format_size};
 use crate::appearance;
 use crate::subscriptions::{InstallEvent, InstallOutcome, run_installation};
 
@@ -41,7 +41,8 @@ pub enum Message {
 #[derive(Debug, Clone, PartialEq)]
 enum JobState {
     Waiting,
-    Running(i32),
+    /// The percentage, and the bytes per second while the app is sent.
+    Running(i32, Option<u64>),
     Done,
     Skipped,
     Failed(String),
@@ -125,7 +126,7 @@ impl QueueScreen {
             .iter()
             .map(|(_, state)| match state {
                 JobState::Waiting => 0,
-                JobState::Running(percent) => *percent,
+                JobState::Running(percent, _) => *percent,
                 JobState::Done | JobState::Skipped | JobState::Failed(_) => 100,
             })
             .sum();
@@ -137,7 +138,7 @@ impl QueueScreen {
         let running = self
             .jobs
             .iter()
-            .position(|(_, state)| matches!(state, JobState::Running(_)));
+            .position(|(_, state)| matches!(state, JobState::Running(..)));
         let index = running.unwrap_or(0);
         let title = match self.jobs.get(index) {
             Some((job, _)) => {
@@ -244,7 +245,7 @@ impl QueueScreen {
             Message::Event(index, event) => {
                 if let Some((_, state)) = self.jobs.get_mut(index) {
                     *state = match event {
-                        InstallEvent::Step(_, percent) => JobState::Running(percent),
+                        InstallEvent::Step(_, percent, speed) => JobState::Running(percent, speed),
                         InstallEvent::Done(InstallOutcome::ExportCancelled) => JobState::Skipped,
                         InstallEvent::Done(_) => JobState::Done,
                         InstallEvent::Failed(e) => JobState::Failed(e),
@@ -379,7 +380,11 @@ impl QueueScreen {
         let rows = self.jobs.iter().map(|(job, state)| {
             let (kind, label) = match state {
                 JobState::Waiting => (StatusKind::Neutral, t!("queue_waiting").to_string()),
-                JobState::Running(percent) => (StatusKind::Info, format!("{percent}%")),
+                JobState::Running(percent, speed) => {
+                    let speed = speed.map(|speed| format!(" · {}/s", format_size(speed)));
+                    let label = format!("{percent}%{}", speed.unwrap_or_default());
+                    (StatusKind::Info, label)
+                }
                 JobState::Done => (StatusKind::Ok, t!("progress_done").to_string()),
                 JobState::Skipped => (
                     StatusKind::Neutral,
