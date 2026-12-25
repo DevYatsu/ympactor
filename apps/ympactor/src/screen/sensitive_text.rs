@@ -48,12 +48,20 @@ const BLUR_TAPS: &[(f32, f32, f32)] = &[
     (2.0, 2.0, 0.06),
 ];
 
-/// Masks an email address, keeping only the domain visible.
+/// Masks an email address, keeping the domain visible, and the first letter of the name with
+/// the last one if it is long enough: two accounts often have the same domain.
 /// Values without a valid `@` are masked with [`mask_full`].
 pub fn mask_email(value: &str) -> String {
     match value.split_once('@') {
         Some((local, domain)) if !local.is_empty() && !domain.is_empty() => {
-            format!("{EMAIL_BULLETS}@{domain}")
+            let mut ends = local.chars();
+            match (ends.next(), ends.next_back()) {
+                (Some(first), Some(last)) if ends.count() >= 2 => {
+                    format!("{first}{EMAIL_BULLETS}{last}@{domain}")
+                }
+                (Some(first), Some(_)) => format!("{first}{EMAIL_BULLETS}@{domain}"),
+                _ => format!("{EMAIL_BULLETS}@{domain}"),
+            }
         }
         _ => mask_full(value),
     }
@@ -318,8 +326,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mask_email_keeps_domain() {
-        assert_eq!(mask_email("pub2yanis@gmail.com"), "••••••@gmail.com");
+    fn mask_email_tells_accounts_apart() {
+        assert_eq!(mask_email("sam.home@example.com"), "s••••••e@example.com");
+        assert_eq!(mask_email("sam.work@example.com"), "s••••••k@example.com");
+        assert_eq!(mask_email("sam@example.com"), "s••••••@example.com");
+        assert_eq!(mask_email("s@example.com"), "••••••@example.com");
     }
 
     #[test]
@@ -340,7 +351,7 @@ mod tests {
 
     #[test]
     fn mask_email_non_ascii() {
-        assert_eq!(mask_email("üser@exämple.com"), "••••••@exämple.com");
+        assert_eq!(mask_email("üser@exämple.com"), "ü••••••r@exämple.com");
     }
 
     #[test]
