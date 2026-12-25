@@ -91,6 +91,7 @@ options_select_entitlements_file = "Выбрать файл прав досту�
 options_select_tweak_files = "Выбрать файл(ы) твика"
 options_signing_adhoc = "Ad-hoc подпись"
 options_signing_none = "Сохранить оригинальную подпись"
+options_signing_unsigned = "Не подписывать"
 options_signing_pem = "Подписать моим Apple ID"
 
 options_section_app = "Приложение"
@@ -112,6 +113,7 @@ options_helper_mode_export = "Экспорт не требует устройс�
 options_helper_signing_pem = "Рекомендуется. Работает на любом не-джейлбрейкнутом устройстве."
 options_helper_signing_adhoc = "Только для джейлбрейкнутых устройств или TrollStore."
 options_helper_signing_none = "Используйте только если IPA уже подписан для этого устройства."
+options_helper_signing_unsigned = "Применяет изменения без подписи. Перед установкой файл нужно подписать."
 options_entitlements_requires_main_only = "Включите \"Регистрировать только основное приложение\", чтобы использовать пользовательские права доступа."
 options_change_icon = "Изменить иконку"
 options_reset_icon = "Сбросить"
