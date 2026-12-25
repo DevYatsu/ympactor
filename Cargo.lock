@@ -1861,7 +1861,7 @@ dependencies = [
 
 [[package]]
 name = "decompress"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "ar",
  "bzip2 0.6.1",
@@ -5240,7 +5240,7 @@ dependencies = [
 
 [[package]]
 name = "omnisette"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "android-loader",
  "anyhow",
@@ -5720,7 +5720,7 @@ dependencies = [
 
 [[package]]
 name = "plume_core"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "aes 0.9.0",
  "aes-gcm",
@@ -5758,11 +5758,11 @@ dependencies = [
 
 [[package]]
 name = "plume_gestalt"
-version = "1.4.0"
+version = "1.5.0"
 
 [[package]]
 name = "plume_store"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "chrono",
  "log",
@@ -5775,7 +5775,7 @@ dependencies = [
 
 [[package]]
 name = "plume_utils"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "decompress",
  "flate2",
@@ -5796,7 +5796,7 @@ dependencies = [
 
 [[package]]
 name = "plumesign"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -9773,7 +9773,7 @@ checksum = "e01738255b5a16e78bbb83e7fbba0a1e7dd506905cfc53f4622d89015a03fbb5"
 
 [[package]]
 name = "ympactor"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "auto-launcher",
  "chrono",
