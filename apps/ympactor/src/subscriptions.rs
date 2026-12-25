@@ -2,7 +2,8 @@ use iced::{Subscription, window};
 use idevice::usbmuxd::{Connection, UsbmuxdConnection, UsbmuxdDevice, UsbmuxdListenEvent};
 use rust_i18n::t;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
 use tray_icon::{TrayIconEvent, menu::MenuEvent};
 
 use crate::{
@@ -423,6 +424,31 @@ pub(crate) fn installation_progress_listener(
     }
 }
 
+/// An app that was signed but did not reach its device, which another attempt only has to send.
+struct Unsent {
+    request: SigningRequest,
+    bundle: Bundle,
+    options: plume_utils::SignerOptions,
+    certificate_serial: Option<String>,
+}
+
+/// What an app is signed for.
+#[derive(Clone, PartialEq)]
+struct SigningRequest {
+    udid: Option<String>,
+    /// Email and team.
+    account: Option<(String, String)>,
+    options: plume_utils::SignerOptions,
+}
+
+/// By the folder of the package. Signing it for something else replaces the signed app.
+static UNSENT: LazyLock<Mutex<HashMap<PathBuf, Unsent>>> = LazyLock::new(Mutex::default);
+
+fn take_unsent(stage_dir: &Path, request: &SigningRequest) -> Option<Unsent> {
+    let unsent = UNSENT.lock().ok()?.remove(stage_dir)?;
+    (unsent.request == *request && unsent.bundle.bundle_dir().exists()).then_some(unsent)
+}
+
 pub(crate) async fn run_installation(
     package: &plume_utils::Package,
     device: Option<&Device>,
@@ -432,6 +458,16 @@ pub(crate) async fn run_installation(
 ) -> Result<InstallOutcome, String> {
     use plume_core::{AnisetteConfiguration, CertificateIdentity, developer::DeveloperSession};
     use plume_utils::{Signer, SignerInstallMode, SignerMode};
+
+    if device.is_none() && options.install_mode == SignerInstallMode::Install {
+        return Err(t!("install_error_no_device").to_string());
+    }
+    let request = SigningRequest {
+        udid: device.map(|d| d.udid.clone()),
+        account: account.map(|a| (a.email().clone(), a.team_id().clone())),
+        options: options.clone(),
+    };
+    let unsent = take_unsent(package.stage_dir(), &request);
 
     let package_file: Bundle;
     let mut certificate_serial = None;
@@ -444,8 +480,19 @@ pub(crate) async fn run_installation(
 
     send_step(InstallStep::Prepare, 10);
 
-    match options.mode {
-        SignerMode::Pem => {
+    match (options.mode, unsent) {
+        (_, Some(unsent)) => {
+            log::info!("Sending the app that was signed before");
+            // Shown as done.
+            use InstallStep::{Extract, RegisterDevice, Sign, VerifyAccount};
+            for step in [VerifyAccount, RegisterDevice, Extract, Sign] {
+                send_step(step, 70);
+            }
+            options = unsent.options;
+            certificate_serial = unsent.certificate_serial;
+            package_file = unsent.bundle;
+        }
+        (SignerMode::Pem, None) => {
             let Some(account) = account else {
                 return Err(t!("install_error_gsa_required").to_string());
             };
@@ -527,7 +574,7 @@ pub(crate) async fn run_installation(
             options = signer.options.clone();
             package_file = bundle;
         }
-        SignerMode::Adhoc => {
+        (SignerMode::Adhoc, None) => {
             send_step(InstallStep::Extract, 50);
 
             let mut signer = Signer::new(None, options.clone());
@@ -566,7 +613,7 @@ pub(crate) async fn run_installation(
 
                 if !dev.is_mac {
                     let tx_clone = tx.clone();
-                    dev.install_app(package_file.bundle_dir(), move |progress| {
+                    let sent = dev.install_app(package_file.bundle_dir(), move |progress| {
                         let tx = tx_clone.clone();
                         // Some libraries expect this future to be processed.
                         // We ensure it sends and resolves immediately.
@@ -575,8 +622,21 @@ pub(crate) async fn run_installation(
                             let _ = tx.send(InstallEvent::Step(step, percent));
                         })
                     })
-                    .await
-                    .map_err(|e| t!("install_error_install", error = e.to_string()).to_string())?;
+                    .await;
+                    if let Err(e) = sent {
+                        if e.is_connection_lost()
+                            && let Ok(mut unsent) = UNSENT.lock()
+                        {
+                            let signed = Unsent {
+                                request,
+                                bundle: package_file,
+                                options,
+                                certificate_serial,
+                            };
+                            unsent.insert(package.stage_dir().to_path_buf(), signed);
+                        }
+                        return Err(t!("install_error_install", error = e.to_string()).to_string());
+                    }
 
                     if options.app.supports_pairing_file()
                         && let (Some(custom_identifier), Some(pairing_file_bundle_path)) = (
@@ -859,4 +919,44 @@ pub(crate) async fn fetch_teams(
             id: t.team_id.clone(),
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_signed_app_is_sent_again_only_for_the_same_request() {
+        let stage = std::env::temp_dir().join(format!("unsent-{}", uuid::Uuid::new_v4()));
+        let app = stage.join("Payload").join("Test.app");
+        std::fs::create_dir_all(&app).unwrap();
+        plist::Value::Dictionary(Default::default())
+            .to_file_xml(app.join("Info.plist"))
+            .unwrap();
+        let request = |udid: &str| SigningRequest {
+            udid: Some(udid.to_string()),
+            account: None,
+            options: Default::default(),
+        };
+        let keep = || {
+            let unsent = Unsent {
+                request: request("a"),
+                bundle: Bundle::new(&app).unwrap(),
+                options: Default::default(),
+                certificate_serial: None,
+            };
+            UNSENT.lock().unwrap().insert(stage.clone(), unsent);
+        };
+
+        keep();
+        assert!(take_unsent(&stage, &request("a")).is_some());
+        assert!(take_unsent(&stage, &request("a")).is_none());
+        // Signing for another device replaces the app, so the first one can't use it either.
+        keep();
+        assert!(take_unsent(&stage, &request("b")).is_none());
+        assert!(take_unsent(&stage, &request("a")).is_none());
+        keep();
+        std::fs::remove_dir_all(&stage).unwrap();
+        assert!(take_unsent(&stage, &request("a")).is_none());
+    }
 }

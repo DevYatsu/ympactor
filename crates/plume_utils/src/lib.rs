@@ -64,6 +64,13 @@ pub enum Error {
     Image(#[from] image::ImageError),
 }
 
+impl Error {
+    /// The device went away, so nothing is wrong with what it was sent.
+    pub fn is_connection_lost(&self) -> bool {
+        matches!(self, Error::Idevice(idevice::IdeviceError::Socket(_)))
+    }
+}
+
 pub trait PlistInfoTrait {
     fn get_name(&self) -> Option<String>;
     fn get_executable(&self) -> Option<String>;

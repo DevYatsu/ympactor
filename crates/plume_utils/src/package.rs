@@ -162,6 +162,11 @@ impl Package {
         Ok(zip_file_path)
     }
 
+    /// The folder of this package alone, which also gets its signed app.
+    pub fn stage_dir(&self) -> &Path {
+        &self.stage_dir
+    }
+
     pub fn remove_package_stage(self) {
         fs::remove_dir_all(&self.stage_dir).ok();
     }

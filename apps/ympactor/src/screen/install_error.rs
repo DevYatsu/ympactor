@@ -101,6 +101,7 @@ pub(crate) fn classify(error: &str) -> InstallErrorKind {
         || has("device not found")
         || has("connection refused")
         || has("broken pipe")
+        || has("device socket io failed")
     {
         return InstallErrorKind::DeviceDisconnected;
     }
@@ -256,6 +257,10 @@ mod tests {
         );
         assert_eq!(
             classify("broken pipe"),
+            InstallErrorKind::DeviceDisconnected
+        );
+        assert_eq!(
+            classify("Install error: Idevice error: device socket io failed"),
             InstallErrorKind::DeviceDisconnected
         );
     }
