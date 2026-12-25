@@ -340,6 +340,7 @@ onboarding_device_checklist_1 = "صل iPhone أو iPad الخاص بك بكاب�
 onboarding_device_checklist_2 = "افتح قفله"
 onboarding_device_checklist_3 = "انقر \"الوثوق\" عند الطلب، ثم أدخل رمز المرور"
 onboarding_waiting_device = "جارٍ انتظار جهاز…"
+onboarding_wifi_hint = "هل يثق جهازك بهذا الكمبيوتر بالفعل؟ لا حاجة إلى كابل: افتح قفله على شبكة Wi-Fi نفسها."
 onboarding_found_device = "تم العثور على: %{name}"
 onboarding_trust_computer = "الوثوق بهذا الكمبيوتر"
 onboarding_pairing = "جارٍ الإقران…"

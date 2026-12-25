@@ -3,36 +3,111 @@
 
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::LazyLock;
 use std::time::Duration;
 
+use iced::Task;
 use iced::futures::channel::mpsc::UnboundedSender;
 use idevice::usbmuxd::{Connection, UsbmuxdConnection};
 use mdns_sd::{ServiceDaemon, ServiceEvent};
-use plume_store::AccountStore;
+use plume_core::{AnisetteConfiguration, Error, developer::DeveloperSession};
+use plume_store::{AccountStore, GsaAccount};
 use plume_utils::Device;
+use tokio::sync::watch;
+use tokio::time::timeout;
 
 use crate::screen::Message;
+use crate::subscriptions::run_in_background;
 
-/// UDIDs of the devices that usbmuxd reported since launch.
-pub(crate) type SeenDevices = Arc<Mutex<HashSet<String>>>;
+/// UDIDs of the devices that may be paired with this computer: one on the network does not say
+/// which one it is.
+static KNOWN: LazyLock<watch::Sender<HashSet<String>>> = LazyLock::new(|| {
+    let saved = std::fs::read(known_devices_path()).ok();
+    let known = saved.and_then(|json| serde_json::from_slice(&json).ok());
+    watch::Sender::new(known.unwrap_or_default())
+});
 
 const SERVICE: &str = "_apple-mobdev2._tcp.local.";
-const RETRY_DELAY: Duration = Duration::from_secs(5);
+/// The longest the search stays quiet: left alone, it waits up to an hour. A device announces
+/// itself when it joins the network, but Wi-Fi may lose that message.
+const SEARCH_INTERVAL: Duration = Duration::from_secs(10);
+const MIN_RETRY_DELAY: Duration = Duration::from_secs(1);
+const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
+/// A device that falls asleep may still answer for a moment.
+const LOST_RETRY_DELAY: Duration = Duration::from_secs(5);
 /// Far above the IDs that usbmuxd counts up from 1.
 const FIRST_DEVICE_ID: u32 = 1 << 31;
 
-pub(crate) async fn watch(seen: SeenDevices, tx: UnboundedSender<Message>) {
+fn known_devices_path() -> std::path::PathBuf {
+    crate::defaults::get_data_path().join("known_devices.json")
+}
+
+/// Adds to the known devices, and tries those on the network that are not connected again.
+pub(crate) fn remember_devices(udids: impl IntoIterator<Item = String>) {
+    KNOWN.send_modify(|known| {
+        let count = known.len();
+        known.extend(udids);
+        if known.len() > count
+            && let Ok(json) = serde_json::to_vec(known)
+            && let Err(e) = std::fs::write(known_devices_path(), json)
+        {
+            log::warn!("Can't save the known devices: {e}");
+        }
+    });
+}
+
+/// Finds the devices of an account on Wi-Fi without a cable, if they trust this computer.
+pub(crate) fn remember_team_devices(account: GsaAccount, teams: Vec<String>) -> Task<Message> {
+    let work = move || async move {
+        let session = DeveloperSession::new(
+            account.adsid().clone(),
+            account.xcode_gs_token()?,
+            AnisetteConfiguration::default()
+                .set_configuration_path(crate::defaults::get_data_path()),
+        )
+        .await?;
+        let mut usbmuxd = UsbmuxdConnection::default()
+            .await
+            .map_err(|e| Error::Io(std::io::Error::other(e)))?;
+        for team in teams {
+            for device in session.qh_list_devices(&team).await?.devices {
+                if usbmuxd.get_pair_record(&device.device_number).await.is_ok() {
+                    remember_devices([device.device_number]);
+                }
+            }
+        }
+        Ok::<_, Error>(())
+    };
+    run_in_background(
+        || async { work().await.map_err(|e| e.to_string()) },
+        |result| {
+            if let Err(e) = result {
+                log::warn!("Can't look up the devices of the account: {e}");
+            }
+        },
+    )
+    .discard()
+}
+
+pub(crate) async fn watch(tx: UnboundedSender<Message>) {
     // Dropping the daemon does not stop it, so it lives as long as the app.
-    let events = ServiceDaemon::new().and_then(|daemon| daemon.browse(SERVICE));
-    let events = match events {
-        Ok(events) => events,
+    let search = ServiceDaemon::new().and_then(|daemon| Ok((daemon.browse(SERVICE)?, daemon)));
+    let (mut events, daemon) = match search {
+        Ok(search) => search,
         Err(e) => return log::warn!("Can't look for devices on Wi-Fi: {e}"),
     };
 
     let mut next_id = FIRST_DEVICE_ID;
     let mut announced: HashMap<String, (IpAddr, u32, tokio::task::JoinHandle<()>)> = HashMap::new();
-    while let Ok(event) = events.recv_async().await {
+    loop {
+        let Ok(Ok(event)) = timeout(SEARCH_INTERVAL, events.recv_async()).await else {
+            // Starts over with the devices found so far.
+            events = match daemon.browse(SERVICE) {
+                Ok(events) => events,
+                Err(e) => return log::warn!("Stopped looking for devices on Wi-Fi: {e}"),
+            };
+            continue;
+        };
         let (name, address) = match event {
             ServiceEvent::ServiceResolved(service) => {
                 let addresses = service.get_addresses().iter().map(|ip| ip.to_ip_addr());
@@ -51,7 +126,7 @@ pub(crate) async fn watch(seen: SeenDevices, tx: UnboundedSender<Message>) {
             let _ = tx.unbounded_send(Message::DeviceDisconnected(id));
         }
         if let Some(address) = address {
-            let task = tokio::spawn(follow(address, next_id, seen.clone(), tx.clone()));
+            let task = tokio::spawn(follow(address, next_id, tx.clone()));
             announced.insert(name, (address, next_id, task));
             next_id += 1;
         }
@@ -69,10 +144,16 @@ fn usable_address(addresses: impl Iterator<Item = IpAddr>) -> Option<IpAddr> {
 }
 
 /// Reports the device at `address` as connected for as long as it answers.
-async fn follow(address: IpAddr, id: u32, seen: SeenDevices, tx: UnboundedSender<Message>) {
+async fn follow(address: IpAddr, id: u32, tx: UnboundedSender<Message>) {
+    let mut changes = KNOWN.subscribe();
+    let mut delay = MIN_RETRY_DELAY;
     loop {
-        if let Some((device, mut heartbeat)) =
-            Device::connect_wifi(address, id, known_devices(&seen).await).await
+        changes.mark_unchanged();
+        if !Device::answers_at(address).await {
+            // Asleep: asking is cheap, so notice at once when it wakes up.
+            delay = MIN_RETRY_DELAY;
+        } else if let Some((device, mut heartbeat)) =
+            Device::connect_wifi(address, id, candidates().await).await
         {
             let _ = tx.unbounded_send(Message::DeviceConnected(device));
             let mut interval = 15;
@@ -87,15 +168,19 @@ async fn follow(address: IpAddr, id: u32, seen: SeenDevices, tx: UnboundedSender
             };
             log::debug!("Lost the device at {address}: {error}");
             let _ = tx.unbounded_send(Message::DeviceDisconnected(id));
+            delay = LOST_RETRY_DELAY;
         }
-        tokio::time::sleep(RETRY_DELAY).await;
+        // Back off from a device that is not ours, until what we know changes.
+        delay = match timeout(delay, changes.changed()).await {
+            Ok(_) => MIN_RETRY_DELAY,
+            Err(_) => (delay * 2).min(MAX_RETRY_DELAY),
+        };
     }
 }
 
-/// The devices whose pairing is worth trying: a device on the network does not say which one
-/// it is.
-async fn known_devices(seen: &SeenDevices) -> HashSet<String> {
-    let mut udids = seen.lock().map(|seen| seen.clone()).unwrap_or_default();
+/// The devices whose pairing is worth trying.
+async fn candidates() -> HashSet<String> {
+    let mut udids = KNOWN.borrow().clone();
     let store = Some(crate::defaults::get_data_path().join("accounts.json"));
     if let Ok(store) = AccountStore::load(&store).await {
         udids.extend(store.refreshes().keys().cloned());

@@ -340,6 +340,7 @@ onboarding_device_checklist_1 = "Verbinde dein iPhone oder iPad mit einem USB-Ka
 onboarding_device_checklist_2 = "Entsperre es"
 onboarding_device_checklist_3 = "Tippe auf \"Vertrauen\", wenn danach gefragt wird, dann gib deinen Code ein"
 onboarding_waiting_device = "Warte auf ein Gerät…"
+onboarding_wifi_hint = "Vertraut dein Gerät diesem Computer bereits? Dann brauchst du kein Kabel: Entsperre es im selben WLAN."
 onboarding_found_device = "Gefunden: %{name}"
 onboarding_trust_computer = "Diesem Computer vertrauen"
 onboarding_pairing = "Pairing…"

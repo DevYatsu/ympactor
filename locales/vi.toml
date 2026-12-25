@@ -340,6 +340,7 @@ onboarding_device_checklist_1 = "Kết nối iPhone hoặc iPad của bạn vớ
 onboarding_device_checklist_2 = "Mở khóa nó"
 onboarding_device_checklist_3 = "Nhấn \"Tin cậy\" khi được hỏi, sau đó nhập mật mã"
 onboarding_waiting_device = "Đang chờ thiết bị…"
+onboarding_wifi_hint = "Thiết bị của bạn đã tin cậy máy tính này? Bạn không cần cáp: hãy mở khóa thiết bị trên cùng mạng Wi-Fi."
 onboarding_found_device = "Đã tìm thấy: %{name}"
 onboarding_trust_computer = "Tin cậy máy tính này"
 onboarding_pairing = "Đang ghép nối…"

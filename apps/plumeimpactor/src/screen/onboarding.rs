@@ -206,7 +206,7 @@ impl OnboardingScreen {
     }
 
     fn is_paired(&self, device: Option<&Device>) -> bool {
-        device.is_some() && matches!(self.pair_result, Some(Ok(())))
+        device.is_some_and(|d| d.is_on_wifi() || matches!(self.pair_result, Some(Ok(()))))
     }
 
     fn view_welcome(&self) -> Element<'_, Message> {
@@ -431,6 +431,17 @@ impl OnboardingScreen {
             .align_x(Alignment::End);
 
         let mut content = column![heading, checklist, status_line].spacing(appearance::SPACE_L);
+
+        if device.is_none() {
+            content = content.push(
+                text(t!("onboarding_wifi_hint"))
+                    .align_x(Alignment::Center)
+                    .size(appearance::FONT_CAPTION)
+                    .style(|theme: &iced::Theme| text::Style {
+                        color: Some(appearance::muted_text(theme)),
+                    }),
+            );
+        }
 
         if let Some(tb) = trust_button {
             content = content.push(tb);

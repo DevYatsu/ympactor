@@ -340,6 +340,7 @@ onboarding_device_checklist_1 = "Connectez votre iPhone ou iPad avec un câble U
 onboarding_device_checklist_2 = "Déverrouillez-le"
 onboarding_device_checklist_3 = "Appuyez sur \"Faire confiance\" quand on vous le demande, puis entrez votre code"
 onboarding_waiting_device = "En attente d'un appareil…"
+onboarding_wifi_hint = "Votre appareil fait déjà confiance à cet ordinateur ? Pas besoin de câble : déverrouillez-le sur le même Wi-Fi."
 onboarding_found_device = "Trouvé : %{name}"
 onboarding_trust_computer = "Faire confiance à cet ordinateur"
 onboarding_pairing = "Appairage…"

@@ -33,6 +33,7 @@ pub const HOUSE_ARREST_LABEL: &str = "plume_house_arrest";
 const STAGING_DIR: &str = "PublicStaging";
 const NAME_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 const WIFI_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 macro_rules! get_dict_string {
     ($dict:expr, $key:expr) => {
@@ -135,6 +136,19 @@ impl InstalledApp {
     }
 }
 
+async fn allow_wifi(provider: &DeviceProvider, pairing: &PairingFile) -> Result<(), Error> {
+    let mut lockdown = LockdownClient::connect(provider).await?;
+    lockdown.start_session(pairing).await?;
+    lockdown
+        .set_value(
+            "EnableWifiConnections",
+            true.into(),
+            Some("com.apple.mobile.wireless_lockdown"),
+        )
+        .await?;
+    Ok(())
+}
+
 impl Device {
     pub async fn new(usbmuxd_device: UsbmuxdDevice) -> Self {
         // A device that sleeps on Wi-Fi may never answer.
@@ -155,6 +169,19 @@ impl Device {
             wifi_address: None,
             is_mac: false,
         }
+    }
+
+    /// A device can only be reached over Wi-Fi by a computer that it trusts.
+    pub fn is_on_wifi(&self) -> bool {
+        self.usbmuxd_device
+            .as_ref()
+            .is_some_and(|d| matches!(d.connection_type, Connection::Network(_)))
+    }
+
+    /// Whether a device is awake at a network address, which is cheaper to ask than to connect.
+    pub async fn answers_at(address: IpAddr) -> bool {
+        let connect = tokio::net::TcpStream::connect((address, LockdownClient::LOCKDOWND_PORT));
+        matches!(tokio::time::timeout(PROBE_TIMEOUT, connect).await, Ok(Ok(_)))
     }
 
     /// Connects to the device at a network address, if it is one of `udids` and paired with
@@ -194,11 +221,10 @@ impl Device {
 
     async fn open_wifi(&self) -> Result<(String, HeartbeatClient), Error> {
         let provider = self.provider(CONNECTION_LABEL)?;
+        let pairing = provider.get_pairing_file().await?;
         let mut lockdown = LockdownClient::connect(&provider).await?;
         // Fails when the pairing is that of another device.
-        lockdown
-            .start_session(&provider.get_pairing_file().await?)
-            .await?;
+        lockdown.start_session(&pairing).await?;
         let values = lockdown.get_value(None, None).await?;
         let heartbeat = HeartbeatClient::connect(&provider).await?;
         Ok((get_dict_string!(values, "DeviceName"), heartbeat))
@@ -319,9 +345,15 @@ impl Device {
         let buid = usbmuxd.get_buid().await?;
         let mut pairing_file = lc.pair(id, buid, None).await?;
         pairing_file.udid = Some(self.udid.clone());
-        let pairing_file = pairing_file.serialize()?;
 
-        usbmuxd.save_pair_record(&self.udid, pairing_file).await?;
+        usbmuxd
+            .save_pair_record(&self.udid, pairing_file.clone().serialize()?)
+            .await?;
+
+        // So that it needs no cable from now on.
+        if let Err(e) = allow_wifi(&provider, &pairing_file).await {
+            log::warn!("Can't make the device reachable over Wi-Fi: {e}");
+        }
 
         Ok(())
     }

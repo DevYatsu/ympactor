@@ -1057,8 +1057,18 @@ impl Impactor {
                             }
                             other => other,
                         };
+                        let find_devices = match (&result, &self.account_store) {
+                            (Ok(teams), Some(store)) => {
+                                let teams = teams.iter().map(|team| team.id.clone()).collect();
+                                let account = store.selected_account().cloned();
+                                account.map_or_else(Task::none, |account| {
+                                    crate::wifi::remember_team_devices(account, teams)
+                                })
+                            }
+                            _ => Task::none(),
+                        };
                         let auto_advance = matches!(&result, Ok(teams) if teams.len() == 1);
-                        if auto_advance {
+                        let next = if auto_advance {
                             self.account_store = Some(Self::init_account_store_sync());
                             if let Ok(teams) = &result
                                 && teams.len() == 1
@@ -1078,7 +1088,8 @@ impl Impactor {
                             self.forward_to_onboarding(onboarding::Message::AutoAdvance)
                         } else {
                             self.forward_to_onboarding(onboarding::Message::TeamsLoaded(result))
-                        }
+                        };
+                        Task::batch([next, find_devices])
                     }
                     onboarding::Message::ContinueTeam(team_id) => {
                         self.account_store = Some(Self::init_account_store_sync());

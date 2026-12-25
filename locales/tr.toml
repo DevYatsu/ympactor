@@ -340,6 +340,7 @@ onboarding_device_checklist_1 = "iPhone'unuzu veya iPad'inizi USB kablosuyla ba�
 onboarding_device_checklist_2 = "Kilidini açın"
 onboarding_device_checklist_3 = "İstendiğinde \"Güven\"e dokunun, sonra şifrenizi girin"
 onboarding_waiting_device = "Cihaz bekleniyor…"
+onboarding_wifi_hint = "Cihazınız bu bilgisayara zaten güveniyor mu? Kabloya gerek yok: aynı Wi-Fi ağında kilidini açın."
 onboarding_found_device = "Bulundu: %{name}"
 onboarding_trust_computer = "Bu bilgisayara güven"
 onboarding_pairing = "Eşleştiriliyor…"

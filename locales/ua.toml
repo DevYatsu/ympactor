@@ -340,6 +340,7 @@ onboarding_device_checklist_1 = "Підключіть ваш iPhone або iPad 
 onboarding_device_checklist_2 = "Розблокуйте його"
 onboarding_device_checklist_3 = "Натисніть \"Довіряти\", коли буде запропоновано, потім введіть код"
 onboarding_waiting_device = "Очікування пристрою…"
+onboarding_wifi_hint = "Ваш пристрій уже довіряє цьому комп'ютеру? Кабель не потрібен: розблокуйте його в тій самій мережі Wi-Fi."
 onboarding_found_device = "Знайдено: %{name}"
 onboarding_trust_computer = "Довіряти цьому комп'ютеру"
 onboarding_pairing = "Спряження…"

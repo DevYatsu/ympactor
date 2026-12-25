@@ -107,13 +107,12 @@ pub(crate) fn device_listener() -> Subscription<Message> {
                             }
                         }
 
-                        let seen = crate::wifi::SeenDevices::default();
-                        tokio::spawn(crate::wifi::watch(seen.clone(), tx.clone()));
+                        tokio::spawn(crate::wifi::watch(tx.clone()));
 
                         // usbmuxd may be missing at launch or restart later, so keep trying.
                         let mut known = HashMap::new();
                         loop {
-                            if let Err(e) = watch_devices(&tx, &mut known, &seen).await {
+                            if let Err(e) = watch_devices(&tx, &mut known).await {
                                 log::debug!("Lost the usbmuxd connection: {e}");
                             }
                             for (id, report) in known.drain() {
@@ -141,7 +140,6 @@ pub(crate) fn device_listener() -> Subscription<Message> {
 async fn watch_devices(
     tx: &iced::futures::channel::mpsc::UnboundedSender<Message>,
     known: &mut HashMap<u32, tokio::task::JoinHandle<()>>,
-    seen: &crate::wifi::SeenDevices,
 ) -> Result<(), idevice::IdeviceError> {
     use iced::futures::StreamExt;
 
@@ -152,9 +150,7 @@ async fn watch_devices(
         match event? {
             // In its own task: a device that does not answer must not hide the others.
             UsbmuxdListenEvent::Connected(dev) => {
-                if let Ok(mut seen) = seen.lock() {
-                    seen.insert(dev.udid.clone());
-                }
+                crate::wifi::remember_devices([dev.udid.clone()]);
                 known
                     .entry(dev.device_id)
                     .or_insert_with(|| tokio::spawn(report_device(dev, tx.clone())));
@@ -164,6 +160,8 @@ async fn watch_devices(
                     report.abort();
                 }
                 let _ = tx.unbounded_send(Message::DeviceDisconnected(id));
+                // It may have been paired since, or be ours to follow on Wi-Fi now.
+                crate::wifi::remember_devices([]);
             }
         }
     }
@@ -184,7 +182,7 @@ async fn report_device(
             return;
         }
         log::debug!("{} is on Wi-Fi but does not answer yet", dev.udid);
-        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     }
 }
 
