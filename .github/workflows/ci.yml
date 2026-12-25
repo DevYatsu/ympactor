@@ -35,10 +35,10 @@ jobs:
       - name: Check
         run: cargo check --bins --workspace --locked
 
-      # omnisette's tests need Apple's libraries and network access, and plume_gestalt
-      # only builds on macOS, where ympactor pulls it in.
+      # The fetch_anisette tests need Apple's libraries and network access, and
+      # plume_gestalt only builds on macOS, where ympactor pulls it in.
       - name: Test
-        run: cargo test --workspace --exclude omnisette --exclude plume_gestalt --locked
+        run: cargo test --workspace --exclude plume_gestalt --locked -- --skip fetch_anisette
 
   windows-installer:
     runs-on: windows-latest
