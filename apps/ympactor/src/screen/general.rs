@@ -177,6 +177,7 @@ impl GeneralScreen {
     pub fn view(
         &self,
         device_name: Option<String>,
+        to_unlock: Option<&str>,
         is_developer_mode_off: bool,
         // The sidebar already shows the signed-in email; kept in the signature
         // because mod.rs passes it.
@@ -228,7 +229,7 @@ impl GeneralScreen {
             ),
             None => (
                 0.0,
-                text(t!("home_no_device"))
+                text(components::no_device_text(to_unlock, t!("home_no_device")))
                     .size(appearance::FONT_CAPTION)
                     .align_x(Center)
                     .width(iced::Length::Fit.max(components::EMPTY_MAX_WIDTH))

@@ -311,16 +311,24 @@ impl QueueScreen {
         Task::none()
     }
 
-    pub fn view(&self, devices: Vec<(String, String)>) -> Element<'_, Message> {
+    pub fn view(
+        &self,
+        devices: Vec<(String, String)>,
+        to_unlock: Option<&str>,
+    ) -> Element<'_, Message> {
         if self.has_started() {
             self.view_jobs()
         } else {
-            self.view_setup(devices)
+            self.view_setup(devices, to_unlock)
         }
     }
 
     /// `devices` holds a label and a UDID for each connected device.
-    fn view_setup(&self, devices: Vec<(String, String)>) -> Element<'_, Message> {
+    fn view_setup(
+        &self,
+        devices: Vec<(String, String)>,
+        to_unlock: Option<&str>,
+    ) -> Element<'_, Message> {
         let mut body = self.view_errors();
 
         let rows = self.items.iter().enumerate().map(|(index, item)| {
@@ -370,7 +378,11 @@ impl QueueScreen {
             .iter()
             .any(|(_, udid)| self.selected_devices.contains(udid));
         let device_list: Element<'_, Message> = if devices.is_empty() {
-            text(t!("utilities_no_device_connected")).into()
+            text(components::no_device_text(
+                to_unlock,
+                t!("utilities_no_device_connected"),
+            ))
+            .into()
         } else {
             column(devices.into_iter().map(|(label, udid)| {
                 checkbox(self.selected_devices.contains(&udid))

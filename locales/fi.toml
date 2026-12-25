@@ -31,6 +31,8 @@ notify_refresh_failed = "Epäonnistui %{app}:n päivittäminen laitteelle %{devi
 notify_app_removed = "%{app} poistettiin laitteesta %{device}. Ympactor ei enää päivitä sitä."
 topbar_no_device = "Ei laitetta"
 topbar_device_away = "Odotetaan: %{name}"
+topbar_unlock_device = "Avaa %{name}"
+unlock_device = "%{name} on lukittu. Avaa sen lukitus ennen apin asentamista ja pidä se tässä Wi-Fi-verkossa."
 
 certificate_reset_continue = "Jatka"
 certificate_reset_required = "Sertifikaatin nollaus vaaditaan"

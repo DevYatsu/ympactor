@@ -17,7 +17,7 @@ mod signing_assets;
 mod sources;
 mod utilties;
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 
 use iced::Length::Fill;
@@ -73,6 +73,8 @@ pub enum Message {
     // Device management
     ComboBoxSelected(String),
     DeviceConnected(Device),
+    /// A device on Wi-Fi is locked, or not anymore.
+    DeviceLocked(Device, bool),
     DeviceDisconnected(u32),
     /// The UDID of a device, and whether its Developer Mode is off.
     DeveloperModeChecked(String, bool),
@@ -224,6 +226,9 @@ pub struct Ympactor {
     selected_device: Option<Device>,
     /// The selected device, once it disconnected. No other one is selected in its place.
     away_device: Option<Device>,
+    /// The names of the devices to unlock, by UDID. They come and go on Wi-Fi until then, which
+    /// must not show.
+    locked_devices: HashMap<String, String>,
     /// UDIDs of the devices whose Developer Mode is off.
     developer_mode_off: HashSet<String>,
     tray: Option<YmpactorTray>,
@@ -329,6 +334,7 @@ impl Ympactor {
                 devices: Vec::new(),
                 selected_device: None,
                 away_device: None,
+                locked_devices: HashMap::new(),
                 developer_mode_off: HashSet::new(),
                 tray: Some(tray),
                 main_window,
@@ -376,7 +382,11 @@ impl Ympactor {
 
     /// The devices of the picker, with a unique label for each.
     fn labeled_devices(&self) -> Vec<(String, &Device)> {
-        let devices: Vec<&Device> = self.devices.iter().filter(|d| !d.is_mac).collect();
+        let devices: Vec<&Device> = self
+            .devices
+            .iter()
+            .filter(|d| !d.is_mac && !self.is_locked(d))
+            .collect();
         plume_utils::device_labels(&devices)
             .into_iter()
             .zip(devices)
@@ -395,7 +405,28 @@ impl Ympactor {
             })
     }
 
-    /// Tells the refresh daemon how to reach a device.
+    /// Leaves out a device that the user has to unlock first.
+    fn ready_connection(&self, udid: &str) -> Option<&Device> {
+        self.best_connection(udid).filter(|d| !self.is_locked(d))
+    }
+
+    fn is_locked(&self, device: &Device) -> bool {
+        device.is_on_wifi() && self.locked_devices.contains_key(&device.udid)
+    }
+
+    /// The device to unlock before an install, when none is ready for it.
+    fn device_to_unlock(&self) -> Option<&str> {
+        if self.selected_device.is_some() {
+            return None;
+        }
+        match &self.away_device {
+            Some(away) => self.locked_devices.get(&away.udid),
+            None => self.locked_devices.values().next(),
+        }
+        .map(String::as_str)
+    }
+
+    /// Tells the refresh daemon how to reach a device. It may refresh a locked one.
     fn sync_daemon_device(&self, udid: &str) {
         let Some(mut daemon_devices) = REFRESH_DAEMON_DEVICES.get().and_then(|d| d.lock().ok())
         else {
@@ -766,24 +797,37 @@ impl Ympactor {
                 }
                 Task::none()
             }
+            Message::DeviceLocked(device, true) => {
+                self.locked_devices.insert(device.udid, device.name);
+                Task::none()
+            }
+            Message::DeviceLocked(device, false) => {
+                let was_locked = self.locked_devices.remove(&device.udid).is_some();
+                if was_locked && self.devices.iter().any(|d| d.device_id == device.device_id) {
+                    return Task::done(Message::DeviceConnected(device));
+                }
+                Task::none()
+            }
             Message::DeviceConnected(device) => {
                 let check = check_developer_mode(&device);
                 if !self.devices.iter().any(|d| d.device_id == device.device_id) {
                     self.devices.push(device.clone());
-
-                    // The first setup has no picker to change device with.
-                    if matches!(self.current_screen, YmpactorScreen::Onboarding(_)) {
-                        self.away_device = None;
-                    }
-                    if self.selected_device.is_none()
-                        && becomes_selected(&device, self.away_device.as_ref())
-                    {
-                        self.selected_device = Some(device.clone());
-                        self.away_device = None;
-                    }
+                }
+                self.sync_daemon_device(&device.udid);
+                if self.is_locked(&device) {
+                    return check;
                 }
 
-                self.sync_daemon_device(&device.udid);
+                // The first setup has no picker to change device with.
+                if matches!(self.current_screen, YmpactorScreen::Onboarding(_)) {
+                    self.away_device = None;
+                }
+                if self.selected_device.is_none()
+                    && becomes_selected(&device, self.away_device.as_ref())
+                {
+                    self.selected_device = Some(device.clone());
+                    self.away_device = None;
+                }
 
                 if let YmpactorScreen::Utilities(_) = self.current_screen {
                     let rppairing_enabled = match &self.current_screen {
@@ -804,24 +848,22 @@ impl Ympactor {
                 check
             }
             Message::DeviceDisconnected(id) => {
-                let udid = self
-                    .devices
-                    .iter()
-                    .find(|d| d.device_id == id)
-                    .map(|d| d.udid.clone());
-
+                let left = self.devices.iter().find(|d| d.device_id == id).cloned();
                 self.devices.retain(|d| d.device_id != id);
 
                 if let Some(selected) = self.selected_device.take_if(|d| d.device_id == id) {
                     // It may still be connected another way.
-                    self.selected_device = self.best_connection(&selected.udid).cloned();
+                    self.selected_device = self.ready_connection(&selected.udid).cloned();
                     if self.selected_device.is_none() {
                         self.away_device = Some(selected);
                     }
                 }
 
-                if let Some(udid) = udid {
-                    self.sync_daemon_device(&udid);
+                if let Some(left) = left {
+                    self.sync_daemon_device(&left.udid);
+                    if self.is_locked(&left) {
+                        return Task::none();
+                    }
                 }
 
                 if let YmpactorScreen::Utilities(_) = self.current_screen {
@@ -2389,25 +2431,40 @@ impl Ympactor {
                     .and_then(|s| s.selected_account())
                     .map(|a| a.email().clone());
                 screen
-                    .view(device_name, is_developer_mode_off, account_email)
+                    .view(
+                        device_name,
+                        self.device_to_unlock(),
+                        is_developer_mode_off,
+                        account_email,
+                    )
                     .map(Message::MainScreen)
             }
-            YmpactorScreen::Utilities(screen) => screen.view().map(Message::UtilitiesScreen),
+            YmpactorScreen::Utilities(screen) => screen
+                .view(self.device_to_unlock())
+                .map(Message::UtilitiesScreen),
             YmpactorScreen::Sources(screen) => screen.view().map(Message::SourcesScreen),
             YmpactorScreen::Queue => match &self.queue {
                 Some(queue) => {
-                    let devices = self.connected_devices();
+                    let mut devices = self.connected_devices();
+                    devices.retain(|d| !self.is_locked(d));
                     let labels = plume_utils::device_labels(&devices.iter().collect::<Vec<_>>());
                     let udids = devices.into_iter().map(|d| d.udid);
                     queue
-                        .view(labels.into_iter().zip(udids).collect())
+                        .view(
+                            labels.into_iter().zip(udids).collect(),
+                            self.device_to_unlock(),
+                        )
                         .map(Message::QueueScreen)
                 }
                 None => column![].into(),
             },
             YmpactorScreen::Apps(screen) => {
-                let connected_udids: Vec<String> =
-                    self.devices.iter().map(|d| d.udid.clone()).collect();
+                let connected_udids: Vec<String> = self
+                    .devices
+                    .iter()
+                    .filter(|d| !self.is_locked(d))
+                    .map(|d| d.udid.clone())
+                    .collect();
                 screen
                     .view(
                         self.account_store.as_ref(),
@@ -2430,6 +2487,7 @@ impl Ympactor {
                     .view(
                         device.is_some(),
                         device.map(|d| d.name.clone()),
+                        self.device_to_unlock(),
                     )
                     .map(Message::InstallerScreen)
             }
@@ -2519,6 +2577,10 @@ impl Ympactor {
             labeled_devices.into_iter().map(|(label, _)| label).collect();
         let placeholder_str = selected_device_name
             .clone()
+            .or_else(|| {
+                let name = self.device_to_unlock()?;
+                Some(t!("topbar_unlock_device", name = name).to_string())
+            })
             .or_else(|| {
                 let away = self.away_device.as_ref()?;
                 Some(t!("topbar_device_away", name = away.name).to_string())
@@ -2784,7 +2846,7 @@ impl Ympactor {
     /// The device an install goes to: the one with the app when updating it.
     fn installer_device(&self, installer: &package::PackageScreen) -> Option<&Device> {
         match &installer.update_target {
-            Some(target) => self.best_connection(&target.udid),
+            Some(target) => self.ready_connection(&target.udid),
             None => self.selected_device.as_ref(),
         }
     }

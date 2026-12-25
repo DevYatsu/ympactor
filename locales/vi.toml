@@ -31,6 +31,8 @@ notify_refresh_failed = "Không thể làm mới %{app} cho %{device}: %{error}"
 notify_app_removed = "%{app} đã bị xóa khỏi %{device}. Ympactor sẽ không làm mới ứng dụng này nữa."
 topbar_no_device = "Không có thiết bị"
 topbar_device_away = "Đang chờ %{name}"
+topbar_unlock_device = "Mở khóa %{name}"
+unlock_device = "%{name} đang bị khóa. Hãy mở khóa trước khi cài đặt ứng dụng và giữ thiết bị trong mạng Wi-Fi này."
 
 certificate_reset_continue = "Tiếp tục"
 certificate_reset_required = "Yêu cầu đặt lại chứng chỉ"

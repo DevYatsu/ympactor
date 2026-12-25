@@ -35,6 +35,7 @@ const MIN_RETRY_DELAY: Duration = Duration::from_secs(1);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
 /// A device that falls asleep may still answer for a moment.
 const LOST_RETRY_DELAY: Duration = Duration::from_secs(5);
+const UNLOCK_CHECK_DELAY: Duration = Duration::from_secs(2);
 /// Far above the IDs that usbmuxd counts up from 1.
 const FIRST_DEVICE_ID: u32 = 1 << 31;
 
@@ -169,16 +170,25 @@ async fn follow(address: IpAddr, id: u32, tx: UnboundedSender<Message>) {
             // It may be known from its refreshes only, which go away with their account.
             remember_devices([device.udid.clone()]);
             changes.mark_unchanged();
-            let _ = tx.unbounded_send(Message::DeviceConnected(device));
-            let mut interval = 15;
-            let error = loop {
-                match heartbeat.get_marco(interval + 5).await {
-                    Ok(next) => interval = next,
-                    Err(e) => break e,
+            let answer = async {
+                let mut interval = 15;
+                loop {
+                    match heartbeat.get_marco(interval + 5).await {
+                        Ok(next) => interval = next,
+                        Err(e) => break e,
+                    }
+                    if let Err(e) = heartbeat.send_polo().await {
+                        break e;
+                    }
                 }
-                if let Err(e) = heartbeat.send_polo().await {
-                    break e;
-                }
+            };
+            let report = async {
+                report(device, &tx).await;
+                std::future::pending::<()>().await;
+            };
+            let error = tokio::select! {
+                error = answer => error,
+                () = report => unreachable!(),
             };
             log::debug!("Lost the device at {address}: {error}");
             let _ = tx.unbounded_send(Message::DeviceDisconnected(id));
@@ -189,6 +199,23 @@ async fn follow(address: IpAddr, id: u32, tx: UnboundedSender<Message>) {
             Ok(_) => MIN_RETRY_DELAY,
             Err(_) => (delay * 2).min(MAX_RETRY_DELAY),
         };
+    }
+}
+
+/// Reports a device on Wi-Fi as connected, and as locked until the user unlocks it.
+pub(crate) async fn report(device: Device, tx: &UnboundedSender<Message>) {
+    let mut locked = device.is_locked().await;
+    if let Ok(locked) = locked {
+        let _ = tx.unbounded_send(Message::DeviceLocked(device.clone(), locked));
+    }
+    let _ = tx.unbounded_send(Message::DeviceConnected(device.clone()));
+    // Without an answer, it is as locked as it was the last time.
+    while !matches!(locked, Ok(false)) {
+        tokio::time::sleep(UNLOCK_CHECK_DELAY).await;
+        locked = device.is_locked().await;
+        if matches!(locked, Ok(false)) {
+            let _ = tx.unbounded_send(Message::DeviceLocked(device.clone(), false));
+        }
     }
 }
 

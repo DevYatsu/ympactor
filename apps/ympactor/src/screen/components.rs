@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use iced::Length::Fill;
 use iced::widget::{
     button, column, container, image, opaque, progress_bar, rich_text, row, rule, scrollable, span,
@@ -303,6 +305,14 @@ pub fn status_pill<'a, M: 'a>(kind: StatusKind, label: String) -> Element<'a, M>
 
 /// Keeps the text of an empty state in short, centred lines. The scene fits in it.
 pub const EMPTY_MAX_WIDTH: f32 = 460.0;
+
+/// Why nothing can be installed yet: `otherwise`, unless a device only has to be unlocked.
+pub fn no_device_text<'a>(to_unlock: Option<&str>, otherwise: Cow<'a, str>) -> Cow<'a, str> {
+    match to_unlock {
+        Some(name) => t!("unlock_device", name = name),
+        None => otherwise,
+    }
+}
 
 /// A centered empty-state block: a drawing, title, muted body, optional action.
 pub fn empty_state<'a, M: 'a>(
