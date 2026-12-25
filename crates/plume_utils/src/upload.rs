@@ -313,8 +313,15 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn a_failure_on_either_side_ends_the_archive() {
+    #[test]
+    fn a_failure_on_either_side_ends_the_archive() {
+        // One thread for the archives, so that the test can hold back the second one.
+        let mut runtime = tokio::runtime::Builder::new_current_thread();
+        let runtime = runtime.max_blocking_threads(1).build().unwrap();
+        runtime.block_on(fail_on_either_side());
+    }
+
+    async fn fail_on_either_side() {
         let dir = test_dir();
         let archive = dir.with_extension("ipa");
         std::fs::write(dir.join("App"), "app").unwrap();
@@ -324,9 +331,12 @@ mod tests {
         assert!(archived.changed().await.is_err());
         assert!(archiving.await.unwrap().is_err());
 
-        // The device went away.
+        // The device went away. An app this small could be archived before that.
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        tokio::task::spawn_blocking(move || held.recv());
         let (archived, archiving) = start(dir.clone());
         drop(archived);
+        drop(release);
         let result = archiving.await.unwrap();
         std::fs::remove_file(&archive).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
