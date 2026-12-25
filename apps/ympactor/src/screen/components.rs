@@ -1,6 +1,7 @@
 use iced::Length::Fill;
 use iced::widget::{
-    button, column, container, image, opaque, progress_bar, row, rule, scrollable, text, tooltip,
+    button, column, container, image, opaque, progress_bar, rich_text, row, rule, scrollable, span,
+    text, tooltip,
 };
 use iced::{Alignment, Element, Length, Theme};
 use rust_i18n::t;
@@ -51,6 +52,9 @@ pub fn page<'a, M: 'a>(
     page_with_header(page_header(title, subtitle, actions), body)
 }
 
+/// The scrollable of a page.
+pub const PAGE: &str = "page";
+
 /// [`page`] with a header of its own.
 pub fn page_with_header<'a, M: 'a>(
     header: Element<'a, M>,
@@ -75,6 +79,7 @@ pub fn page_with_header<'a, M: 'a>(
     .center_x(Fill);
 
     scrollable(content)
+        .id(PAGE)
         .direction(appearance::thin_scrollbar())
         .style(appearance::s_scrollable)
         .width(Fill)
@@ -617,7 +622,12 @@ pub fn marker<'a, M: 'a>(
 
 /// A message docked at the top of the content, tinted by its kind. It lines up with
 /// [`activity_bar`], which may sit right above it.
-pub fn banner_view<'a, M: Clone + 'a>(banner: &'a Banner, on_dismiss: M) -> Element<'a, M> {
+/// `link` is a part of the text that sends a message when clicked, if the text has it.
+pub fn banner_view<'a, M: Clone + 'static>(
+    banner: &'a Banner,
+    link: (String, M),
+    on_dismiss: M,
+) -> Element<'a, M> {
     let (glyph, kind): (&str, fn(&Theme) -> iced::Color) = match banner.kind {
         BannerKind::Success => ("✓", |theme| theme.seed().success),
         BannerKind::Info => ("i", |theme| theme.seed().primary),
@@ -635,9 +645,25 @@ pub fn banner_view<'a, M: Clone + 'a>(banner: &'a Banner, on_dismiss: M) -> Elem
             ..Default::default()
         });
 
+    let (label, on_link) = link;
+    let message: Element<'a, M> = match banner.text.split_once(&label) {
+        Some((before, after)) => rich_text([
+            span(before),
+            span(label).link(on_link).underline(true),
+            span(after),
+        ])
+        .on_link_click(|message| message)
+        .size(appearance::FONT_CAPTION)
+        .width(Fill)
+        .into(),
+        None => super::selectable_text::selectable_text(banner.text.clone())
+            .size(appearance::FONT_CAPTION)
+            .into(),
+    };
+
     let content = row![
         marker(glyph, kind, true),
-        super::selectable_text::selectable_text(banner.text.clone()).size(appearance::FONT_CAPTION),
+        message,
         dismiss,
     ]
     .spacing(appearance::SPACE_M)
