@@ -66,7 +66,7 @@ pub fn view<'a, M: 'a>(elapsed: f32, is_path_lit: bool) -> Element<'a, M> {
         let size = if is_path_lit { 5.0 } else { 3.0 };
         scene = scene.push(square(path(step as f32 / 20.0), size, move |theme| {
             if is_path_lit {
-                theme.palette().primary
+                theme.seed().primary
             } else {
                 appearance::muted_text(theme).scale_alpha(0.35)
             }
@@ -208,7 +208,7 @@ pub fn phone<'a, M: 'a>(is_full: bool) -> Element<'a, M> {
         .align_x(Center)
         .style(move |theme: &Theme| {
             let (fill, line) = if is_full {
-                let primary = theme.palette().primary;
+                let primary = theme.seed().primary;
                 (primary.scale_alpha(0.14), primary)
             } else {
                 (

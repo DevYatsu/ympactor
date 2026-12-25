@@ -66,8 +66,7 @@ pub fn page_with_header<'a, M: 'a>(
                 .width(Fill)
                 .spacing(appearance::SPACE_L),
         )
-        .width(Fill)
-        .max_width(appearance::CONTENT_MAX_WIDTH)
+        .width(Fill.max(appearance::CONTENT_MAX_WIDTH))
         .padding(iced::Padding {
             right: appearance::SCROLLBAR_GUTTER,
             ..iced::Padding::new(appearance::SPACE_XL)
@@ -180,7 +179,7 @@ pub fn list_row_widget<'a, M: 'a>(
     }
 
     let height = if has_subtitle {
-        Length::Shrink
+        Length::Fit
     } else {
         Length::Fixed(48.0)
     };
@@ -260,7 +259,7 @@ pub enum StatusKind {
 #[allow(dead_code)] // only used by `status_pill`
 impl StatusKind {
     fn color(self, theme: &Theme) -> iced::Color {
-        let palette = theme.palette();
+        let palette = theme.seed();
         match self {
             StatusKind::Ok => palette.success,
             StatusKind::Warning => palette.warning,
@@ -319,7 +318,7 @@ pub fn empty_state<'a, M: 'a>(
                 color: Some(appearance::muted_text(theme)),
             }),
     ]
-    .max_width(EMPTY_MAX_WIDTH)
+    .width(iced::Length::Fit.max(EMPTY_MAX_WIDTH))
     .spacing(appearance::SPACE_M)
     .align_x(Alignment::Center);
 
@@ -362,7 +361,7 @@ pub fn nav_item<'a, M: Clone + 'a>(
                 text(count.to_string())
                     .size(appearance::FONT_CAPTION)
                     .style(|theme: &Theme| text::Style {
-                        color: Some(theme.palette().background),
+                        color: Some(theme.seed().background),
                     }),
             )
             .padding(
@@ -371,7 +370,7 @@ pub fn nav_item<'a, M: Clone + 'a>(
                     .horizontal(appearance::SPACE_S),
             )
             .style(|theme: &Theme| container::Style {
-                background: Some(iced::Background::Color(theme.palette().primary)),
+                background: Some(iced::Background::Color(theme.seed().primary)),
                 border: iced::Border {
                     radius: appearance::RADIUS_L.into(),
                     ..Default::default()
@@ -387,7 +386,7 @@ pub fn nav_item<'a, M: Clone + 'a>(
         .padding(iced::Padding::ZERO.horizontal(appearance::SPACE_M))
         .on_press_maybe(msg)
         .style(move |theme: &Theme, status: button::Status| {
-            let palette = theme.palette();
+            let palette = theme.seed();
             let (background, text_color) = match status {
                 button::Status::Disabled => {
                     (iced::Color::TRANSPARENT, appearance::muted_text(theme))
@@ -425,10 +424,10 @@ pub fn modal<'a, M: 'a>(content: Element<'a, M>, max_width: f32) -> Element<'a, 
         scrollable(content)
             .direction(appearance::thin_scrollbar())
             .style(appearance::s_scrollable)
-            .height(iced::Length::Shrink),
+            .height(iced::Length::Fit),
     )
     .padding(appearance::SPACE_L)
-    .max_width(max_width)
+    .width(iced::Length::Fit.max(max_width))
     .style(|theme: &Theme| container::Style {
         background: Some(iced::Background::Color(appearance::surface_card(theme))),
         border: iced::Border {
@@ -571,7 +570,7 @@ pub fn activity_bar<'a, M: 'a>(activity: Activity) -> Element<'a, M> {
     let percent = text(format!("{}%", activity.percent))
         .size(appearance::FONT_CAPTION)
         .style(|theme: &Theme| text::Style {
-            color: Some(theme.palette().primary),
+            color: Some(theme.seed().primary),
         });
 
     container(column![
@@ -601,7 +600,7 @@ pub fn marker<'a, M: 'a>(
         .size(11)
         .style(move |theme: &Theme| text::Style {
             color: Some(if is_filled {
-                theme.palette().background
+                theme.seed().background
             } else {
                 color(theme)
             }),
@@ -620,9 +619,9 @@ pub fn marker<'a, M: 'a>(
 /// [`activity_bar`], which may sit right above it.
 pub fn banner_view<'a, M: Clone + 'a>(banner: &'a Banner, on_dismiss: M) -> Element<'a, M> {
     let (glyph, kind): (&str, fn(&Theme) -> iced::Color) = match banner.kind {
-        BannerKind::Success => ("✓", |theme| theme.palette().success),
-        BannerKind::Info => ("i", |theme| theme.palette().primary),
-        BannerKind::Error => ("!", |theme| theme.palette().danger),
+        BannerKind::Success => ("✓", |theme| theme.seed().success),
+        BannerKind::Info => ("i", |theme| theme.seed().primary),
+        BannerKind::Error => ("!", |theme| theme.seed().danger),
     };
 
     let dismiss = button(text("×").size(appearance::FONT_SUBHEAD))
@@ -630,7 +629,7 @@ pub fn banner_view<'a, M: Clone + 'a>(banner: &'a Banner, on_dismiss: M) -> Elem
         .padding(iced::Padding::ZERO.horizontal(appearance::SPACE_XS))
         .style(|theme: &Theme, status| button::Style {
             text_color: match status {
-                button::Status::Hovered | button::Status::Pressed => theme.palette().text,
+                button::Status::Hovered | button::Status::Pressed => theme.seed().text,
                 _ => appearance::muted_text(theme),
             },
             ..Default::default()
@@ -670,7 +669,7 @@ pub fn developer_mode_hint<'a, M: 'a>(device: &String) -> Element<'a, M> {
         .size(appearance::FONT_CAPTION)
         .align_x(iced::Center)
         .style(|theme: &Theme| text::Style {
-            color: Some(theme.palette().warning),
+            color: Some(theme.seed().warning),
         })
         .into()
 }
@@ -686,7 +685,7 @@ pub fn help<'a, M: 'a>(text_content: String) -> Element<'a, M> {
 
     let tooltip_content = container(text(text_content))
         .padding(appearance::SPACE_S)
-        .max_width(280.0)
+        .width(iced::Length::Fit.max(280.0))
         .style(|theme: &Theme| container::Style {
             background: Some(iced::Background::Color(appearance::surface_card(theme))),
             border: iced::Border {

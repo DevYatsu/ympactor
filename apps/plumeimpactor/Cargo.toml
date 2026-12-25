@@ -27,8 +27,10 @@ plume_core = { path = "../../crates/plume_core", features = ["tweaks"] }
 plume_utils = { path = "../../crates/plume_utils" }
 plume_store = { path = "../../crates/plume_store" }
 
-iced = { version = "0.14", features = ["image-without-codecs", "advanced"] }
-wgpu = { version = "27.0", default-features = false, features = ["std"] }     # Power references
+# 0.14 never frees the memory of closed windows on macOS (gfx-rs/wgpu#10271). This is the last
+# commit before iced reworked its widgets. Go back to a release once there is a 0.15.
+iced = { git = "https://github.com/iced-rs/iced", rev = "60720274e079e1a570f7f7203fe8a3cddfc7a01c", features = ["image-without-codecs", "advanced"] }
+wgpu = { version = "29", default-features = false, features = ["std"] }     # Power references
 tray-icon = { version = "0.21", default-features = false }                    # System tray icon
 rfd = "0.16"                                                                  # File dialogs
 open = "5.3"                                                                  # Opening links (I know, useless)

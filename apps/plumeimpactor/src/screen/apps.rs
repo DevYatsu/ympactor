@@ -336,7 +336,7 @@ impl AppsScreen {
         components::card(
             text(t!("apps_free_limit_warning"))
                 .style(|theme: &Theme| text::Style {
-                    color: Some(theme.palette().warning),
+                    color: Some(theme.seed().warning),
                 })
                 .into(),
         )
@@ -516,9 +516,9 @@ impl AppsScreen {
         if let Some(expires_at) = expires_at {
             let color = match status {
                 AppStatus::Paused => appearance::muted_text,
-                AppStatus::Expired | AppStatus::RefreshFailed => |t: &Theme| t.palette().danger,
-                AppStatus::ExpiresSoon => |t: &Theme| t.palette().warning,
-                AppStatus::Active => |t: &Theme| t.palette().primary,
+                AppStatus::Expired | AppStatus::RefreshFailed => |t: &Theme| t.seed().danger,
+                AppStatus::ExpiresSoon => |t: &Theme| t.seed().warning,
+                AppStatus::Active => |t: &Theme| t.seed().primary,
             };
             details = details.push(
                 progress_bar(0.0..=1.0, life_left(expires_at - now))

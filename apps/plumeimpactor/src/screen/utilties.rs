@@ -270,7 +270,7 @@ impl UtilitiesScreen {
                 self.rppairing_enabled = enabled;
                 Task::perform(async move { Message::RefreshApps(enabled) }, |msg| msg)
             }
-            Message::CopyUdid(udid) => iced::clipboard::write(udid),
+            Message::CopyUdid(udid) => iced::clipboard::write(udid).discard(),
             Message::AllAppsLoaded(udid, result) => {
                 // The user may have picked another device in the meantime.
                 if self.device.as_ref().is_some_and(|d| d.udid == udid) {
@@ -358,7 +358,7 @@ impl UtilitiesScreen {
                 text(&status.text)
                     .size(appearance::FONT_BODY)
                     .style(|theme: &iced::Theme| text::Style {
-                        color: Some(theme.palette().success),
+                        color: Some(theme.seed().success),
                     })
                     .into()
             };

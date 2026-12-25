@@ -2410,10 +2410,11 @@ impl Impactor {
             .clone()
             .unwrap_or_else(|| t!("topbar_no_device").to_string());
         let device_picker = pick_list(
-            device_names,
             selected_device_name,
-            Message::ComboBoxSelected,
+            device_names,
+            ToString::to_string,
         )
+        .on_select(Message::ComboBoxSelected)
         .style(appearance::s_pick_list)
         .placeholder(placeholder_str)
         .width(Fill);

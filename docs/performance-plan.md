@@ -25,11 +25,11 @@ One commit each. They do not depend on each other.
 
 ### Step 1: stop leaking window buffers
 - **Cause:** `wgpu-hal` 27.0.4 replaces `dealloc` on its Metal layer without calling the parent's (`src/metal/layer_observer.rs`). iced makes two layers per window, and each keeps a 13.7 MB buffer.
-- **Change:** vendor `wgpu-hal` in `3rdparty/` with a one-line fix, next to the `apple-codesign` patch in `Cargo.toml`. 27.0.4 is the last 27.x release, and the upstream fix for the same bug (gfx-rs/wgpu#10271, for v24) was closed without being merged.
-- **iced:** 0.14 is the latest release and still uses wgpu 27, and the wgpu `v27` and `v28` branches still have the bug. `iced_winit` went to 0.14.1, which only changes when windows are redrawn.
-- **Tested** in a small iced program: with the window closed, memory stays at 22 MB after six cycles. Without the fix it goes from 47 to 245 MB.
-- **Remove it** when iced moves to wgpu 29 or later, which no longer has this file.
-- **Still to check:** the same in Ympactor itself.
+- **Change:** use iced's development version at a fixed commit, `60720274` (September 21, 2026), which uses wgpu 29. wgpu 29 no longer has this file. The latest iced release, 0.14, still uses wgpu 27, and the upstream fix for older versions (gfx-rs/wgpu#10271) was closed without being merged.
+- **Why that commit:** its checks pass on every system, and it is the last one before iced started to rework how widgets are written. Later commits need changes in almost every screen.
+- **Kept as before:** iced also changed the line height and the color of text fields. The app sets both to what they were.
+- **Tested** in Ympactor: with the window closed, memory is 33 MB after six cycles, the same as after three. In a small program with iced 0.14 it goes from 47 to 245 MB.
+- **Next:** go back to a release once iced 0.15 is out.
 
 ### Step 2: move the signed app instead of copying it
 - **Cause:** `save_for_refresh` (`subscriptions.rs`) copies the staged app file by file. Nothing uses the staged one afterwards, and a retry extracts the package again.

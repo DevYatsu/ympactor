@@ -100,7 +100,7 @@ impl PlumeTheme {
     fn plume_light() -> Theme {
         Theme::custom(
             "Plume Light".to_string(),
-            iced::theme::Palette {
+            iced::theme::palette::Seed {
                 // The dark palette's hues, darkened to stay readable on a light background.
                 background: color!(0xfcf9f6),
                 text: color!(0x2a2420),
@@ -115,7 +115,7 @@ impl PlumeTheme {
     fn plume_dark() -> Theme {
         Theme::custom(
             "Plume Dark".to_string(),
-            iced::theme::Palette {
+            iced::theme::palette::Seed {
                 // Warm neutral dark with a Swift/Rust-style orange accent.
                 background: color!(0x221e1b),
                 text: color!(0xf3e8e0),
@@ -151,8 +151,8 @@ pub(crate) fn darken(color: Color, amount: f32) -> Color {
 /// Background of a secondary control: a step away from the page, towards white on a dark
 /// theme and towards black on a light one.
 pub(crate) fn raised(theme: &Theme, amount: f32) -> Color {
-    let background = theme.palette().background;
-    if theme.extended_palette().is_dark {
+    let background = theme.seed().background;
+    if theme.palette().is_dark {
         lighten(background, amount)
     } else {
         darken(background, amount)
@@ -171,32 +171,32 @@ fn mix(a: Color, b: Color, amount: f32) -> Color {
 
 /// Card surface: background mixed towards the text colour by 3%.
 pub(crate) fn surface_card(theme: &Theme) -> Color {
-    mix(theme.palette().background, theme.palette().text, 0.03)
+    mix(theme.seed().background, theme.seed().text, 0.03)
 }
 
 /// Sidebar surface: background mixed towards the text colour by 6%.
 pub(crate) fn surface_sidebar(theme: &Theme) -> Color {
-    mix(theme.palette().background, theme.palette().text, 0.06)
+    mix(theme.seed().background, theme.seed().text, 0.06)
 }
 
 /// Hairline border colour: text at 10% alpha.
 pub(crate) fn border_color(theme: &Theme) -> Color {
-    theme.palette().text.scale_alpha(0.10)
+    theme.seed().text.scale_alpha(0.10)
 }
 
 /// Muted caption text: text at 65% alpha.
 pub(crate) fn muted_text(theme: &Theme) -> Color {
-    theme.palette().text.scale_alpha(0.65)
+    theme.seed().text.scale_alpha(0.65)
 }
 
 /// Every progress bar: a comet, faint at the tail and brightest at the head.
 pub(crate) fn s_progress(theme: &Theme) -> iced::widget::progress_bar::Style {
-    comet(theme, theme.palette().primary)
+    comet(theme, theme.seed().primary)
 }
 
 /// The comet of an install that failed on its way.
 pub(crate) fn s_progress_failed(theme: &Theme) -> iced::widget::progress_bar::Style {
-    comet(theme, theme.palette().danger)
+    comet(theme, theme.seed().danger)
 }
 
 pub(crate) fn comet(theme: &Theme, color: Color) -> iced::widget::progress_bar::Style {
@@ -221,6 +221,23 @@ pub(crate) fn thin_scrollbar() -> iced::widget::scrollable::Direction {
     )
 }
 
+/// iced fills its fields with a darker color, which looks disabled on our cards.
+pub(crate) fn s_text_input(
+    theme: &Theme,
+    status: iced::widget::text_input::Status,
+) -> iced::widget::text_input::Style {
+    use iced::widget::text_input::{Status, Style, default};
+
+    let style = default(theme, status);
+    if status == Status::Disabled {
+        return style;
+    }
+    Style {
+        background: theme.seed().background.into(),
+        ..style
+    }
+}
+
 /// Faint scroller on no rail; it only gets stronger while hovered or dragged.
 pub(crate) fn s_scrollable(
     theme: &Theme,
@@ -243,7 +260,7 @@ pub(crate) fn s_scrollable(
         background: None,
         border: iced::Border::default(),
         scroller: Scroller {
-            background: theme.palette().text.scale_alpha(alpha).into(),
+            background: theme.seed().text.scale_alpha(alpha).into(),
             border: iced::border::rounded(SCROLLBAR_WIDTH / 2.0),
         },
     };
@@ -267,7 +284,7 @@ mod tests {
     #[test]
     fn light_theme_colours_are_readable_on_cards() {
         let theme = PlumeTheme::PlumeLight.to_iced_theme();
-        let palette = theme.palette();
+        let palette = theme.seed();
         for color in [
             palette.text,
             palette.primary,

@@ -91,6 +91,3 @@ serde_json = { version = "1" }
 
 [patch.crates-io]
 apple-codesign = { path = "3rdparty/apple-codesign-0.29.0" }
-# Frees the memory of closed windows on macOS (`src/metal/layer_observer.rs`).
-# Remove when iced uses wgpu 29 or later.
-wgpu-hal = { path = "3rdparty/wgpu-hal-27.0.4" }

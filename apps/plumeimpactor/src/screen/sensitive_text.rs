@@ -8,7 +8,7 @@
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{self, Tree, Widget, tree};
-use iced::advanced::{Clipboard, Renderer as _, Shell, mouse, renderer};
+use iced::advanced::{Renderer as _, Shell, mouse, renderer};
 use iced::widget::text::{self, Wrapping};
 use iced::{Color, Element, Event, Font, Length, Rectangle, Renderer, Size, Theme};
 
@@ -127,7 +127,7 @@ impl SensitiveText {
     }
 
     /// The inner `text` widget showing the masked or revealed value.
-    fn text_widget(&self, revealed: bool) -> text::Text<'_, Theme, Renderer> {
+    fn text_widget(&self, revealed: bool) -> text::Text<'_, Theme> {
         let content = if revealed {
             self.value.clone()
         } else {
@@ -171,13 +171,7 @@ impl<M> Widget<M, Theme, Renderer> for SensitiveText {
         tree::State::new(State::new(&self.value))
     }
 
-    fn children(&self) -> Vec<Tree> {
-        vec![Tree::new(
-            &self.text_widget(false) as &dyn Widget<(), Theme, Renderer>
-        )]
-    }
-
-    fn diff(&self, tree: &mut Tree) {
+    fn diff(&mut self, tree: &mut Tree) {
         let revealed = {
             let state = tree.state.downcast_mut::<State>();
             // A different value starts hidden again: a reveal must not leak
@@ -187,12 +181,13 @@ impl<M> Widget<M, Theme, Renderer> for SensitiveText {
             }
             state.revealed
         };
-        let widget = self.text_widget(revealed);
-        tree.children[0].diff(&widget as &dyn Widget<(), Theme, Renderer>);
+        let mut widget = self.text_widget(revealed);
+        let widget: &mut dyn Widget<(), Theme, Renderer> = &mut widget;
+        tree.diff_children(&mut [widget]);
     }
 
     fn size(&self) -> Size<Length> {
-        Size::new(Length::Shrink, Length::Shrink)
+        Size::new(Length::Fit, Length::Fit)
     }
 
     fn layout(
@@ -260,7 +255,6 @@ impl<M> Widget<M, Theme, Renderer> for SensitiveText {
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         _renderer: &Renderer,
-        _clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, M>,
         _viewport: &Rectangle,
     ) {
@@ -296,6 +290,7 @@ impl<M> Widget<M, Theme, Renderer> for SensitiveText {
         &mut self,
         tree: &mut Tree,
         layout: Layout<'_>,
+        viewport: &Rectangle,
         renderer: &Renderer,
         operation: &mut dyn widget::Operation,
     ) {
@@ -305,6 +300,7 @@ impl<M> Widget<M, Theme, Renderer> for SensitiveText {
             &mut widget,
             &mut tree.children[0],
             layout,
+            viewport,
             renderer,
             operation,
         );

@@ -262,9 +262,10 @@ impl SettingsScreen {
 
                         let email_owned = email.to_string();
 
-                        let team_pick = pick_list(teams, current_team, move |selected: Team| {
-                            Message::SelectTeam(email_owned.clone(), selected.id)
-                        })
+                        let team_pick = pick_list(current_team, teams, ToString::to_string)
+                            .on_select(move |selected: Team| {
+                                Message::SelectTeam(email_owned.clone(), selected.id)
+                            })
                         .placeholder(placeholder)
                         .on_open(Message::FetchTeams(email.to_string()))
                         .style(appearance::s_pick_list);
@@ -503,9 +504,10 @@ impl SettingsScreen {
             Some(code) => LocaleChoice::explicit(code.clone()),
         };
 
-        pick_list(choices, Some(current), |choice: LocaleChoice| {
-            Message::SelectLocale(choice.code().map(|s| s.to_string()))
-        })
+        pick_list(Some(current), choices, ToString::to_string)
+            .on_select(|choice: LocaleChoice| {
+                Message::SelectLocale(choice.code().map(|s| s.to_string()))
+            })
         .style(appearance::s_pick_list)
         .into()
     }

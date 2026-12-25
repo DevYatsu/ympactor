@@ -156,7 +156,7 @@ impl ProgressScreen {
             }
             Message::CopyError => {
                 if let Some(Err(err)) = &self.result {
-                    return iced::clipboard::write(err.clone());
+                    return iced::clipboard::write(err.clone()).discard();
                 }
                 Task::none()
             }
@@ -198,7 +198,7 @@ impl ProgressScreen {
                 .font(appearance::bold_font())
                 .size(appearance::FONT_BODY)
                 .style(|theme: &Theme| text::Style {
-                    color: Some(theme.palette().primary),
+                    color: Some(theme.seed().primary),
                 }),
         ];
 
@@ -213,7 +213,7 @@ impl ProgressScreen {
             components::card(self.view_step_list()),
         ]
         .spacing(appearance::SPACE_XL)
-        .max_width(FLIGHT_MAX_WIDTH);
+        .width(iced::Length::Fit.max(FLIGHT_MAX_WIDTH));
 
         if !self.ctx.export {
             content = content.push(center_x(hint_text(t!("progress_keep_connected"))));
@@ -319,8 +319,7 @@ impl ProgressScreen {
                     ]
                     .spacing(appearance::SPACE_L),
                 )
-                .width(Fill)
-                .max_width(appearance::CONTENT_MAX_WIDTH)
+                .width(Fill.max(appearance::CONTENT_MAX_WIDTH))
                 .padding(appearance::SPACE_XL),
             )
             .center_x(Fill),
@@ -392,7 +391,7 @@ impl ProgressScreen {
                         center_x(buttons),
                     ]
                     .spacing(appearance::SPACE_XL)
-                    .max_width(FLIGHT_MAX_WIDTH),
+                    .width(iced::Length::Fit.max(FLIGHT_MAX_WIDTH)),
                 )
                 .width(Fill)
                 .height(Fill)
@@ -441,7 +440,7 @@ impl ProgressScreen {
                         center_x(buttons),
                     ]
                     .spacing(appearance::SPACE_XL)
-                    .max_width(FLIGHT_MAX_WIDTH),
+                    .width(iced::Length::Fit.max(FLIGHT_MAX_WIDTH)),
                 )
                 .width(Fill)
                 .height(Fill)
@@ -466,16 +465,16 @@ impl ProgressScreen {
             let current = self.current_step == Some(step);
 
             let marker = match (completed, current, has_error) {
-                (true, ..) => components::marker("✓", |theme| theme.palette().primary, true),
-                (_, true, true) => components::marker("✕", |theme| theme.palette().danger, true),
-                (_, true, false) => components::marker("•", |theme| theme.palette().primary, false),
+                (true, ..) => components::marker("✓", |theme| theme.seed().primary, true),
+                (_, true, true) => components::marker("✕", |theme| theme.seed().danger, true),
+                (_, true, false) => components::marker("•", |theme| theme.seed().primary, false),
                 _ => components::marker("", appearance::border_color, false),
             };
 
             // Completed steps keep the normal text color, the current step is
             // highlighted, pending steps are muted.
             let label_color: Option<fn(&Theme) -> iced::Color> = if current && !has_error {
-                Some(|theme| theme.palette().primary)
+                Some(|theme| theme.seed().primary)
             } else if completed || current {
                 None
             } else {
@@ -533,7 +532,7 @@ pub fn phone<'a, M: 'a>(has_landed: bool) -> Element<'a, M> {
     let check = text(if has_landed { "✓" } else { "" })
         .size(appearance::FONT_SUBHEAD)
         .style(|theme: &Theme| text::Style {
-            color: Some(theme.palette().primary),
+            color: Some(theme.seed().primary),
         });
     container(column![speaker, container(check).center(Fill)].align_x(Center))
         .width(36)
@@ -541,7 +540,7 @@ pub fn phone<'a, M: 'a>(has_landed: bool) -> Element<'a, M> {
         .padding(5)
         .style(move |theme: &Theme| {
             let (fill, line) = if has_landed {
-                let primary = theme.palette().primary;
+                let primary = theme.seed().primary;
                 (primary.scale_alpha(0.14), primary)
             } else {
                 (iced::Color::TRANSPARENT, appearance::muted_text(theme))

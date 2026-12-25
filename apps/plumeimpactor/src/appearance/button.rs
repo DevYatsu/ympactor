@@ -5,7 +5,7 @@ use super::{THEME_CORNER_RADIUS, darken, lighten, raised};
 
 /// Primary button style
 pub fn p_button(theme: &Theme, status: button::Status) -> button::Style {
-    let palette = theme.palette();
+    let palette = theme.seed();
 
     match status {
         button::Status::Active => button::Style {
@@ -59,7 +59,7 @@ pub fn p_button(theme: &Theme, status: button::Status) -> button::Style {
 
 /// Danger button style
 pub fn d_button(theme: &Theme, status: button::Status) -> button::Style {
-    let palette = theme.palette();
+    let palette = theme.seed();
 
     match status {
         button::Status::Active => button::Style {
@@ -113,7 +113,7 @@ pub fn d_button(theme: &Theme, status: button::Status) -> button::Style {
 
 /// Secondary button style
 pub fn s_button(theme: &Theme, status: button::Status) -> button::Style {
-    let palette = theme.palette();
+    let palette = theme.seed();
 
     match status {
         button::Status::Active => button::Style {

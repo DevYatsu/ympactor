@@ -4,9 +4,10 @@
 //! no extra state or messages. Edit actions are dropped, so the text cannot be changed.
 
 use iced::advanced::layout::{self, Layout};
-use iced::advanced::text::highlighter::PlainText;
+use iced::advanced::shell::Bus;
+use iced::advanced::text::parser::PlainText;
 use iced::advanced::widget::{self, Tree, Widget, tree};
-use iced::advanced::{Clipboard, Shell, mouse, renderer};
+use iced::advanced::{Shell, mouse, renderer};
 use iced::widget::text_editor::{self, Action, Content, TextEditor};
 use iced::{Background, Border, Color, Element, Event, Length, Rectangle, Renderer, Size, Theme};
 
@@ -44,7 +45,7 @@ impl SelectableText {
             .font(crate::appearance::p_font())
             .padding(0)
             .style(move |theme: &Theme, _status| {
-                let palette = theme.palette();
+                let palette = theme.seed();
                 text_editor::Style {
                     background: Background::Color(Color::TRANSPARENT),
                     border: Border::default(),
@@ -79,24 +80,18 @@ impl<M> Widget<M, Theme, Renderer> for SelectableText {
         tree::State::new(State::new(&self.value))
     }
 
-    fn children(&self) -> Vec<Tree> {
-        let state = State::new(&self.value);
-        vec![Tree::new(
-            &self.editor(&state.content) as &dyn Widget<Action, Theme, Renderer>
-        )]
-    }
-
-    fn diff(&self, tree: &mut Tree) {
+    fn diff(&mut self, tree: &mut Tree) {
         let state = tree.state.downcast_mut::<State>();
         if state.value != self.value {
             *state = State::new(&self.value);
         }
-        let editor = self.editor(&state.content);
-        tree.children[0].diff(&editor as &dyn Widget<Action, Theme, Renderer>);
+        let mut editor = self.editor(&state.content);
+        let editor: &mut dyn Widget<Action, Theme, Renderer> = &mut editor;
+        tree::diff_children(&mut tree.children, &mut [editor]);
     }
 
     fn size(&self) -> Size<Length> {
-        Size::new(Length::Fill, Length::Shrink)
+        Size::new(Length::Fill, Length::Fit)
     }
 
     fn layout(
@@ -146,15 +141,14 @@ impl<M> Widget<M, Theme, Renderer> for SelectableText {
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         renderer: &Renderer,
-        clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, M>,
         viewport: &Rectangle,
     ) {
-        let mut actions = Vec::new();
+        let mut actions = Bus::new();
         {
             let state = tree.state.downcast_ref::<State>();
             let mut editor = self.editor(&state.content);
-            let mut inner = Shell::new(&mut actions);
+            let mut inner = shell.local(&mut actions);
             Widget::<Action, Theme, Renderer>::update(
                 &mut editor,
                 &mut tree.children[0],
@@ -162,7 +156,6 @@ impl<M> Widget<M, Theme, Renderer> for SelectableText {
                 layout,
                 cursor,
                 renderer,
-                clipboard,
                 &mut inner,
                 viewport,
             );
@@ -170,12 +163,8 @@ impl<M> Widget<M, Theme, Renderer> for SelectableText {
             if inner.is_event_captured() {
                 shell.capture_event();
             }
-            if inner.is_layout_invalid() {
-                shell.invalidate_layout();
-            }
-            if inner.are_widgets_invalid() {
-                shell.invalidate_widgets();
-            }
+            shell.invalidate(inner.invalidation());
+            shell.clipboard_mut().merge(inner.clipboard_mut());
             shell.request_redraw_at(inner.redraw_request());
             shell.request_input_method(inner.input_method());
         }
@@ -217,6 +206,7 @@ impl<M> Widget<M, Theme, Renderer> for SelectableText {
         &mut self,
         tree: &mut Tree,
         layout: Layout<'_>,
+        viewport: &Rectangle,
         renderer: &Renderer,
         operation: &mut dyn widget::Operation,
     ) {
@@ -226,6 +216,7 @@ impl<M> Widget<M, Theme, Renderer> for SelectableText {
             &mut editor,
             &mut tree.children[0],
             layout,
+            viewport,
             renderer,
             operation,
         );
