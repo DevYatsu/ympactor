@@ -22,7 +22,7 @@ home_invalid_file = "تعذر فتح هذا الملف: %{reason}"
 home_unsupported_file = "%{name} ليس ملف .ipa أو .tipa"
 home_ready = "جاهز للتثبيت على %{device}"
 home_signed_in = "تم تسجيل الدخول كـ %{email}"
-home_no_device = "لا يوجد جهاز متصل. صل جهازًا عبر USB للتثبيت، أو صدّر ملف .ipa بدلاً من ذلك."
+home_no_device = "لا يوجد جهاز متصل. في المرة الأولى، صله عبر USB وثق بهذا الكمبيوتر. بعد ذلك يظهر أيضًا عبر Wi-Fi. يمكنك أيضًا تصدير ملف .ipa بدلاً من ذلك."
 developer_mode_needed = "لن تُفتح التطبيقات المثبتة حتى يتم تفعيل وضع المطور. على %{device}: الإعدادات › الخصوصية والأمن › وضع المطور، ثم أعد تشغيله."
 
 device_this_mac = "هذا Mac"

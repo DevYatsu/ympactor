@@ -28,7 +28,7 @@ home_invalid_file = "Couldn't open this file: %{reason}"
 home_unsupported_file = "%{name} isn't an .ipa or .tipa file"
 home_ready = "Ready to install on %{device}"
 home_signed_in = "Signed in as %{email}"
-home_no_device = "No device connected. Connect one with USB to install, or export an .ipa instead."
+home_no_device = "No device connected. The first time, connect it with USB and trust this computer. After that, it also shows up over Wi-Fi. You can also export an .ipa instead."
 developer_mode_needed = "Installed apps won't open until Developer Mode is on. On %{device}: Settings › Privacy & Security › Developer Mode, then restart it."
 
 device_this_mac = "This Mac"

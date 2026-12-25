@@ -22,7 +22,7 @@ home_invalid_file = "Tätä tiedostoa ei voitu avata: %{reason}"
 home_unsupported_file = "%{name} ei ole .ipa- tai .tipa-tiedosto"
 home_ready = "Valmis asennettavaksi laitteeseen %{device}"
 home_signed_in = "Kirjauduttu sisään %{email}:na"
-home_no_device = "Ei laitetta yhdistettynä. Yhdistä laite USB:llä asentaaksesi, tai vie .ipa-tiedosto sen sijaan."
+home_no_device = "Ei laitetta yhdistettynä. Yhdistä se ensimmäisellä kerralla USB:llä ja luota tähän tietokoneeseen. Sen jälkeen se näkyy myös Wi-Fin kautta. Voit myös viedä .ipa-tiedoston."
 developer_mode_needed = "Asennetut apit eivät avaudu ennen kuin kehittäjätila on päällä. Laitteessa %{device}: Asetukset › Tietosuoja ja suojaus › Kehittäjätila, ja käynnistä se sitten uudelleen."
 
 device_this_mac = "Tämä Mac"

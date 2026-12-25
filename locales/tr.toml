@@ -22,7 +22,7 @@ home_invalid_file = "Bu dosya açılamadı: %{reason}"
 home_unsupported_file = "%{name} bir .ipa veya .tipa dosyası değil"
 home_ready = "%{device} üzerine yüklemeye hazır"
 home_signed_in = "%{email} olarak giriş yapıldı"
-home_no_device = "Bağlı cihaz yok. Yüklemek için USB ile bir cihaz bağlayın, veya bunun yerine .ipa dışa aktarın."
+home_no_device = "Bağlı cihaz yok. İlk seferde USB ile bağlayın ve bu bilgisayara güvenin. Sonrasında Wi-Fi üzerinden de görünür. Bunun yerine .ipa da dışa aktarabilirsiniz."
 developer_mode_needed = "Geliştirici Modu açılana kadar yüklenen uygulamalar açılmaz. %{device} cihazında: Ayarlar › Gizlilik ve Güvenlik › Geliştirici Modu, ardından yeniden başlatın."
 
 device_this_mac = "Bu Mac"

@@ -22,7 +22,7 @@ home_invalid_file = "无法打开此文件：%{reason}"
 home_unsupported_file = "%{name} 不是 .ipa 或 .tipa 文件"
 home_ready = "准备在 %{device} 上安装"
 home_signed_in = "已登录为 %{email}"
-home_no_device = "未连接设备。通过 USB 连接设备进行安装，或改为导出 .ipa。"
+home_no_device = "未连接设备。首次请通过 USB 连接并信任此电脑，之后设备也会通过 Wi-Fi 显示。您也可以改为导出 .ipa。"
 developer_mode_needed = "在开启开发者模式之前，安装的 App 无法打开。在 %{device} 上：设置 › 隐私与安全性 › 开发者模式，然后重新启动。"
 
 device_this_mac = "这台 Mac"
