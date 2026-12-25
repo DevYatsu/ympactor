@@ -1,20 +1,26 @@
 //! The "App IDs and certificates" section of the settings screen.
 
-use iced::widget::{button, column, text};
-use iced::{Element, Theme};
+use std::collections::HashSet;
+
+use iced::widget::{button, column, container, row, text};
+use iced::{Element, Fill, Theme};
 use rust_i18n::t;
 
 use super::components;
 use super::install_error;
 use super::settings::Message;
 use crate::appearance;
-use crate::signing_assets::{Removal, SigningAssets};
+use crate::signing_assets::{AppIdInfo, Removal, SigningAssets, by_app};
+
+const ARROW_WIDTH: f32 = 12.0;
 
 #[derive(Debug, Default)]
 pub struct AssetsState {
     pub assets: Option<SigningAssets>,
     pub error: Option<String>,
     pub loading: bool,
+    /// Identifiers of the apps whose extensions are shown.
+    expanded: HashSet<String>,
 }
 
 impl AssetsState {
@@ -26,6 +32,12 @@ impl AssetsState {
                 self.error = None;
             }
             Err(e) => self.error = Some(e),
+        }
+    }
+
+    pub fn toggle_extensions(&mut self, identifier: String) {
+        if !self.expanded.remove(&identifier) {
+            self.expanded.insert(identifier);
         }
     }
 }
@@ -77,23 +89,37 @@ pub fn view<'a>(
         if assets.is_free {
             content = content.push(caption(t!("assets_free_hint").to_string()));
         }
-        let rows = assets.app_ids.iter().map(|app| {
-            let mut subtitle = app.identifier.clone();
-            if let Some(expires_at) = app.expires_at {
-                subtitle.push_str(" · ");
-                subtitle.push_str(&expires_on(expires_at));
+        let rows = by_app(&assets.app_ids).into_iter().map(|(app, extensions)| {
+            if extensions.is_empty() {
+                return app_id_row(app, state.loading);
             }
-            removable_row(
+            let expanded = state.expanded.contains(&app.identifier);
+            let count = t!("assets_extensions", count = extensions.len());
+            let toggle = button(components::list_row(
+                Some(text(if expanded { "⌄" } else { "›" }).width(ARROW_WIDTH).into()),
                 app.name.clone(),
-                subtitle,
-                t!("assets_delete").to_string(),
-                (!state.loading).then(|| {
-                    Message::RemoveAsset(Removal::AppId {
-                        id: app.id.clone(),
-                        identifier: app.identifier.clone(),
-                    })
-                }),
-            )
+                Some(format!("{} · {count}", app_id_subtitle(app))),
+                None,
+            ))
+            .padding(0)
+            .width(Fill)
+            .on_press(Message::ToggleExtensions(app.identifier.clone()))
+            .style(button::text);
+
+            let mut group = column![
+                row![toggle, delete_app_id_btn(app, state.loading)]
+                    .spacing(appearance::SPACE_M)
+                    .align_y(iced::Alignment::Center)
+            ]
+            .spacing(appearance::SPACE_S);
+            if expanded {
+                let rows = extensions.iter().map(|app| app_id_row(app, state.loading));
+                group = group.push(
+                    container(components::list(rows.collect()))
+                        .padding(iced::Padding::ZERO.left(ARROW_WIDTH + 2.0 * appearance::SPACE_M)),
+                );
+            }
+            group.into()
         });
         content = content.push(components::list(rows.collect()));
 
@@ -105,9 +131,7 @@ pub fn view<'a>(
             if used_by > 0 {
                 parts.push(t!("assets_certificate_used", count = used_by).to_string());
             }
-            removable_row(
-                cert.name.clone(),
-                parts.join(" · "),
+            let revoke = remove_btn(
                 t!("assets_revoke").to_string(),
                 (!state.loading).then(|| {
                     Message::RemoveAsset(Removal::Certificate {
@@ -115,7 +139,8 @@ pub fn view<'a>(
                         name: cert.name.clone(),
                     })
                 }),
-            )
+            );
+            components::list_row(None, cert.name.clone(), Some(parts.join(" · ")), Some(revoke))
         });
         content = content.push(components::list(rows.collect()));
     }
@@ -139,21 +164,37 @@ fn caption<'a>(content: String) -> Element<'a, Message> {
         .into()
 }
 
-fn removable_row<'a>(
-    title: String,
-    subtitle: String,
-    action: String,
-    on_press: Option<Message>,
-) -> Element<'a, Message> {
+fn app_id_subtitle(app: &AppIdInfo) -> String {
+    match app.expires_at {
+        Some(expires_at) => format!("{} · {}", app.identifier, expires_on(expires_at)),
+        None => app.identifier.clone(),
+    }
+}
+
+fn app_id_row<'a>(app: &AppIdInfo, loading: bool) -> Element<'a, Message> {
     components::list_row(
         None,
-        title,
-        Some(subtitle),
-        Some(
-            button(text(action))
-                .on_press_maybe(on_press)
-                .style(appearance::d_button)
-                .into(),
-        ),
+        app.name.clone(),
+        Some(app_id_subtitle(app)),
+        Some(delete_app_id_btn(app, loading)),
     )
+}
+
+fn delete_app_id_btn<'a>(app: &AppIdInfo, loading: bool) -> Element<'a, Message> {
+    remove_btn(
+        t!("assets_delete").to_string(),
+        (!loading).then(|| {
+            Message::RemoveAsset(Removal::AppId {
+                id: app.id.clone(),
+                identifier: app.identifier.clone(),
+            })
+        }),
+    )
+}
+
+fn remove_btn<'a>(action: String, on_press: Option<Message>) -> Element<'a, Message> {
+    button(text(action))
+        .on_press_maybe(on_press)
+        .style(appearance::d_button)
+        .into()
 }
