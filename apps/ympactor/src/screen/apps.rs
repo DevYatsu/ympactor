@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
-use iced::widget::{button, column, image, progress_bar, row, text};
+use iced::widget::{button, column, container, image, row, text};
 use iced::{Alignment, Element, Length, Task, Theme};
 use plume_store::{AccountStore, RefreshApp, RefreshDevice};
 use rust_i18n::t;
@@ -11,14 +11,15 @@ use crate::appearance;
 use crate::refresh::Refreshing;
 use crate::screen::{components, install_error, scene};
 
-/// Status of a refresh app, computed from its fields at a given moment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Status of a refresh app, computed from its fields at a given moment. The list shows the
+/// apps in this order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AppStatus {
-    Paused,
     Expired,
     RefreshFailed,
     ExpiresSoon,
     Active,
+    Paused,
 }
 
 /// Compute an app's status. Priority: Paused > Expired > RefreshFailed > ExpiresSoon > Active.
@@ -40,11 +41,38 @@ pub fn app_status(app: &RefreshApp, now: DateTime<Utc>) -> AppStatus {
     AppStatus::Active
 }
 
-/// How much of the 7 days a free Apple ID gives is left, from 0 to 1. Apps signed with a
-/// paid account last a year, so theirs only starts to drop in the last week.
-fn life_left(left: chrono::Duration) -> f32 {
-    let week = chrono::Duration::days(7);
-    (left.num_minutes() as f32 / week.num_minutes() as f32).clamp(0.0, 1.0)
+/// The segments of an app's life that are left, and how many there are: the 7 days that a free
+/// Apple ID gives, or the 12 months of a paid account.
+fn life_left(left: chrono::Duration, is_free: bool) -> (i64, i64) {
+    let (segment, count) = match is_free {
+        true => (chrono::Duration::days(1), 7),
+        false => (chrono::Duration::days(365) / 12, 12),
+    };
+    let started = (left.num_seconds() as f64 / segment.num_seconds() as f64).ceil() as i64;
+    (started.clamp(0, count), count)
+}
+
+/// One segment per day or month, filled while it is left.
+fn life_bar<'a>(
+    (left, count): (i64, i64),
+    color: fn(&Theme) -> iced::Color,
+) -> Element<'a, Message> {
+    let segments = (0..count).map(|segment| {
+        container(text(""))
+            .width(Length::Fill)
+            .height(6)
+            .style(move |theme: &Theme| container::Style {
+                background: Some(if segment < left {
+                    color(theme).into()
+                } else {
+                    theme.seed().text.scale_alpha(0.12).into()
+                }),
+                border: iced::border::rounded(3),
+                ..Default::default()
+            })
+            .into()
+    });
+    row(segments).spacing(3).into()
 }
 
 /// A device keeps at most this many apps signed with free Apple IDs.
@@ -61,6 +89,16 @@ fn is_free(app: &RefreshApp, now: DateTime<Utc>) -> bool {
 fn is_over_free_limit(device: &RefreshDevice, now: DateTime<Utc>) -> bool {
     let free = device.apps.iter().filter(|app| app.enabled && is_free(app, now));
     free.count() > FREE_APPS
+}
+
+/// What needs the user comes first, and what is not on the device last.
+fn apps_in_order(device: &RefreshDevice, now: DateTime<Utc>) -> Vec<&RefreshApp> {
+    let mut apps: Vec<_> = device.all_apps().collect();
+    apps.sort_by_cached_key(|app| {
+        let name = app.display_name().to_lowercase();
+        (device.is_removed(app), app_status(app, now), name)
+    });
+    apps
 }
 
 /// Format a duration as a compact string like "3d 4h 12m" or "2h 15m".
@@ -210,7 +248,10 @@ impl AppsScreen {
             return components::page_empty(t!("apps_title").to_string(), None, self.empty_view());
         }
 
-        let subtitle = Some(t!("apps_subtitle_count", count = total_apps).to_string());
+        let subtitle = Some(match store.map_or(0, |store| attention_count(store, now)) {
+            0 => t!("apps_all_good").to_string(),
+            count => t!("apps_need_attention", count = count).to_string(),
+        });
 
         let mut body: Vec<Element<'_, Message>> = Vec::new();
 
@@ -267,16 +308,7 @@ impl AppsScreen {
         history: &[plume_store::RefreshRecord],
         now: DateTime<Utc>,
     ) -> Element<'_, Message> {
-        let header = button(components::disclosure(
-            t!("apps_history").to_string(),
-            self.show_history,
-        ))
-            .on_press(Message::ToggleHistory)
-            .style(appearance::s_button)
-            .width(Length::Fill);
-        let mut section = column![header].spacing(appearance::SPACE_S);
-
-        if self.show_history {
+        let records = self.show_history.then(|| {
             let rows = history.iter().map(|record| {
                 let time = t!("apps_history_ago", time = format_duration(now - record.at));
                 let mut subtitle = format!("{} · {time}", record.device);
@@ -297,9 +329,14 @@ impl AppsScreen {
                     Some(components::status_pill(kind, label.to_string())),
                 )
             });
-            section = section.push(components::card(components::list(rows.collect())));
-        }
-        section.into()
+            components::card(components::list(rows.collect()))
+        });
+        components::fold(
+            t!("apps_history").to_string(),
+            None,
+            Message::ToggleHistory,
+            records,
+        )
     }
 
     fn empty_view(&self) -> Element<'_, Message> {
@@ -370,11 +407,19 @@ impl AppsScreen {
                 .size(appearance::FONT_SUBHEAD),
             pill,
         ]
+        .push((!connected).then(|| {
+            text(t!("apps_connect_to_refresh"))
+                .size(appearance::FONT_CAPTION)
+                .style(|theme: &Theme| text::Style {
+                    color: Some(appearance::muted_text(theme)),
+                })
+        }))
         .spacing(appearance::SPACE_S)
-        .align_y(Alignment::Center);
+        .align_y(Alignment::Center)
+        .wrap();
 
-        let rows: Vec<Element<'_, Message>> = device
-            .all_apps()
+        let rows: Vec<Element<'_, Message>> = apps_in_order(device, now)
+            .into_iter()
             .map(|app| {
                 let refresh = refreshing
                     .iter()
@@ -436,8 +481,6 @@ impl AppsScreen {
                     .push(t!("apps_next_refresh_in", time = format_duration(diff)).to_string());
             } else if connected {
                 info_parts.push(t!("apps_refresh_due").to_string());
-            } else {
-                info_parts.push(t!("apps_refresh_when_connected").to_string());
             }
         }
         // An app that is fine says so with its bar alone.
@@ -473,23 +516,27 @@ impl AppsScreen {
         };
 
         let app_path = app.path.display().to_string();
-        let refresh_off = if !connected {
-            Some(t!("apps_refresh_off_disconnected"))
-        } else if refresh.is_some() {
-            Some(t!("apps_refresh_off_running"))
-        } else {
-            None
-        };
-        let refresh_btn = button(text(if is_removed {
-            t!("apps_reinstall")
-        } else {
-            t!("apps_refresh_now")
-        }))
-            .on_press_maybe(refresh_off.is_none().then(|| Message::RefreshNow {
+        let fix = app
+            .last_error
+            .as_ref()
+            .and_then(|error| install_error::fix_button(error, Message::Fix));
+        let is_needed = !is_removed
+            && fix.is_none()
+            && !matches!(status, AppStatus::Active | AppStatus::Paused);
+        // The device says itself that it has to be connected first, and the pill of the app
+        // that its refresh runs.
+        let refresh_btn = (connected && refresh.is_none()).then(|| {
+            button(text(if is_removed {
+                t!("apps_reinstall")
+            } else {
+                t!("apps_refresh_now")
+            }))
+            .on_press(Message::RefreshNow {
                 udid: udid.to_string(),
                 app_path: app_path.clone(),
-            }))
-            .style(appearance::s_button);
+            })
+            .style(if is_needed { appearance::p_button } else { appearance::s_button })
+        });
 
         let is_open = self.open_apps.contains(&app_key);
         let more_btn = button(components::disclosure(t!("apps_more").to_string(), is_open))
@@ -500,30 +547,22 @@ impl AppsScreen {
             color: Some(appearance::muted_text(theme)),
         };
 
-        let refresh_col = column![refresh_btn]
-            .push(refresh_off.map(|reason| text(reason).size(appearance::FONT_CAPTION).style(muted)))
-            .spacing(appearance::SPACE_XS)
-            .align_x(Alignment::Center);
-
         let mut title_row = row![text(title).font(appearance::bold_font())]
             .spacing(appearance::SPACE_S)
             .align_y(Alignment::Center);
         if let Some((kind, label)) = pill {
             title_row = title_row.push(components::status_pill(kind, label));
         }
-        let mut details = column![title_row].spacing(appearance::SPACE_S);
+        let mut details = column![title_row.wrap()].spacing(appearance::SPACE_S);
         if let Some(expires_at) = expires_at {
             let color = match status {
                 AppStatus::Paused => appearance::muted_text,
                 AppStatus::Expired | AppStatus::RefreshFailed => |t: &Theme| t.seed().danger,
                 AppStatus::ExpiresSoon => |t: &Theme| t.seed().warning,
-                AppStatus::Active => |t: &Theme| t.seed().primary,
+                AppStatus::Active => |t: &Theme| t.seed().success,
             };
-            details = details.push(
-                progress_bar(0.0..=1.0, life_left(expires_at - now))
-                    .girth(6)
-                    .style(move |theme| appearance::comet(theme, color(theme))),
-            );
+            let left = life_left(expires_at - now, is_free(app, now));
+            details = details.push(life_bar(left, color));
         }
         details = details.push(
             text(info_parts.join(" · "))
@@ -549,11 +588,11 @@ impl AppsScreen {
                     appearance::FONT_CAPTION,
                 ));
             }
-            details = details.push(install_error::fix_button(error, Message::Fix));
+            details = details.push(fix);
         }
 
         let mut col = column![
-            row![icon, details.width(Length::Fill), refresh_col, more_btn]
+            row![icon, details.width(Length::Fill), refresh_btn, more_btn]
                 .spacing(appearance::SPACE_M)
                 .align_y(Alignment::Center)
         ]
@@ -572,14 +611,20 @@ impl AppsScreen {
             })
             .style(appearance::s_button);
 
-            let update_btn = button(text(t!("apps_update")))
-                .on_press_maybe(connected.then(|| Message::Update {
-                    udid: udid.to_string(),
-                    app_path: app_path.clone(),
-                }))
-                .style(appearance::s_button);
+            let update_btn = connected.then(|| {
+                button(text(t!("apps_update")))
+                    .on_press(Message::Update {
+                        udid: udid.to_string(),
+                        app_path: app_path.clone(),
+                    })
+                    .style(appearance::s_button)
+            });
 
-            let remove_btn = button(text(t!("apps_remove")))
+            let remove_btn = button(text(if is_removed {
+                t!("apps_remove")
+            } else {
+                t!("apps_stop_refreshing")
+            }))
                 .on_press(Message::Forget {
                     udid: udid.to_string(),
                     app_path,
@@ -587,18 +632,20 @@ impl AppsScreen {
                 .style(appearance::q_button);
 
             col = col.push(
-                row![
+                column![
                     text(app.bundle_id.clone().unwrap_or_default())
                         .font(appearance::mono_font())
                         .size(appearance::FONT_CAPTION)
-                        .style(muted)
-                        .width(Length::Fill),
-                    update_btn,
+                        .style(muted),
+                    row![update_btn]
+                        .push((!is_removed).then_some(toggle_btn))
+                        .push(remove_btn)
+                        .spacing(appearance::SPACE_S)
+                        .wrap(),
                 ]
-                .push((!is_removed).then_some(toggle_btn))
-                .push(remove_btn)
                 .spacing(appearance::SPACE_S)
-                .align_y(Alignment::Center),
+                // Under the name of the app.
+                .padding(iced::Padding::ZERO.left(40.0 + appearance::SPACE_M)),
             );
         }
 
@@ -660,12 +707,38 @@ mod tests {
     }
 
     #[test]
-    fn life_left_empties_over_the_last_week() {
-        let left = |hours| life_left(chrono::Duration::hours(hours));
-        assert_eq!(left(24 * 365), 1.0);
-        assert_eq!(left(24 * 7), 1.0);
-        assert_eq!(left(84), 0.5);
-        assert_eq!(left(-5), 0.0);
+    fn life_left_counts_days_or_months() {
+        let left = |hours, is_free| life_left(chrono::Duration::hours(hours), is_free);
+        assert_eq!(left(24 * 7, true), (7, 7));
+        assert_eq!(left(30, true), (2, 7));
+        assert_eq!(left(1, true), (1, 7));
+        assert_eq!(left(-5, true), (0, 7));
+        assert_eq!(left(24 * 365, false), (12, 12));
+        assert_eq!(left(24 * 20, false), (1, 12));
+    }
+
+    #[test]
+    fn what_needs_the_user_is_listed_first() {
+        let now = Utc::now();
+        let app = |name: &str, hours, failures, enabled| {
+            let mut app = make_app(enabled, Some(now + chrono::Duration::hours(hours)), failures);
+            app.name = Some(name.to_string());
+            app.path = PathBuf::from(format!("/tmp/{name}.app"));
+            app
+        };
+        let device: RefreshDevice = serde_json::from_value(serde_json::json!({
+            "udid": "", "name": "", "account": "", "is_mac": false,
+            "removed": [app("removed", -1, 0, true)],
+            "apps": [app("paused", 90, 0, false), app("fine b", 90, 0, true),
+                app("Fine a", 90, 0, true), app("soon", 20, 0, true),
+                app("failed", 90, 1, true), app("expired", -1, 0, true)],
+        }))
+        .unwrap();
+        let names = apps_in_order(&device, now).into_iter().map(RefreshApp::display_name);
+        assert_eq!(
+            names.collect::<Vec<_>>(),
+            ["expired", "failed", "soon", "Fine a", "fine b", "paused", "removed"]
+        );
     }
 
     #[test]
