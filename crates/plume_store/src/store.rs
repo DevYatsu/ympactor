@@ -9,6 +9,8 @@ use plume_utils::SignerOptions;
 
 use crate::{GsaAccount, RefreshApp, RefreshDevice, RefreshRecord};
 
+const DEFAULT_REFRESH_DAYS: i64 = 3;
+
 /// Older refresh attempts are dropped beyond this many.
 const REFRESH_HISTORY_LIMIT: usize = 50;
 
@@ -28,6 +30,8 @@ pub struct AccountStore {
     locale: Option<String>, // None = system locale
     #[serde(default)]
     anisette_server: Option<String>, // Its address. None = the default one
+    #[serde(default)]
+    refresh_days: Option<i64>, // None = DEFAULT_REFRESH_DAYS
     #[serde(skip)]
     path: Option<PathBuf>,
 }
@@ -253,6 +257,23 @@ impl AccountStore {
 
     pub fn set_anisette_server_sync(&mut self, server: Option<String>) -> Result<(), Error> {
         self.anisette_server = server;
+        self.save_sync()
+    }
+
+    /// How many days before it expires an app is refreshed.
+    pub fn refresh_days(&self) -> i64 {
+        self.refresh_days.unwrap_or(DEFAULT_REFRESH_DAYS)
+    }
+
+    /// Also moves the next refresh of the apps that are already installed.
+    pub fn set_refresh_days_sync(&mut self, days: i64) -> Result<(), Error> {
+        self.refresh_days = Some(days);
+        let devices = self.refreshes.values_mut();
+        for app in devices.flat_map(|device| device.apps.iter_mut().chain(&mut device.removed)) {
+            if let Some(expires_at) = app.expires_at {
+                app.scheduled_refresh = expires_at - chrono::Duration::days(days);
+            }
+        }
         self.save_sync()
     }
 
@@ -617,6 +638,34 @@ mod tests {
         }
         assert_eq!(store.refresh_history().len(), REFRESH_HISTORY_LIMIT);
         assert_eq!(store.refresh_history()[0].app, "54");
+    }
+
+    #[test]
+    fn changing_the_refresh_days_moves_the_next_refresh() {
+        let mut store = AccountStore::default();
+        assert_eq!(store.refresh_days(), 3);
+        let expires_at = chrono::Utc::now();
+        let mut dated = app("/dated", None);
+        dated.expires_at = Some(expires_at);
+        let undated = app("/undated", None);
+        let kept = undated.scheduled_refresh;
+        store.refreshes.insert(
+            "udid".to_string(),
+            RefreshDevice {
+                udid: "udid".to_string(),
+                name: String::new(),
+                account: String::new(),
+                apps: vec![dated, undated],
+                removed: Vec::new(),
+                is_mac: false,
+            },
+        );
+
+        store.set_refresh_days_sync(5).unwrap();
+        assert_eq!(store.refresh_days(), 5);
+        let apps = &store.get_refresh_device("udid").unwrap().apps;
+        assert_eq!(apps[0].scheduled_refresh, expires_at - chrono::Duration::days(5));
+        assert_eq!(apps[1].scheduled_refresh, kept);
     }
 
     #[test]
