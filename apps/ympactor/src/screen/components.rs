@@ -55,7 +55,13 @@ pub fn page<'a, M: 'a>(
 }
 
 /// The scrollable of a page.
-pub const PAGE: &str = "page";
+const PAGE: &str = "page";
+
+/// For a tab, which would open as far down as the one before it.
+pub fn scroll_to_top<M>() -> iced::Task<M> {
+    let top = iced::widget::scrollable::AbsoluteOffset { x: 0.0, y: 0.0 };
+    iced::widget::operation::scroll_to(PAGE, top, iced::widget::operation::Animation::Instant)
+}
 
 /// [`page`] with a header of its own.
 pub fn page_with_header<'a, M: 'a>(
