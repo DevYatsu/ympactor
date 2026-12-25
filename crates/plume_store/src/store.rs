@@ -96,6 +96,15 @@ impl AccountStore {
         Ok(())
     }
 
+    /// Follows the copies of the installed apps from one data folder to another.
+    pub(crate) fn move_refresh_apps(&mut self, from: &Path, to: &Path) {
+        for app in self.refreshes.values_mut().flat_map(|device| &mut device.apps) {
+            if let Ok(path) = app.path.strip_prefix(from) {
+                app.path = to.join(path);
+            }
+        }
+    }
+
     pub fn accounts(&self) -> &HashMap<String, GsaAccount> {
         &self.accounts
     }
