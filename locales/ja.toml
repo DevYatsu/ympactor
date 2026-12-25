@@ -148,6 +148,11 @@ settings_export_p12_done = "証明書を%{path}に保存しました。パスワ
 settings_export_p12_failed = "証明書のエクスポートに失敗しました: %{error}"
 settings_exporting = "エクスポート中…"
 settings_reset_adi_done = "Anisetteデータをリセットしました。"
+settings_anisette_server = "Anisetteサーバー"
+settings_anisette_server_helper = "このデータを作成するサーバーです。応答がない場合、Ympactorは別の公開サーバーを使用します。変更後、Appleから再度サインインを求められることがあります。"
+settings_anisette_default = "デフォルト"
+settings_anisette_custom = "独自のサーバー"
+settings_anisette_use = "使用"
 
 confirm_remove_account_title = "アカウントを削除しますか?"
 confirm_remove_account_body = "Ympactorから%{email}を削除しますか? それが署名したアプリは有効期限まで動作し続けます。"

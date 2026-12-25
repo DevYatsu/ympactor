@@ -4,7 +4,7 @@ use anyhow::{Ok, Result};
 use clap::{Args, Subcommand};
 use dialoguer::{Password, Select};
 
-use plume_core::{AnisetteConfiguration, auth::Account, developer::DeveloperSession};
+use plume_core::{auth::Account, developer::DeveloperSession};
 use plume_store::AccountStore;
 
 use crate::get_data_path;
@@ -125,7 +125,7 @@ pub async fn get_authenticated_account() -> Result<DeveloperSession> {
         })?
         .clone();
 
-    let anisette_config = AnisetteConfiguration::default().set_configuration_path(get_data_path());
+    let anisette_config = plume_store::anisette_configuration();
 
     log::info!("Restoring session for {}...", gsa_account.email());
 
@@ -187,7 +187,7 @@ async fn login(args: LoginArgs) -> Result<()> {
         std::result::Result::Ok(TwoFactorAction::SubmitCode(input.to_string()))
     };
 
-    let anisette_config = AnisetteConfiguration::default().set_configuration_path(get_data_path());
+    let anisette_config = plume_store::anisette_configuration();
 
     let username = if let Some(user) = args.username {
         user

@@ -148,6 +148,11 @@ settings_export_p12_done = "Сертификат сохранён в %{path}. У
 settings_export_p12_failed = "Не удалось экспортировать сертификат: %{error}"
 settings_exporting = "Экспорт…"
 settings_reset_adi_done = "Данные Anisette сброшены."
+settings_anisette_server = "Сервер Anisette"
+settings_anisette_server_helper = "Сервер, который создаёт эти данные. Если он не отвечает, Ympactor использует другой общедоступный. После смены Apple может попросить войти снова."
+settings_anisette_default = "По умолчанию"
+settings_anisette_custom = "Свой сервер"
+settings_anisette_use = "Использовать"
 
 confirm_remove_account_title = "Удалить аккаунт?"
 confirm_remove_account_body = "Удалить %{email} из Ympactor? Приложения, которые он подписал, будут работать до истечения срока."

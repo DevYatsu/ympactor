@@ -148,6 +148,11 @@ settings_export_p12_done = "Certificado guardado en %{path}. No tiene contraseñ
 settings_export_p12_failed = "Error al exportar el certificado: %{error}"
 settings_exporting = "Exportando…"
 settings_reset_adi_done = "Datos de Anisette restablecidos."
+settings_anisette_server = "Servidor de Anisette"
+settings_anisette_server_helper = "El servidor que crea estos datos. Si no responde, Ympactor usa otro público. Tras un cambio, Apple puede pedirte que vuelvas a iniciar sesión."
+settings_anisette_default = "Predeterminado"
+settings_anisette_custom = "Tu propio servidor"
+settings_anisette_use = "Usar"
 
 confirm_remove_account_title = "¿Eliminar cuenta?"
 confirm_remove_account_body = "¿Eliminar %{email} de Ympactor? Las apps que firmó seguirán funcionando hasta que expiren."

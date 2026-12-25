@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use plume_core::{
-    AnisetteConfiguration, CertificateIdentity, MobileProvision, developer::DeveloperSession,
+    CertificateIdentity, MobileProvision, developer::DeveloperSession,
 };
 use plume_store::{AccountStore, RefreshApp, RefreshDevice, RefreshRecord, refresh_backoff};
 use rust_i18n::t;
@@ -530,7 +530,7 @@ impl RefreshDaemon {
         let session = DeveloperSession::new(
             account.adsid().clone(),
             account.xcode_gs_token().map_err(|e| e.to_string())?,
-            AnisetteConfiguration::default().set_configuration_path(get_data_path()),
+            plume_store::anisette_configuration(),
         )
         .await
         .map_err(|e| format!("Failed to create session: {}", e))?;

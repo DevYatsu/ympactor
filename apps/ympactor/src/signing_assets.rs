@@ -1,17 +1,12 @@
 //! The App IDs and certificates of a developer team, and the actions to free them.
 
 use chrono::{DateTime, Utc};
-use plume_core::{
-    AnisetteConfiguration,
-    developer::{
-        DeveloperSession,
-        qh::{app_ids::AppIDsResponse, certs::Cert},
-    },
+use plume_core::developer::{
+    DeveloperSession,
+    qh::{app_ids::AppIDsResponse, certs::Cert},
 };
 use plume_store::GsaAccount;
 use rust_i18n::t;
-
-use crate::defaults::get_data_path;
 
 #[derive(Debug, Clone)]
 pub struct SigningAssets {
@@ -89,7 +84,7 @@ async fn open_session(account: &GsaAccount) -> Result<DeveloperSession, String> 
     DeveloperSession::new(
         account.adsid().clone(),
         account.xcode_gs_token().map_err(|e| e.to_string())?,
-        AnisetteConfiguration::default().set_configuration_path(get_data_path()),
+        plume_store::anisette_configuration(),
     )
     .await
     .map_err(|e| e.to_string())

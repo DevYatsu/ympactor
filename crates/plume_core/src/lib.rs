@@ -7,7 +7,8 @@ mod utils;
 
 pub use apple_codesign::{AppleCodesignError, SettingsScope, SigningSettings, UnifiedSigner};
 
-pub use omnisette::AnisetteConfiguration;
+pub use omnisette::remote_anisette_v3::{AnisetteServer, public_servers as anisette_servers};
+pub use omnisette::{AnisetteConfiguration, DEFAULT_ANISETTE_URL};
 
 pub use utils::{CertificateIdentity, MachO, MachOExt, MobileProvision, write_private};
 
