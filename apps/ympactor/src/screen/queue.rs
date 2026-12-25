@@ -575,6 +575,7 @@ mod tests {
             device_id: 0,
             usbmuxd_device: None,
             wifi_address: None,
+            remote_address: None,
             is_mac: false,
         }
     }

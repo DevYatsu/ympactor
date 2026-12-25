@@ -108,12 +108,14 @@ pub(crate) fn device_listener() -> Subscription<Message> {
                                     device_id: u32::MAX,
                                     usbmuxd_device: None,
                                     wifi_address: None,
+                                    remote_address: None,
                                     is_mac: true,
                                 }));
                             }
                         }
 
                         tokio::spawn(crate::wifi::watch(tx.clone()));
+                        tokio::spawn(crate::remote::watch(tx.clone()));
 
                         // usbmuxd may be missing at launch or restart later, so keep trying.
                         let mut known = HashMap::new();

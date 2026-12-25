@@ -6,6 +6,7 @@ mod developer;
 mod device;
 mod options;
 mod package;
+mod remote;
 mod signer;
 mod tweak;
 mod upload;
@@ -14,7 +15,7 @@ use std::path::Path;
 
 pub use bundle::{Bundle, BundleType}; // Bundle helper
 pub use developer::{DeveloperImage, DeveloperStatus}; // Developer tools
-pub use device::{Device, InstallProgress, InstalledApp, device_labels, get_device_for_id, install_app_mac}; // Device helper
+pub use device::{Device, InstallProgress, InstalledApp, device_labels, get_device_for_id, install_app_mac, remote_pairing_path}; // Device helper
 pub use options::{
     SignerApp, // Supported app types
     SignerAppReal,
@@ -25,6 +26,7 @@ pub use options::{
     SignerOptions,     // Main
 };
 pub use package::{Package, bundle_icon_png, delete_after_finished}; // Package helper
+pub use remote::RemoteAddress; // Devices on another network
 pub use signer::Signer; // Signer
 pub use tweak::Tweak; // Tweak helper
 

@@ -59,6 +59,14 @@ pub fn set_refresh_daemon_devices(devices: crate::refresh::ConnectedDevices) {
     let _ = REFRESH_DAEMON_DEVICES.set(devices);
 }
 
+/// Whether a device is connected with USB or on the same network.
+pub(crate) fn is_nearby(udid: &str) -> bool {
+    REFRESH_DAEMON_DEVICES
+        .get()
+        .and_then(|devices| devices.lock().ok()?.get(udid).cloned())
+        .is_some_and(|device| device.remote_address.is_none())
+}
+
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
 pub enum Message {
@@ -393,15 +401,16 @@ impl Ympactor {
             .collect()
     }
 
-    /// A device can be connected over USB and Wi-Fi at the same time. USB is preferred.
+    /// A device can be connected in several ways at the same time. USB is preferred, then Wi-Fi.
     fn best_connection(&self, udid: &str) -> Option<&Device> {
         self.devices
             .iter()
             .filter(|d| d.udid == udid)
             .min_by_key(|d| {
-                !d.usbmuxd_device.as_ref().is_some_and(|u| {
+                let is_usb = d.usbmuxd_device.as_ref().is_some_and(|u| {
                     matches!(u.connection_type, idevice::usbmuxd::Connection::Usb)
-                })
+                });
+                (d.remote_address.is_some(), !is_usb)
             })
     }
 
@@ -3121,6 +3130,7 @@ mod tests {
             device_id,
             usbmuxd_device: None,
             wifi_address: None,
+            remote_address: None,
             is_mac: false,
         };
         let mine = device("mine", 1);

@@ -182,16 +182,8 @@ async fn follow(address: IpAddr, id: u32, tx: UnboundedSender<Message>) {
                     }
                 }
             };
-            let report = async {
-                report(device, &tx).await;
-                std::future::pending::<()>().await;
-            };
-            let error = tokio::select! {
-                error = answer => error,
-                () = report => unreachable!(),
-            };
+            let error = report_during(device, answer, &tx).await;
             log::debug!("Lost the device at {address}: {error}");
-            let _ = tx.unbounded_send(Message::DeviceDisconnected(id));
             delay = LOST_RETRY_DELAY;
         }
         // Back off from a device that is not ours, until what we know changes.
@@ -200,6 +192,25 @@ async fn follow(address: IpAddr, id: u32, tx: UnboundedSender<Message>) {
             Err(_) => (delay * 2).min(MAX_RETRY_DELAY),
         };
     }
+}
+
+/// Reports a device as connected until `connection` ends.
+pub(crate) async fn report_during<T>(
+    device: Device,
+    connection: impl Future<Output = T>,
+    tx: &UnboundedSender<Message>,
+) -> T {
+    let id = device.device_id;
+    let report = async {
+        report(device, tx).await;
+        std::future::pending::<()>().await;
+    };
+    let end = tokio::select! {
+        end = connection => end,
+        () = report => unreachable!(),
+    };
+    let _ = tx.unbounded_send(Message::DeviceDisconnected(id));
+    end
 }
 
 /// Reports a device on Wi-Fi as connected, and as locked until the user unlocks it.

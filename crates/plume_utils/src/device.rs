@@ -14,13 +14,13 @@ use idevice::remote_pairing::{RemotePairingClient, RpPairingFile};
 use idevice::rsd::RsdHandshake;
 use idevice::usbmuxd::{Connection, UsbmuxdAddr, UsbmuxdDevice};
 use idevice::heartbeat::HeartbeatClient;
-use idevice::{Idevice, IdeviceError, IdeviceService, RemoteXpcClient};
+use idevice::{Idevice, IdeviceError, IdeviceService, RemoteXpcClient, RsdService};
 use plume_core::{MobileProvision, write_private};
 
 use crate::Error;
 use crate::options::SignerAppReal;
 use crate::upload::{archive_in_background, upload_archive};
-use crate::{Bundle, PlistInfoTrait};
+use crate::{Bundle, PlistInfoTrait, RemoteAddress};
 use idevice::afc::AfcClient;
 use idevice::afc::opcode::AfcFopenMode;
 use idevice::amfi::AmfiClient;
@@ -88,6 +88,8 @@ pub struct Device {
     pub usbmuxd_device: Option<UsbmuxdDevice>,
     /// Set for a device we found on the network ourselves, which usbmuxd cannot reach.
     pub wifi_address: Option<IpAddr>,
+    /// Set for a device that is only reached from another network.
+    pub remote_address: Option<RemoteAddress>,
     // On x86_64 macs, `is_mac` variable should never be true
     // since its only true if the device is added manually.
     pub is_mac: bool,
@@ -103,6 +105,18 @@ impl IdeviceService for KeepAwake {
     }
 
     async fn from_stream(idevice: Idevice) -> Result<Self, IdeviceError> {
+        Ok(Self(idevice))
+    }
+}
+
+impl RsdService for KeepAwake {
+    fn rsd_service_name() -> std::borrow::Cow<'static, str> {
+        "com.apple.mobile.assertion_agent.shim.remote".into()
+    }
+
+    async fn from_stream(stream: Box<dyn idevice::ReadWrite>) -> Result<Self, IdeviceError> {
+        let mut idevice = Idevice::new(stream, INSTALLATION_LABEL);
+        idevice.rsd_checkin().await?;
         Ok(Self(idevice))
     }
 }
@@ -209,34 +223,34 @@ impl Device {
             device_id: usbmuxd_device.device_id,
             usbmuxd_device: Some(usbmuxd_device),
             wifi_address: None,
+            remote_address: None,
             is_mac: false,
         }
     }
 
     /// A device can only be reached over Wi-Fi by a computer that it trusts.
     pub fn is_on_wifi(&self) -> bool {
-        self.usbmuxd_device
-            .as_ref()
-            .is_some_and(|d| matches!(d.connection_type, Connection::Network(_)))
+        self.remote_address.is_some()
+            || self
+                .usbmuxd_device
+                .as_ref()
+                .is_some_and(|d| matches!(d.connection_type, Connection::Network(_)))
     }
 
     /// Whether the user has to enter the passcode. A locked device soon falls asleep and drops
     /// its connections over Wi-Fi.
     pub async fn is_locked(&self) -> Result<bool, Error> {
-        let provider = self.provider(CONNECTION_LABEL)?;
         let ask = async {
-            let pairing = provider.get_pairing_file().await?;
-            let mut lockdown = LockdownClient::connect(&provider).await?;
-            lockdown.start_session(&pairing).await?;
+            let mut lockdown = self.lockdown().await?;
             match lockdown.get_value(Some("PasswordProtected"), None).await {
                 Ok(locked) => Ok(locked.as_boolean() == Some(true)),
-                Err(e @ IdeviceError::Socket(_)) => Err(e),
+                Err(e @ IdeviceError::Socket(_)) => Err(e.into()),
                 // Not every kind of device has a passcode.
                 Err(_) => Ok(false),
             }
         };
         let locked = tokio::time::timeout(WIFI_TIMEOUT, ask).await;
-        Ok(locked.map_err(|_| Error::Other("The device does not answer".to_string()))??)
+        locked.map_err(|_| Error::Other("The device does not answer".to_string()))?
     }
 
     /// Keeps a device on Wi-Fi awake while the result is held. Work goes on without it.
@@ -244,11 +258,10 @@ impl Device {
         if !self.is_on_wifi() {
             return None;
         }
-        let provider = self.provider(INSTALLATION_LABEL).ok()?;
         let start = async {
-            let mut awake = KeepAwake::connect(&provider).await?;
+            let mut awake: KeepAwake = self.open(INSTALLATION_LABEL).await?;
             awake.start().await?;
-            Ok::<_, IdeviceError>(awake)
+            Ok::<_, Error>(awake)
         };
         match tokio::time::timeout(WIFI_TIMEOUT, start).await {
             Ok(Ok(awake)) => return Some(awake),
@@ -282,6 +295,7 @@ impl Device {
                     device_id,
                 }),
                 wifi_address: Some(address),
+                remote_address: None,
                 is_mac: false,
             };
             match tokio::time::timeout(WIFI_TIMEOUT, device.open_wifi()).await {
@@ -319,9 +333,7 @@ impl Device {
     }
 
     pub async fn installed_apps(&self) -> Result<Vec<SignerAppReal>, Error> {
-        let provider = self.provider(INSTALLATION_LABEL)?;
-
-        let mut ic = InstallationProxyClient::connect(&provider).await?;
+        let mut ic: InstallationProxyClient = self.open(INSTALLATION_LABEL).await?;
         let apps = ic.get_apps(Some("User"), None).await?;
 
         let mut found_apps = Vec::new();
@@ -365,8 +377,7 @@ impl Device {
                 Value::Array(attributes.map(Value::from).to_vec()),
             ),
         ]);
-        let provider = self.provider(INSTALLATION_LABEL)?;
-        let mut ic = InstallationProxyClient::connect(&provider).await?;
+        let mut ic: InstallationProxyClient = self.open(INSTALLATION_LABEL).await?;
         let mut apps: Vec<_> = ic
             .browse(Some(options.into()))
             .await?
@@ -379,13 +390,37 @@ impl Device {
 
     /// Removes an app and its data.
     pub async fn uninstall_app(&self, bundle_id: &str) -> Result<(), Error> {
-        let provider = self.provider(INSTALLATION_LABEL)?;
-        let mut ic = InstallationProxyClient::connect(&provider).await?;
+        let mut ic: InstallationProxyClient = self.open(INSTALLATION_LABEL).await?;
         ic.uninstall(bundle_id, None).await?;
         Ok(())
     }
 
+    /// Opens a service of the device, wherever it is.
+    async fn open<S: IdeviceService + RsdService>(&self, label: &str) -> Result<S, Error> {
+        match &self.remote_address {
+            Some(address) => address.open().await,
+            None => Ok(S::connect(&self.provider(label)?).await?),
+        }
+    }
+
+    /// Answers questions that only a trusted computer may ask.
+    async fn lockdown(&self) -> Result<LockdownClient, Error> {
+        if let Some(address) = &self.remote_address {
+            return address.open().await;
+        }
+        let provider = self.provider(CONNECTION_LABEL)?;
+        let pairing = provider.get_pairing_file().await?;
+        let mut lockdown = LockdownClient::connect(&provider).await?;
+        lockdown.start_session(&pairing).await?;
+        Ok(lockdown)
+    }
+
     pub(crate) fn provider(&self, label: &str) -> Result<DeviceProvider, Error> {
+        if self.remote_address.is_some() {
+            return Err(Error::Other(
+                "Connect the device with USB or to the same Wi-Fi network for this".to_string(),
+            ));
+        }
         let device = self
             .usbmuxd_device
             .as_ref()
@@ -406,18 +441,14 @@ impl Device {
         &self,
         bundle_ids: Vec<String>,
     ) -> Result<HashSet<String>, Error> {
-        let provider = self.provider(INSTALLATION_LABEL)?;
-
-        let mut ic = InstallationProxyClient::connect(&provider).await?;
+        let mut ic: InstallationProxyClient = self.open(INSTALLATION_LABEL).await?;
         let apps = ic.get_apps(Some("User"), Some(bundle_ids)).await?;
 
         Ok(apps.into_keys().collect())
     }
 
     pub async fn install_profile(&self, profile: &MobileProvision) -> Result<(), Error> {
-        let provider = self.provider(INSTALLATION_LABEL)?;
-
-        let mut mc = MisagentClient::connect(&provider).await?;
+        let mut mc: MisagentClient = self.open(INSTALLATION_LABEL).await?;
         mc.install(profile.data.clone()).await?;
 
         Ok(())
@@ -484,12 +515,26 @@ impl Device {
         write_app_file(&provider, identifier, path, &pairing_file.to_bytes()).await
     }
 
+    /// Makes sure that the device can be reached at an address of another network. It has to be
+    /// connected here the first time, to trust this computer there too.
+    pub async fn check_remote_address(&self, host: String, folder: PathBuf) -> Result<(), Error> {
+        let pairing_file = remote_pairing_path(&folder, &self.udid);
+        if !pairing_file.exists() {
+            let provider = self.provider(CONNECTION_LABEL)?;
+            self.get_rsd_pairing_file(&provider, folder).await?;
+        }
+        RemoteAddress { host, pairing_file }
+            .connect(&self.udid, self.device_id)
+            .await
+            .map(drop)
+    }
+
     async fn get_rsd_pairing_file(
         &self,
         provider: &DeviceProvider,
         path: PathBuf,
     ) -> Result<RpPairingFile, Error> {
-        let pairing_file_path = path.join(format!("plume_{}.plist", self.udid));
+        let pairing_file_path = remote_pairing_path(&path, &self.udid);
 
         if pairing_file_path.exists() {
             Ok(RpPairingFile::read_from_file(pairing_file_path).await?)
@@ -576,7 +621,6 @@ impl Device {
         F: FnMut(InstallProgress) -> Fut + Send + Clone + 'static,
         Fut: std::future::Future<Output = ()> + Send,
     {
-        let provider = self.provider(INSTALLATION_LABEL)?;
         let bundle_id = Bundle::new(app_path)?
             .get_bundle_identifier()
             .ok_or(Error::BundleInfoPlistMissing)?;
@@ -586,7 +630,7 @@ impl Device {
             .to_string_lossy()
             .into_owned();
 
-        let mut afc = AfcClient::connect(&provider).await?;
+        let mut afc: AfcClient = self.open(INSTALLATION_LABEL).await?;
         afc.mk_dir(STAGING_DIR).await.ok();
         let remote = format!("{STAGING_DIR}/{app_name}.ipa");
         let mut on_sent = progress_callback.clone();
@@ -606,12 +650,13 @@ impl Device {
             let mut cb = progress_callback.clone();
             async move { cb(InstallProgress::Installing(percent as i32)).await }
         };
-        let result = InstallationProxyClient::connect(&provider)
+        let result = self
+            .open::<InstallationProxyClient>(INSTALLATION_LABEL)
             .await?
             .upgrade_with_callback(remote.as_str(), Some(options.into()), callback, ())
             .await;
         // A new connection: the first one may have been closed while the app was installed.
-        if let Ok(mut afc) = AfcClient::connect(&provider).await {
+        if let Ok(mut afc) = self.open::<AfcClient>(INSTALLATION_LABEL).await {
             afc.remove(remote).await.ok();
         }
         Ok(result?)
@@ -620,11 +665,7 @@ impl Device {
     /// Whether the device still refuses to open the apps we install. The switch is hidden in
     /// its settings until a computer asks for it, so this also makes it appear.
     pub async fn needs_developer_mode(&self) -> Result<bool, Error> {
-        let provider = self.provider(CONNECTION_LABEL)?;
-        let mut lockdown = LockdownClient::connect(&provider).await?;
-        lockdown
-            .start_session(&provider.get_pairing_file().await?)
-            .await?;
+        let mut lockdown = self.lockdown().await?;
         // Missing before iOS 16, which has no such mode.
         let is_on = lockdown
             .get_value(
@@ -635,13 +676,18 @@ impl Device {
             .as_boolean();
         let is_off = is_on == Some(false);
         if is_off {
-            AmfiClient::connect(&provider)
+            self.open::<AmfiClient>(CONNECTION_LABEL)
                 .await?
                 .reveal_developer_mode_option_in_ui()
                 .await?;
         }
         Ok(is_off)
     }
+}
+
+/// The file that lets this computer reach a device from another network.
+pub fn remote_pairing_path(folder: &Path, udid: &str) -> PathBuf {
+    folder.join(format!("plume_{udid}.plist"))
 }
 
 /// Writes a file into an app's documents, creating its parent directories.
@@ -717,6 +763,7 @@ impl fmt::Display for Device {
                     Connection::Network(_) => "WiFi",
                     Connection::Unknown(_) => "Unknown",
                 },
+                None if self.remote_address.is_some() => "VPN",
                 None => "LOCAL",
             },
             self.name
@@ -842,6 +889,7 @@ mod tests {
                 device_id: 0,
             }),
             wifi_address: Some(address.ip()),
+            remote_address: None,
             is_mac: false,
         };
         let provider = device.provider("test").unwrap();
@@ -857,6 +905,7 @@ mod tests {
             device_id: 0,
             usbmuxd_device: None,
             wifi_address: None,
+            remote_address: None,
             is_mac: false,
         };
         let (a, b, c) = (
