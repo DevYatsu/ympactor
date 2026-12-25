@@ -52,8 +52,6 @@ pub enum Message {
     ToggleAutoStart(bool),
     SelectLocale(Option<String>),
     ResetAnisetteData,
-    FetchAnisetteServers,
-    AnisetteServersLoaded(Vec<AnisetteServer>),
     /// `None` for the default server.
     SelectAnisetteServer(Option<String>),
     EditAnisetteServer(String),
@@ -158,7 +156,6 @@ pub struct SettingsScreen {
     teams: HashMap<String, Vec<Team>>,
     teams_errors: HashMap<String, String>,
     loading_teams: Option<String>,
-    servers: Vec<AnisetteServer>,
     /// The address being typed.
     server_input: String,
     pub assets: AssetsState,
@@ -170,7 +167,6 @@ impl SettingsScreen {
             teams: HashMap::new(),
             teams_errors: HashMap::new(),
             loading_teams: None,
-            servers: Vec::new(),
             server_input: String::new(),
             assets: AssetsState::default(),
         }
@@ -207,21 +203,6 @@ impl SettingsScreen {
             }
             Message::SelectLocale(_) => Task::none(),
             Message::ResetAnisetteData => Task::none(),
-            Message::FetchAnisetteServers if self.servers.is_empty() => {
-                crate::subscriptions::run_in_background(
-                    || async { plume_core::anisette_servers().await.map_err(|e| e.to_string()) },
-                    |result| {
-                        Message::AnisetteServersLoaded(result.unwrap_or_else(|e| {
-                            log::warn!("Can't download the list of Anisette servers: {e}");
-                            Vec::new()
-                        }))
-                    },
-                )
-            }
-            Message::AnisetteServersLoaded(servers) => {
-                self.servers = servers;
-                Task::none()
-            }
             Message::EditAnisetteServer(input) => {
                 self.server_input = input;
                 Task::none()
@@ -498,7 +479,7 @@ impl SettingsScreen {
     }
 
     fn view_anisette_section(&self, selected: Option<&str>) -> Element<'_, Message> {
-        let (choices, current) = server_choices(&self.servers, selected);
+        let (choices, current) = server_choices(&plume_core::anisette_servers(), selected);
         let server_row = components::list_row(
             None,
             t!("settings_anisette_server").to_string(),
@@ -506,7 +487,6 @@ impl SettingsScreen {
             Some(
                 pick_list(Some(current), choices, ToString::to_string)
                     .on_select(|choice: ServerChoice| Message::SelectAnisetteServer(choice.address))
-                    .on_open(Message::FetchAnisetteServers)
                     .style(appearance::s_pick_list)
                     .into(),
             ),

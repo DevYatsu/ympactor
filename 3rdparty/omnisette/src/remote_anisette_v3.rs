@@ -26,17 +26,11 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 use uuid::Uuid;
 
 use crate::{
-    AnisetteError, CURRENT_MAC_CLIENT_INFO, CURRENT_MAC_USER_AGENT, DEFAULT_ANISETTE_URL,
+    AnisetteError, CURRENT_MAC_CLIENT_INFO, CURRENT_MAC_USER_AGENT,
     anisette_headers_provider::AnisetteHeadersProvider,
 };
 
 const SERVER_LIST_URL: &str = "https://servers.sidestore.io/servers.json";
-/// Tried when the list can't be downloaded.
-const BUILT_IN_SERVERS: [&str; 3] = [
-    DEFAULT_ANISETTE_URL,
-    "https://ani.jkcoxson.com",
-    "https://ani.sidestore.io",
-];
 
 const PROVISIONING_LIMIT: Duration = Duration::from_secs(20);
 const FALLBACK_LIMIT: Duration = Duration::from_secs(40);
@@ -123,14 +117,21 @@ pub struct AnisetteServer {
     pub address: String,
 }
 
-/// The public servers known to SideStore. Those without HTTPS are left out: anyone on the
-/// way could read the identity.
-pub async fn public_servers() -> Result<Vec<AnisetteServer>, AnisetteError> {
-    #[derive(Deserialize)]
-    struct ServerList {
-        servers: Vec<AnisetteServer>,
-    }
+#[derive(Deserialize)]
+struct ServerList {
+    servers: Vec<AnisetteServer>,
+}
 
+/// The public servers that were seen to make an identity that Apple accepts.
+pub fn working_servers() -> Vec<AnisetteServer> {
+    serde_json::from_str::<ServerList>(include_str!("../servers.json"))
+        .expect("servers.json is valid")
+        .servers
+}
+
+/// Every public server known to SideStore. Those without HTTPS are left out: anyone on the
+/// way could read the identity.
+async fn public_servers() -> Result<Vec<AnisetteServer>, AnisetteError> {
     // Unlike `make_reqwest`, this checks certificates: the list decides who gets the identity.
     let list = ClientBuilder::new()
         .timeout(Duration::from_secs(10))
@@ -588,40 +589,50 @@ impl RemoteAnisetteProviderV3 {
     /// accepts the current identity is preferred: a new one may end the user's session.
     async fn headers_from_any(
         &self,
-        urls: Vec<String>,
+        urls: &[String],
         state: &mut AnisetteState,
     ) -> Option<(String, HashMap<String, String>)> {
         let has_no_identity = state.adi_pb.is_none();
         let mut reachable = Vec::new();
         for url in urls {
-            match self.headers_from(&url, state, has_no_identity).await {
-                Ok(headers) => return Some((url, headers)),
+            match self.headers_from(url, state, has_no_identity).await {
+                Ok(headers) => return Some((url.clone(), headers)),
                 Err(AnisetteError::AnisetteNotProvisioned) => reachable.push(url),
                 Err(e) => debug!("Anisette server {url} failed: {e}"),
             }
         }
         for url in reachable.into_iter().take(MAX_NEW_IDENTITIES) {
-            match self.headers_from(&url, state, true).await {
-                Ok(headers) => return Some((url, headers)),
+            match self.headers_from(url, state, true).await {
+                Ok(headers) => return Some((url.clone(), headers)),
                 Err(e) => debug!("Anisette server {url} failed: {e}"),
             }
         }
         None
     }
 
-    /// The chosen server, then the public ones, without `failed`.
-    async fn other_servers(&self, failed: &str) -> Vec<String> {
-        let public = match public_servers().await {
+    /// Asks the chosen server, then the ones that are known to work, then any other public one.
+    async fn headers_from_others(
+        &self,
+        failed: &str,
+        state: &mut AnisetteState,
+    ) -> Option<(String, HashMap<String, String>)> {
+        let mut urls = vec![self.url.clone()];
+        urls.extend(working_servers().into_iter().map(|server| server.address));
+        urls.retain(|url| url != failed);
+        let found = self.headers_from_any(&urls, state).await;
+        if found.is_some() {
+            return found;
+        }
+
+        let mut public: Vec<String> = match public_servers().await {
             Ok(servers) => servers.into_iter().map(|server| server.address).collect(),
             Err(e) => {
                 warn!("Can't download the list of Anisette servers: {e}");
-                BUILT_IN_SERVERS.map(str::to_string).to_vec()
+                return None;
             }
         };
-        let mut urls = vec![self.url.clone()];
-        urls.extend(public.into_iter().filter(|url| *url != self.url));
-        urls.retain(|url| url != failed);
-        urls
+        public.retain(|url| url != failed && !urls.contains(url));
+        self.headers_from_any(&public, state).await
     }
 }
 
@@ -645,10 +656,7 @@ impl AnisetteHeadersProvider for RemoteAnisetteProviderV3 {
         };
 
         warn!("Anisette server {first} failed, trying another one: {error}");
-        let others = async {
-            let urls = self.other_servers(&first).await;
-            self.headers_from_any(urls, &mut state).await
-        };
+        let others = self.headers_from_others(&first, &mut state);
         let Ok(Some((url, headers))) = timeout(FALLBACK_LIMIT, others).await else {
             return Err(error);
         };
@@ -665,6 +673,7 @@ impl AnisetteHeadersProvider for RemoteAnisetteProviderV3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::DEFAULT_ANISETTE_URL;
     use log::info;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
@@ -736,7 +745,7 @@ mod tests {
 
         let provider = RemoteAnisetteProviderV3::new(blocked.clone(), "".into(), "0".into());
         let (url, headers) = provider
-            .headers_from_any(vec![blocked, foreign, compatible.clone()], &mut state)
+            .headers_from_any(&[blocked, foreign, compatible.clone()], &mut state)
             .await
             .unwrap();
 
@@ -761,6 +770,13 @@ mod tests {
 
         assert_eq!(state.adi_pb_for("https://a"), Some(&[1][..]));
         assert_eq!(state.adi_pb_for("https://b"), Some(&[2][..]));
+    }
+
+    #[test]
+    fn the_servers_that_work_can_be_used_and_include_the_default() {
+        let servers = working_servers();
+        assert!(servers.iter().any(|server| server.address == DEFAULT_ANISETTE_URL));
+        assert_eq!(usable_servers(servers.clone()), servers);
     }
 
     #[test]

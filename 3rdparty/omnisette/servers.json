@@ -1,0 +1,36 @@
+{
+  "servers": [
+    {
+      "name": "jkcoxson",
+      "address": "https://mac-ani.jkcoxson.com"
+    },
+    {
+      "name": "jkcoxson (Windows ADI)",
+      "address": "https://ani.jkcoxson.com"
+    },
+    {
+      "name": "SideStore",
+      "address": "https://ani.sidestore.io"
+    },
+    {
+      "name": "SideStore (.app)",
+      "address": "https://ani.sidestore.app"
+    },
+    {
+      "name": "SideStore (.zip)",
+      "address": "https://ani.sidestore.zip"
+    },
+    {
+      "name": "SideStore (.xyz)",
+      "address": "https://ani.846969.xyz"
+    },
+    {
+      "name": "SideStore (New)",
+      "address": "https://new.ani.sidestore.io"
+    },
+    {
+      "name": "nythepegasus",
+      "address": "https://ani.npeg.us"
+    }
+  ]
+}
