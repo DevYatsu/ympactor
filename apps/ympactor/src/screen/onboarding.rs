@@ -153,18 +153,22 @@ impl OnboardingScreen {
     }
 
     pub fn view(&self, device: Option<&Device>) -> Element<'_, Message> {
-        let (n, step_content) = match self.step {
+        let step_content = match self.step {
             Step::Welcome => return self.view_welcome(),
-            Step::SignIn => (1, self.view_signin()),
-            Step::Team => (2, self.view_team()),
-            Step::Device => (3, self.view_device(device)),
+            Step::SignIn => self.view_signin(),
+            Step::Team => self.view_team(),
+            Step::Device => self.view_device(device),
         };
+        let (n, total) = self.position();
 
         // The way to the phone, as on the install page: it gets there once one is paired.
         let has_phone = self.step == Step::Device && self.is_paired(device);
         let way = row![
             scene::logo(48.0),
-            progress_bar(0.0..=4.0, if has_phone { 4.0 } else { n as f32 })
+            progress_bar(
+                0.0..=(total + 1) as f32,
+                if has_phone { total + 1 } else { n } as f32
+            )
                 .girth(8)
                 .style(appearance::s_progress),
             progress::phone(has_phone),
@@ -174,7 +178,7 @@ impl OnboardingScreen {
 
         let card_content = column![
             container(
-                text(t!("onboarding_step_indicator", current = n, total = 3))
+                text(t!("onboarding_step_indicator", current = n, total = total))
                     .size(appearance::FONT_CAPTION)
                     .style(|theme: &iced::Theme| text::Style {
                         color: Some(appearance::muted_text(theme)),
@@ -207,6 +211,19 @@ impl OnboardingScreen {
             .height(Fill)
             .center(Fill)
             .into()
+    }
+
+    /// The number of this step and how many there are. Most accounts have one team, and are never
+    /// asked for it.
+    fn position(&self) -> (u8, u8) {
+        let asks_team = self.teams.len() > 1;
+        let total = if asks_team { 3 } else { 2 };
+        let current = match self.step {
+            Step::Team if asks_team => 2,
+            Step::Device => total,
+            _ => 1,
+        };
+        (current, total)
     }
 
     fn is_paired(&self, device: Option<&Device>) -> bool {
@@ -291,7 +308,7 @@ impl OnboardingScreen {
     }
 
     fn view_signin(&self) -> Element<'_, Message> {
-        // Back lives in the form's button row so it lines up with Next.
+        // Back lives in the form's button row so it lines up with the main one.
         let back_label =
             (!self.login_form.is_logging_in()).then(|| t!("onboarding_back").to_string());
         self.login_form.view(back_label).map(Message::Login)
@@ -433,9 +450,15 @@ impl OnboardingScreen {
         } else {
             (t!("onboarding_skip_for_now"), appearance::s_button)
         };
-        let buttons = container(button(text(label)).on_press(Message::Finish).style(style))
-            .width(Fill)
-            .align_x(Alignment::End);
+        let buttons = container(
+            row![
+                button(text(label)).on_press(Message::Finish).style(style),
+                trust_button,
+            ]
+            .spacing(appearance::SPACE_S),
+        )
+        .width(Fill)
+        .align_x(Alignment::End);
 
         let mut content = column![heading, checklist, status_line].spacing(appearance::SPACE_L);
 
@@ -450,12 +473,32 @@ impl OnboardingScreen {
             );
         }
 
-        if let Some(tb) = trust_button {
-            content = content.push(tb);
-        }
         content = content.push(status_extra);
         content = content.push(buttons);
 
         content.align_x(Alignment::Center).into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_steps_that_are_shown_are_counted() {
+        let team = |id: &str| settings::Team {
+            name: id.to_string(),
+            id: id.to_string(),
+        };
+        let mut screen = OnboardingScreen::new();
+        screen.step = Step::SignIn;
+        assert_eq!(screen.position(), (1, 2));
+        screen.step = Step::Device;
+        assert_eq!(screen.position(), (2, 2));
+
+        let _ = screen.update(Message::TeamsLoaded(Ok(vec![team("a"), team("b")])));
+        assert_eq!(screen.position(), (3, 3));
+        screen.step = Step::Team;
+        assert_eq!(screen.position(), (2, 3));
     }
 }

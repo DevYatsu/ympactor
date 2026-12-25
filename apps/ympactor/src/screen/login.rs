@@ -150,7 +150,7 @@ impl LoginForm {
                     self.login_error = None;
                     self.two_factor_error = None;
                 } else {
-                    // Return to the credentials view so the card and Next make sense.
+                    // Return to the credentials view so the card and its button make sense.
                     self.show_two_factor = false;
                     self.two_factor_code.clear();
                     self.failure = Some(error);
@@ -245,9 +245,13 @@ impl LoginForm {
         }
     }
 
-    /// `cancel_label` adds a secondary button beside Next (Cancel in the sheet, Back in onboarding).
+    /// `cancel_label` adds a secondary button beside the main one (Cancel in the sheet, Back in onboarding).
     pub fn view(&self, cancel_label: Option<String>) -> Element<'_, Message> {
-        let title = text(t!("login_title"))
+        let title = text(if self.show_two_factor {
+            t!("login_two_fa")
+        } else {
+            t!("login_title")
+        })
             .font(appearance::bold_font())
             .size(appearance::FONT_SUBHEAD);
 
@@ -275,21 +279,30 @@ impl LoginForm {
             );
         }
 
-        if !self.show_two_factor {
-            buttons = buttons.push(
-                button(text(if self.is_logging_in {
-                    t!("login_loading")
-                } else {
-                    t!("next")
-                }))
-                .on_press_maybe(if self.is_logging_in {
-                    None
-                } else {
-                    Some(Message::LoginSubmit)
-                })
-                .style(appearance::p_button),
-            );
-        }
+        let submit = if !self.show_two_factor {
+            let label = if self.is_logging_in {
+                t!("login_loading")
+            } else {
+                t!("login_submit")
+            };
+            Some((label, (!self.is_logging_in).then_some(Message::LoginSubmit)))
+        } else if self.failure.is_none() {
+            let label = if self.is_logging_in {
+                t!("login_verifying")
+            } else {
+                t!("login_verify")
+            };
+            let can_verify = !self.is_logging_in && self.two_factor_tx.is_some();
+            Some((label, can_verify.then_some(Message::TwoFactorSubmit)))
+        } else {
+            // A failed attempt takes no more codes: the error's Try again starts a new one.
+            None
+        };
+        buttons = buttons.push(submit.map(|(label, on_press)| {
+            button(text(label))
+                .on_press_maybe(on_press)
+                .style(appearance::p_button)
+        }));
 
         let form = column![title, body, buttons,]
             .spacing(appearance::SPACE_L)
@@ -381,22 +394,15 @@ impl LoginForm {
             .style(|theme: &Theme| text::Style {
                 color: Some(appearance::muted_text(theme)),
             });
-        let mut code_field_content = column![code_input, latest_hint].spacing(appearance::SPACE_XS);
+        let error = self
+            .two_factor_error
+            .as_ref()
+            .map(|error| components::copyable_error(error.clone(), appearance::FONT_BODY));
 
-        if let Some(error) = &self.two_factor_error {
-            code_field_content = code_field_content.push(components::copyable_error(
-                error.clone(),
-                appearance::FONT_BODY,
-            ));
-        }
-
-        let code_field = components::field(
-            t!("login_two_fa").to_string(),
-            Some(description.to_string()),
-            code_field_content.into(),
-        );
-
-        let mut content = column![code_field].spacing(appearance::SPACE_M);
+        let mut content =
+            column![column![text(description), code_input, latest_hint, error]
+                .spacing(appearance::SPACE_S)]
+            .spacing(appearance::SPACE_M);
 
         if !self.trusted_phones.is_empty() {
             content = content.push(
@@ -421,27 +427,6 @@ impl LoginForm {
                     .style(appearance::s_button);
                 content = content.push(sms_button);
             }
-        }
-
-        // A failed attempt takes no more codes: the error's Try again starts a new one.
-        if self.failure.is_none() {
-            let verify_button = button(text(if self.is_logging_in {
-                t!("login_verifying")
-            } else {
-                t!("login_verify")
-            }))
-            .on_press_maybe(if self.is_logging_in || self.two_factor_tx.is_none() {
-                None
-            } else {
-                Some(Message::TwoFactorSubmit)
-            })
-            .style(appearance::p_button);
-
-            let buttons = row![container(text("")).width(Fill), verify_button,]
-                .spacing(appearance::SPACE_S)
-                .align_y(Alignment::Center);
-
-            content = content.push(buttons);
         }
 
         content.into()
