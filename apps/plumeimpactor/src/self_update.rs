@@ -10,15 +10,13 @@ pub enum Installation {
     /// A macOS app bundle, replaced by the one in the disk image.
     Bundle(PathBuf),
     AppImage(PathBuf),
-    /// A Windows executable that no installer manages.
-    Portable(PathBuf),
     /// Installed on Windows by the setup program, which also does the update.
     Setup,
 }
 
 impl Installation {
     /// `None` when the app cannot replace itself: a build from source, a copy started from
-    /// the disk image, or a folder the user cannot write to.
+    /// the disk image, a bare Windows executable, or a folder the user cannot write to.
     pub fn current() -> Option<Self> {
         let app_image = std::env::var_os("APPIMAGE").zip(std::env::var_os("APPDIR"));
         Self::detect(
@@ -40,9 +38,6 @@ impl Installation {
                 .filter(|(_, mount)| exe.starts_with(mount))
                 .map(|(file, _)| Self::AppImage(file)),
             "windows" if exe.with_file_name("Uninstall.exe").exists() => Some(Self::Setup),
-            // The name cargo gives; the portable download has another one.
-            "windows" if exe.file_stem()? == "plumeimpactor" => None,
-            "windows" => Some(Self::Portable(exe.to_path_buf())),
             _ => None,
         }
     }
@@ -60,7 +55,7 @@ impl Installation {
     /// What is replaced on disk, unless the setup program takes care of it.
     fn target(&self) -> Option<&Path> {
         match self {
-            Self::Bundle(path) | Self::AppImage(path) | Self::Portable(path) => Some(path),
+            Self::Bundle(path) | Self::AppImage(path) => Some(path),
             Self::Setup => None,
         }
     }
@@ -72,7 +67,6 @@ impl Installation {
         match self {
             Self::Bundle(_) => format!("Ympactor-macos-{arm64}.dmg"),
             Self::AppImage(_) => format!("Ympactor-linux-{arch}.appimage"),
-            Self::Portable(_) => format!("Ympactor-windows-{arm64}-portable.exe"),
             Self::Setup => format!("Ympactor-windows-{arm64}-setup.exe"),
         }
     }
@@ -100,13 +94,13 @@ impl Installation {
         match self {
             // Through Launch Services, so that the app does not depend on this process.
             Self::Bundle(app) => Command::new("/usr/bin/open").arg("-n").arg(app).spawn(),
-            Self::AppImage(file) | Self::Portable(file) => Command::new(file).spawn(),
+            Self::AppImage(file) => Command::new(file).spawn(),
             Self::Setup => return Ok(()),
         }
         .map(drop)
     }
 
-    /// Deletes the replaced version, which Windows keeps locked while it runs.
+    /// Deletes the replaced version, if that failed during the update.
     pub fn clean_up(&self) {
         if let Some(target) = self.target() {
             remove(&sibling(target, "old"));
@@ -279,14 +273,9 @@ mod tests {
     }
 
     #[test]
-    fn windows_copies_are_installed_or_portable() {
+    fn windows_copies_need_the_setup_program() {
         let dir = TestDir::new();
         let detect = |name: &str| Installation::detect("windows", &dir.0.join(name), None);
-        let portable = "Ympactor-windows-x86_64-portable.exe";
-        assert_eq!(
-            detect(portable),
-            Some(Installation::Portable(dir.0.join(portable)))
-        );
         assert_eq!(detect("plumeimpactor.exe"), None);
         std::fs::write(dir.0.join("Uninstall.exe"), "").unwrap();
         assert_eq!(detect("plumeimpactor.exe"), Some(Installation::Setup));
