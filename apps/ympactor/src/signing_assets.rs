@@ -21,6 +21,13 @@ pub struct SigningAssets {
     pub certificates: Vec<CertificateInfo>,
 }
 
+impl SigningAssets {
+    pub fn belong_to(&self, account: &GsaAccount) -> bool {
+        let team_id = account.team_id();
+        self.email == *account.email() && (team_id.is_empty() || self.team_id == *team_id)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppIdInfo {
     pub id: String,
@@ -200,5 +207,26 @@ mod tests {
         let (app_ids, quota) = app_id_infos(response(&app_id("a", ""), ""));
         assert_eq!(quota, None);
         assert_eq!(app_ids[0].expires_at, None);
+    }
+
+    #[test]
+    fn assets_belong_to_the_team_they_were_loaded_for() {
+        let account = |email: &str, team: &str| {
+            GsaAccount::new(email.into(), "".into(), "".into(), "".into(), team.into())
+        };
+        let assets = SigningAssets {
+            email: "a@example.com".to_string(),
+            team_id: "T1".to_string(),
+            team_name: String::new(),
+            is_free: true,
+            app_ids: Vec::new(),
+            quota: None,
+            certificates: Vec::new(),
+        };
+        assert!(assets.belong_to(&account("a@example.com", "T1")));
+        // No team chosen yet: the first one is loaded.
+        assert!(assets.belong_to(&account("a@example.com", "")));
+        assert!(!assets.belong_to(&account("a@example.com", "T2")));
+        assert!(!assets.belong_to(&account("b@example.com", "T1")));
     }
 }

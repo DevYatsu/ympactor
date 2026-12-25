@@ -526,6 +526,27 @@ impl Ympactor {
         Task::none()
     }
 
+    /// Asks Apple for what the settings show about the selected account.
+    fn load_settings_account(&mut self) -> Task<Message> {
+        let YmpactorScreen::Settings(screen) = &mut self.current_screen else {
+            return Task::none();
+        };
+        screen.assets = Default::default();
+        let Some(account) = self
+            .account_store
+            .as_ref()
+            .and_then(|s| s.selected_account())
+        else {
+            return Task::none();
+        };
+        Task::batch([
+            Task::done(Message::SettingsScreen(settings::Message::FetchTeams(
+                account.email().clone(),
+            ))),
+            Task::done(Message::SettingsScreen(settings::Message::LoadAssets)),
+        ])
+    }
+
     fn start_teams_fetch_for_settings(
         account_store: &Option<AccountStore>,
         email: String,
@@ -897,19 +918,7 @@ impl Ympactor {
                     )));
                 }
 
-                if screen_type == YmpactorScreenType::Settings
-                    && let Some(email) = self
-                        .account_store
-                        .as_ref()
-                        .and_then(|s| s.selected_account())
-                        .map(|a| a.email().clone())
-                    {
-                        return Task::done(Message::SettingsScreen(settings::Message::FetchTeams(
-                            email,
-                        )));
-                    }
-
-                Task::none()
+                self.load_settings_account()
             }
 
             Message::TabPressed { shift } => {
@@ -1089,11 +1098,12 @@ impl Ympactor {
                                 YmpactorScreen::Settings(settings::SettingsScreen::new());
                         }
 
-                        let mut tasks = vec![Task::done(Message::ShowBanner(
-                            components::Banner::success(
+                        let mut tasks = vec![
+                            self.load_settings_account(),
+                            Task::done(Message::ShowBanner(components::Banner::success(
                                 t!("login_success", email = email).to_string(),
-                            ),
-                        ))];
+                            ))),
+                        ];
 
                         if self.pending_installation {
                             self.pending_installation = false;
@@ -1619,7 +1629,6 @@ impl Ympactor {
                             Task::none()
                         }
                         settings::Message::SelectAccount(index) => {
-                            let mut selected_email = None;
                             // The index refers to the list on screen, so read it first.
                             let email = self.account_store.as_ref().and_then(|store| {
                                 let mut emails: Vec<_> = store.accounts().keys().cloned().collect();
@@ -1630,13 +1639,7 @@ impl Ympactor {
                             if let (Some(store), Some(email)) = (&mut self.account_store, email)
                                 && store.account_select_sync(&email).is_ok()
                             {
-                                screen.assets = Default::default();
-                                selected_email = Some(email);
-                            }
-                            if let Some(email) = selected_email {
-                                return Task::done(Message::SettingsScreen(
-                                    settings::Message::FetchTeams(email),
-                                ));
+                                return self.load_settings_account();
                             }
                             Task::none()
                         }
@@ -1695,6 +1698,16 @@ impl Ympactor {
                             let _ = screen.update(msg);
                             Self::start_teams_fetch_for_settings(&self.account_store, email)
                         }
+                        settings::Message::AssetsLoaded(Ok(ref assets))
+                            if self
+                                .account_store
+                                .as_ref()
+                                .and_then(|s| s.selected_account())
+                                .is_none_or(|account| !assets.belong_to(account)) =>
+                        {
+                            // Another account or team was selected since, and is loading.
+                            Task::none()
+                        }
                         settings::Message::SelectTeam(ref email, ref team_id) => {
                             self.account_store = Some(Self::init_account_store_sync());
                             if let Some(store) = &mut self.account_store {
@@ -1706,7 +1719,7 @@ impl Ympactor {
                                     self.account_store = Some(Self::init_account_store_sync());
                                 }
                             }
-                            screen.update(msg).map(Message::SettingsScreen)
+                            self.load_settings_account()
                         }
                         settings::Message::SelectLocale(choice) => {
                             self.selected_locale = choice.clone();
@@ -2065,7 +2078,10 @@ impl Ympactor {
                                 self.current_screen =
                                     YmpactorScreen::Onboarding(onboarding::OnboardingScreen::new());
                             }
-                            return Task::done(Message::UpdateTrayMenu);
+                            return Task::batch([
+                                self.load_settings_account(),
+                                Task::done(Message::UpdateTrayMenu),
+                            ]);
                         }
                         PendingConfirm::RemoveAsset {
                             email,
