@@ -64,17 +64,56 @@ fn delete_leftovers(dir: &Path, before: SystemTime) {
     }
 }
 
+/// Older versions registered themselves under this name, which the original app also uses.
+const OLD_NAME: &str = "Impactor";
+
+/// Registers the app again under its own name: the old entry starts a program that is gone.
+pub(crate) fn move_old_auto_start() {
+    let Ok(old) = build_auto_launcher(OLD_NAME) else {
+        return;
+    };
+    if !old.is_enabled().unwrap_or(false) || !starts_this_app(OLD_NAME) {
+        return;
+    }
+    let moved = if is_turned_off_by_user(OLD_NAME) {
+        Ok(())
+    } else {
+        build_auto_launcher(crate::APP_NAME)
+            .and_then(|launcher| launcher.enable().map_err(|e| e.to_string()))
+    };
+    if let Err(e) = moved.and_then(|()| old.disable().map_err(|e| e.to_string())) {
+        log::warn!("Failed to rename the launch at login: {e}");
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn starts_this_app(name: &str) -> bool {
+    let entry = entry_path(name).and_then(|path| std::fs::read_to_string(path).ok());
+    let folder = resolve_app_path()
+        .ok()
+        .and_then(|app| Some(app.parent()?.to_path_buf()));
+    entry
+        .zip(folder)
+        .is_some_and(|(entry, folder)| entry.contains(&*folder.to_string_lossy()))
+}
+
+/// Not checked on Windows, where the two apps could not run side by side.
+#[cfg(target_os = "windows")]
+fn starts_this_app(_name: &str) -> bool {
+    true
+}
+
 /// Whether the system will really start the app: the user can also turn it off in the
 /// system's own settings, which leaves our entry in place.
 pub(crate) fn auto_start_enabled() -> bool {
-    build_auto_launcher()
+    build_auto_launcher(crate::APP_NAME)
         .and_then(|launcher| launcher.is_enabled().map_err(|e| e.to_string()))
         .unwrap_or(false)
         && !is_blocked_by_system()
 }
 
 pub(crate) fn set_auto_start_enabled(enabled: bool) -> Result<(), String> {
-    let launcher = build_auto_launcher()?;
+    let launcher = build_auto_launcher(crate::APP_NAME)?;
 
     if !enabled {
         return launcher.disable().map_err(|e| e.to_string());
@@ -90,18 +129,21 @@ pub(crate) fn set_auto_start_enabled(enabled: bool) -> Result<(), String> {
 }
 
 #[cfg(target_os = "macos")]
-fn launch_agent_path() -> Option<PathBuf> {
-    let file = format!("Library/LaunchAgents/{}.plist", crate::APP_NAME);
+fn entry_path(name: &str) -> Option<PathBuf> {
+    let file = format!("Library/LaunchAgents/{name}.plist");
     Some(PathBuf::from(std::env::var_os("HOME")?).join(file))
 }
 
 /// Off in System Settings › Login Items, or left behind by a copy that was moved or deleted.
 #[cfg(target_os = "macos")]
 fn is_blocked_by_system() -> bool {
-    let Some(path) = launch_agent_path() else {
-        return false;
-    };
-    !agent_program(&path).is_some_and(|program| program.exists()) || needs_approval(&path)
+    let program = entry_path(crate::APP_NAME).and_then(|path| agent_program(&path));
+    !program.is_some_and(|program| program.exists()) || is_turned_off_by_user(crate::APP_NAME)
+}
+
+#[cfg(target_os = "macos")]
+fn is_turned_off_by_user(name: &str) -> bool {
+    entry_path(name).is_some_and(|path| needs_approval(&path))
 }
 
 #[cfg(target_os = "macos")]
@@ -133,14 +175,23 @@ fn agent_program(path: &std::path::Path) -> Option<PathBuf> {
     Some(arguments.first()?.as_string()?.into())
 }
 
-/// Desktops turn an autostart entry off by marking it, not by deleting it.
+#[cfg(target_os = "linux")]
+fn entry_path(name: &str) -> Option<PathBuf> {
+    let file = format!(".config/autostart/{name}.desktop");
+    Some(PathBuf::from(std::env::var_os("HOME")?).join(file))
+}
+
 #[cfg(target_os = "linux")]
 fn is_blocked_by_system() -> bool {
-    let Some(home) = std::env::var_os("HOME") else {
-        return false;
-    };
-    let file = format!(".config/autostart/{}.desktop", crate::APP_NAME);
-    std::fs::read_to_string(PathBuf::from(home).join(file)).is_ok_and(|entry| is_turned_off(&entry))
+    is_turned_off_by_user(crate::APP_NAME)
+}
+
+/// Desktops turn an autostart entry off by marking it, not by deleting it.
+#[cfg(target_os = "linux")]
+fn is_turned_off_by_user(name: &str) -> bool {
+    entry_path(name)
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .is_some_and(|entry| is_turned_off(&entry))
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -157,12 +208,18 @@ fn is_blocked_by_system() -> bool {
     false
 }
 
-fn build_auto_launcher() -> Result<auto_launcher::AutoLaunch, String> {
+/// `is_enabled` already says so.
+#[cfg(target_os = "windows")]
+fn is_turned_off_by_user(_name: &str) -> bool {
+    false
+}
+
+fn build_auto_launcher(name: &str) -> Result<auto_launcher::AutoLaunch, String> {
     let app_path = resolve_app_path().map_err(|e| format!("Failed to resolve app path: {e}"))?;
     let app_path_string = app_path.to_string_lossy().to_string();
 
     let mut builder = AutoLaunchBuilder::new();
-    builder.set_app_name(crate::APP_NAME);
+    builder.set_app_name(name);
     builder.set_app_path(&app_path_string);
     builder.set_args(&[TRAY_ONLY_ARG]);
 
@@ -214,7 +271,7 @@ mod tests {
 
     #[test]
     fn a_desktop_entry_can_be_turned_off() {
-        let entry = "[Desktop Entry]\nExec=/opt/Impactor --tray\n";
+        let entry = "[Desktop Entry]\nExec=/opt/Ympactor --tray\n";
         assert!(!is_turned_off(entry));
         assert!(is_turned_off(&format!("{entry}Hidden=true")));
         assert!(is_turned_off(&format!(

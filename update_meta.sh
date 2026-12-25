@@ -4,7 +4,7 @@ set -euo pipefail
 REPO="DevYatsu/ympactor"
 API="https://api.github.com/repos/$REPO/releases"
 OUT_DIR="upload"
-OUT_FILE="$OUT_DIR/dev.khcrysalis.PlumeImpactor.metainfo.xml"
+OUT_FILE="$OUT_DIR/dev.yatsu.Ympactor.metainfo.xml"
 
 mkdir -p "$OUT_DIR"
 

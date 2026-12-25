@@ -1,6 +1,6 @@
-# Impactor redesign and auto-refresh plan
+# Ympactor redesign and auto-refresh plan
 
-GUI: `apps/plumeimpactor` (iced 0.14). Store: `crates/plume_store`. Builds with `cargo build -p plumeimpactor`.
+GUI: `apps/ympactor` (iced 0.14). Store: `crates/plume_store`. Builds with `cargo build -p ympactor`.
 
 ## Goals
 
@@ -96,7 +96,7 @@ Changes:
    - Actions: Refresh now, Pause/Resume (toggles `enabled`), Forget.
    - Expandable last error (`copyable_error`).
    - Empty state with an "Install an app" action.
-2. **Launch-at-login nudge** on My Apps, shown when auto-refresh apps exist and launch at login is off: an info card with an "Enable" button. Background refresh only works while Impactor runs.
+2. **Launch-at-login nudge** on My Apps, shown when auto-refresh apps exist and launch at login is off: an info card with an "Enable" button. Background refresh only works while Ympactor runs.
 3. **Free account limit hint**: on a free team with more than 3 active apps on one device, show a warning that Apple allows only 3 sideloaded apps per device.
 4. **Install flow**:
    - The drop zone, then an app summary card (name, version, bundle ID, size).
@@ -122,4 +122,4 @@ Changes:
 - Rules for every agent:
   - New user-facing strings go through `t!()` with keys added to `locales/en.toml` only.
   - No em dashes in strings.
-  - `cargo build -p plumeimpactor` must pass with no new warnings in `plumeimpactor`.
+  - `cargo build -p ympactor` must pass with no new warnings in `ympactor`.

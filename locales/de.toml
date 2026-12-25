@@ -22,7 +22,7 @@ home_invalid_file = "Diese Datei konnte nicht geöffnet werden: %{reason}"
 home_unsupported_file = "%{name} ist keine .ipa- oder .tipa-Datei"
 home_ready = "Bereit zur Installation auf %{device}"
 home_signed_in = "Angemeldet als %{email}"
-home_no_device = "Kein Gerät verbunden. Schließe ein Gerät per USB an zum Installieren, oder exportiere stattdessen eine .ipa."
+home_no_device = "Kein Gerät verbunden. Schließe es beim ersten Mal per USB an und vertraue diesem Computer. Danach erscheint es auch per WLAN. Du kannst stattdessen auch eine .ipa exportieren."
 developer_mode_needed = "Installierte Apps öffnen sich erst, wenn der Entwicklermodus an ist. Auf %{device}: Einstellungen › Datenschutz & Sicherheit › Entwicklermodus, dann neu starten."
 
 device_this_mac = "Dieser Mac"

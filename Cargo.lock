@@ -5795,49 +5795,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "plumeimpactor"
-version = "1.4.0"
-dependencies = [
- "auto-launcher",
- "chrono",
- "current_locale",
- "env_logger",
- "futures",
- "gtk",
- "iced",
- "idevice",
- "image",
- "log",
- "mdns-sd",
- "notify-rust",
- "objc2 0.6.4",
- "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
- "open",
- "plist",
- "plume_core",
- "plume_gestalt",
- "plume_store",
- "plume_utils",
- "reqwest 0.13.3",
- "rfd",
- "rust-i18n",
- "rustls",
- "serde",
- "serde_json",
- "sha2 0.11.0",
- "single-instance",
- "thiserror 2.0.18",
- "tiny-skia",
- "tokio",
- "tray-icon",
- "uuid",
- "wgpu",
- "windows-sys 0.61.2",
- "winresource",
-]
-
-[[package]]
 name = "plumesign"
 version = "1.4.0"
 dependencies = [
@@ -9813,6 +9770,49 @@ name = "yazi"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e01738255b5a16e78bbb83e7fbba0a1e7dd506905cfc53f4622d89015a03fbb5"
+
+[[package]]
+name = "ympactor"
+version = "1.4.0"
+dependencies = [
+ "auto-launcher",
+ "chrono",
+ "current_locale",
+ "env_logger",
+ "futures",
+ "gtk",
+ "iced",
+ "idevice",
+ "image",
+ "log",
+ "mdns-sd",
+ "notify-rust",
+ "objc2 0.6.4",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "open",
+ "plist",
+ "plume_core",
+ "plume_gestalt",
+ "plume_store",
+ "plume_utils",
+ "reqwest 0.13.3",
+ "rfd",
+ "rust-i18n",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "single-instance",
+ "thiserror 2.0.18",
+ "tiny-skia",
+ "tokio",
+ "tray-icon",
+ "uuid",
+ "wgpu",
+ "windows-sys 0.61.2",
+ "winresource",
+]
 
 [[package]]
 name = "yoke"

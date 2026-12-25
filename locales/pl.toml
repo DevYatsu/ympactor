@@ -22,7 +22,7 @@ home_invalid_file = "Nie udało się otworzyć tego pliku: %{reason}"
 home_unsupported_file = "%{name} nie jest plikiem .ipa ani .tipa"
 home_ready = "Gotowe do instalacji na %{device}"
 home_signed_in = "Zalogowano jako %{email}"
-home_no_device = "Brak podłączonego urządzenia. Podłącz jedno przez USB, aby zainstalować, lub wyeksportuj plik .ipa."
+home_no_device = "Brak podłączonego urządzenia. Za pierwszym razem podłącz je przez USB i zaufaj temu komputerowi. Potem pojawia się też przez Wi-Fi. Możesz też wyeksportować plik .ipa."
 developer_mode_needed = "Zainstalowane aplikacje nie otworzą się, dopóki tryb dewelopera jest wyłączony. Na %{device}: Ustawienia › Prywatność i ochrona › Tryb dewelopera, a potem uruchom je ponownie."
 
 device_this_mac = "Ten Mac"

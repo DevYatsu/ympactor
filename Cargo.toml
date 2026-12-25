@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
-    "apps/plumeimpactor",
+    "apps/ympactor",
     "apps/plumesign", 
     "3rdparty/decompress",
     "3rdparty/omnisette",
@@ -10,7 +10,7 @@ members = [
     "crates/plume_store",
     "crates/plume_utils",
 ]
-default-members = ["apps/plumeimpactor"]
+default-members = ["apps/ympactor"]
 
 [workspace.package]
 edition = "2024"

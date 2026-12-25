@@ -36,7 +36,7 @@ jobs:
         run: cargo check --bins --workspace --locked
 
       # omnisette's tests need Apple's libraries and network access, and plume_gestalt
-      # only builds on macOS, where plumeimpactor pulls it in.
+      # only builds on macOS, where ympactor pulls it in.
       - name: Test
         run: cargo test --workspace --exclude omnisette --exclude plume_gestalt --locked
 
@@ -53,7 +53,7 @@ jobs:
         run: |
           mkdir dist\nsis
           copy package\windows\* dist\nsis\
-          copy $env:SystemRoot\System32\where.exe dist\nsis\plumeimpactor.exe
+          copy $env:SystemRoot\System32\where.exe dist\nsis\ympactor.exe
           copy $env:SystemRoot\System32\where.exe dist\nsis\plumesign.exe
           makensis /WX /DAPPVERSION=1.0.0 dist\nsis\installer.nsi
 

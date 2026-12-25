@@ -6,7 +6,7 @@ Name=Plume Ympactor
 Comment=Feature rich iOS sideloading application
 Categories=Utility;
 
-Icon=dev.khcrysalis.PlumeImpactor
-Exec=plumeimpactor
+Icon=dev.yatsu.Ympactor
+Exec=ympactor
 Terminal=false
-StartupWMClass=dev.khcrysalis.PlumeImpactor
+StartupWMClass=dev.yatsu.Ympactor

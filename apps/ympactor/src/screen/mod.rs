@@ -34,7 +34,7 @@ use rust_i18n::t;
 
 use self::settings::UpdateStatus;
 use crate::subscriptions;
-use crate::tray::ImpactorTray;
+use crate::tray::YmpactorTray;
 use crate::{appearance, defaults};
 
 // On macOS the titlebar is transparent and the traffic lights float over the
@@ -63,7 +63,7 @@ pub fn set_refresh_daemon_devices(devices: crate::refresh::ConnectedDevices) {
 #[allow(dead_code)]
 pub enum Message {
     // Navigation
-    NavigateToScreen(ImpactorScreenType),
+    NavigateToScreen(YmpactorScreenType),
     NextScreen,
     PreviousScreen,
     TabPressed {
@@ -205,8 +205,8 @@ pub enum PendingConfirm {
     },
 }
 
-pub struct Impactor {
-    current_screen: ImpactorScreen,
+pub struct Ympactor {
+    current_screen: YmpactorScreen,
     installer_screen: Option<package::PackageScreen>,
     /// The progress screen of an install that keeps running while another screen is shown.
     background_install: Option<progress::ProgressScreen>,
@@ -216,7 +216,7 @@ pub struct Impactor {
     selected_device: Option<Device>,
     /// UDIDs of the devices whose Developer Mode is off.
     developer_mode_off: HashSet<String>,
-    tray: Option<ImpactorTray>,
+    tray: Option<YmpactorTray>,
     main_window: Option<window::Id>,
     account_store: Option<AccountStore>,
     login_sheet: Option<login::LoginForm>,
@@ -233,7 +233,7 @@ pub struct Impactor {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum ImpactorScreenType {
+pub enum YmpactorScreenType {
     Main,
     Apps,
     Utilities,
@@ -242,11 +242,11 @@ pub enum ImpactorScreenType {
     Progress,
 }
 
-enum ImpactorScreen {
+enum YmpactorScreen {
     Main(general::GeneralScreen),
     Apps(apps::AppsScreen),
     Sources(sources::SourcesScreen),
-    /// Shows `Impactor::queue`, which outlives the screen while it installs.
+    /// Shows `Ympactor::queue`, which outlives the screen while it installs.
     Queue,
     Utilities(utilties::UtilitiesScreen),
     Settings(settings::SettingsScreen),
@@ -276,9 +276,9 @@ fn check_developer_mode(device: &Device) -> Task<Message> {
     )
 }
 
-impl Impactor {
+impl Ympactor {
     pub fn new() -> (Self, Task<Message>) {
-        let mut tray = ImpactorTray::new();
+        let mut tray = YmpactorTray::new();
         let store = Self::init_account_store_sync();
         tray.update_refresh_apps(&store);
         let selected_locale = store.locale().map(str::to_string);
@@ -297,9 +297,16 @@ impl Impactor {
         crate::macos_app::reset_activation_state();
 
         let current_screen = if needs_onboarding {
-            ImpactorScreen::Onboarding(onboarding::OnboardingScreen::new())
+            YmpactorScreen::Onboarding(onboarding::OnboardingScreen::new())
         } else {
-            ImpactorScreen::Main(general::GeneralScreen::new())
+            YmpactorScreen::Main(general::GeneralScreen::new())
+        };
+        // Signed in with a version that did not save the known devices.
+        let find_devices = match store.selected_account() {
+            Some(account) if crate::wifi::knows_no_device() && !account.team_id().is_empty() => {
+                crate::wifi::remember_team_devices(account.clone(), vec![account.team_id().clone()])
+            }
+            _ => Task::none(),
         };
 
         (
@@ -331,6 +338,7 @@ impl Impactor {
                 open_task,
                 iced::system::theme().map(Message::SystemThemeChanged),
                 Self::check_for_updates(false),
+                find_devices,
                 Task::done(Message::OpenFiles(crate::startup::files_from_args())),
             ]),
         )
@@ -449,7 +457,7 @@ impl Impactor {
 
     fn forward_to_onboarding(&mut self, msg: onboarding::Message) -> Task<Message> {
         match &mut self.current_screen {
-            ImpactorScreen::Onboarding(screen) => screen.update(msg).map(Message::OnboardingScreen),
+            YmpactorScreen::Onboarding(screen) => screen.update(msg).map(Message::OnboardingScreen),
             _ => Task::none(),
         }
     }
@@ -532,7 +540,7 @@ impl Impactor {
 
     fn install_activity(&self) -> Option<components::Activity> {
         let install = match &self.current_screen {
-            ImpactorScreen::Progress(progress) => Some(progress),
+            YmpactorScreen::Progress(progress) => Some(progress),
             _ => self.background_install.as_ref(),
         };
         if let Some(install) = install.filter(|install| install.is_installing) {
@@ -645,7 +653,7 @@ impl Impactor {
                             // Sending blocks on some platforms.
                             std::thread::spawn(move || {
                                 notify_rust::Notification::new()
-                                    .summary(crate::APP_DISPLAY_NAME)
+                                    .summary(crate::APP_NAME)
                                     .body(&message)
                                     .show()
                                     .ok();
@@ -712,12 +720,12 @@ impl Impactor {
                     .find(|(label, _)| *label == value)
                     .map(|(_, device)| device.clone());
 
-                if let ImpactorScreen::Utilities(_) = self.current_screen {
+                if let YmpactorScreen::Utilities(_) = self.current_screen {
                     let rppairing_enabled = match &self.current_screen {
-                        ImpactorScreen::Utilities(screen) => screen.rppairing_enabled,
+                        YmpactorScreen::Utilities(screen) => screen.rppairing_enabled,
                         _ => false,
                     };
-                    self.current_screen = ImpactorScreen::Utilities(
+                    self.current_screen = YmpactorScreen::Utilities(
                         utilties::UtilitiesScreen::new(self.selected_device.clone()),
                     );
                     return Task::done(Message::UtilitiesScreen(utilties::Message::RefreshApps(
@@ -750,12 +758,12 @@ impl Impactor {
 
                 self.sync_daemon_device(&device.udid);
 
-                if let ImpactorScreen::Utilities(_) = self.current_screen {
+                if let YmpactorScreen::Utilities(_) = self.current_screen {
                     let rppairing_enabled = match &self.current_screen {
-                        ImpactorScreen::Utilities(screen) => screen.rppairing_enabled,
+                        YmpactorScreen::Utilities(screen) => screen.rppairing_enabled,
                         _ => false,
                     };
-                    self.current_screen = ImpactorScreen::Utilities(
+                    self.current_screen = YmpactorScreen::Utilities(
                         utilties::UtilitiesScreen::new(self.selected_device.clone()),
                     );
                     return Task::batch([
@@ -785,12 +793,12 @@ impl Impactor {
                     self.sync_daemon_device(&udid);
                 }
 
-                if let ImpactorScreen::Utilities(_) = self.current_screen {
+                if let YmpactorScreen::Utilities(_) = self.current_screen {
                     let rppairing_enabled = match &self.current_screen {
-                        ImpactorScreen::Utilities(screen) => screen.rppairing_enabled,
+                        YmpactorScreen::Utilities(screen) => screen.rppairing_enabled,
                         _ => false,
                     };
-                    self.current_screen = ImpactorScreen::Utilities(
+                    self.current_screen = YmpactorScreen::Utilities(
                         utilties::UtilitiesScreen::new(self.selected_device.clone()),
                     );
                     return Task::done(Message::UtilitiesScreen(utilties::Message::RefreshApps(
@@ -801,14 +809,14 @@ impl Impactor {
                 Task::none()
             }
             Message::NavigateToScreen(screen_type) => {
-                if matches!(self.current_screen, ImpactorScreen::Onboarding(_)) {
+                if matches!(self.current_screen, YmpactorScreen::Onboarding(_)) {
                     return Task::none();
                 }
                 self.navigate_to_screen(screen_type.clone());
 
-                if screen_type == ImpactorScreenType::Utilities {
+                if screen_type == YmpactorScreenType::Utilities {
                     let rppairing_enabled = match &self.current_screen {
-                        ImpactorScreen::Utilities(screen) => screen.rppairing_enabled,
+                        YmpactorScreen::Utilities(screen) => screen.rppairing_enabled,
                         _ => false,
                     };
                     return Task::done(Message::UtilitiesScreen(utilties::Message::RefreshApps(
@@ -816,7 +824,7 @@ impl Impactor {
                     )));
                 }
 
-                if screen_type == ImpactorScreenType::Settings
+                if screen_type == YmpactorScreenType::Settings
                     && let Some(email) = self
                         .account_store
                         .as_ref()
@@ -840,47 +848,47 @@ impl Impactor {
             }
             Message::NextScreen => {
                 let next_screen = match self.current_screen {
-                    ImpactorScreen::Main(_) => ImpactorScreenType::Installer,
-                    ImpactorScreen::Apps(_) => return Task::none(),
-                    ImpactorScreen::Sources(_) | ImpactorScreen::Queue => return Task::none(),
-                    ImpactorScreen::Utilities(_) => return Task::none(),
-                    ImpactorScreen::Installer(_) => ImpactorScreenType::Progress,
-                    ImpactorScreen::Settings(_) => return Task::none(),
-                    ImpactorScreen::Progress(_) => return Task::none(),
-                    ImpactorScreen::Onboarding(_) => return Task::none(),
+                    YmpactorScreen::Main(_) => YmpactorScreenType::Installer,
+                    YmpactorScreen::Apps(_) => return Task::none(),
+                    YmpactorScreen::Sources(_) | YmpactorScreen::Queue => return Task::none(),
+                    YmpactorScreen::Utilities(_) => return Task::none(),
+                    YmpactorScreen::Installer(_) => YmpactorScreenType::Progress,
+                    YmpactorScreen::Settings(_) => return Task::none(),
+                    YmpactorScreen::Progress(_) => return Task::none(),
+                    YmpactorScreen::Onboarding(_) => return Task::none(),
                 };
 
                 self.navigate_to_screen(next_screen);
                 Task::none()
             }
             Message::PreviousScreen => match &self.current_screen {
-                ImpactorScreen::Main(_) | ImpactorScreen::Queue => Task::none(),
-                ImpactorScreen::Apps(_) | ImpactorScreen::Sources(_) => {
-                    self.navigate_to_screen(ImpactorScreenType::Main);
+                YmpactorScreen::Main(_) | YmpactorScreen::Queue => Task::none(),
+                YmpactorScreen::Apps(_) | YmpactorScreen::Sources(_) => {
+                    self.navigate_to_screen(YmpactorScreenType::Main);
                     Task::none()
                 }
-                ImpactorScreen::Utilities(_) => {
-                    self.navigate_to_screen(ImpactorScreenType::Main);
+                YmpactorScreen::Utilities(_) => {
+                    self.navigate_to_screen(YmpactorScreenType::Main);
                     Task::none()
                 }
-                ImpactorScreen::Installer(_) => {
-                    self.navigate_to_screen(ImpactorScreenType::Main);
+                YmpactorScreen::Installer(_) => {
+                    self.navigate_to_screen(YmpactorScreenType::Main);
                     Task::none()
                 }
-                ImpactorScreen::Progress(p) if p.is_installing => Task::none(),
-                ImpactorScreen::Progress(_) => {
+                YmpactorScreen::Progress(p) if p.is_installing => Task::none(),
+                YmpactorScreen::Progress(_) => {
                     if let Some(installer) = self.installer_screen.take() {
-                        self.current_screen = ImpactorScreen::Installer(installer);
+                        self.current_screen = YmpactorScreen::Installer(installer);
                     } else {
-                        self.navigate_to_screen(ImpactorScreenType::Main);
+                        self.navigate_to_screen(YmpactorScreenType::Main);
                     }
                     Task::none()
                 }
-                ImpactorScreen::Settings(_) => {
-                    self.navigate_to_screen(ImpactorScreenType::Main);
+                YmpactorScreen::Settings(_) => {
+                    self.navigate_to_screen(YmpactorScreenType::Main);
                     Task::none()
                 }
-                ImpactorScreen::Onboarding(_) => Task::none(),
+                YmpactorScreen::Onboarding(_) => Task::none(),
             },
             Message::TrayIconClicked => Task::done(Message::ShowWindow),
             Message::TrayMenuClicked(id) => {
@@ -999,9 +1007,9 @@ impl Impactor {
                         self.login_sheet = None;
                         self.ensure_selected_account();
 
-                        if let ImpactorScreen::Settings(_) = self.current_screen {
+                        if let YmpactorScreen::Settings(_) = self.current_screen {
                             self.current_screen =
-                                ImpactorScreen::Settings(settings::SettingsScreen::new());
+                                YmpactorScreen::Settings(settings::SettingsScreen::new());
                         }
 
                         let mut tasks = vec![Task::done(Message::ShowBanner(
@@ -1032,7 +1040,7 @@ impl Impactor {
                 }
             }
             Message::OnboardingScreen(msg) => {
-                if !matches!(self.current_screen, ImpactorScreen::Onboarding(_)) {
+                if !matches!(self.current_screen, YmpactorScreen::Onboarding(_)) {
                     return Task::none();
                 }
 
@@ -1149,7 +1157,7 @@ impl Impactor {
                     }
                     onboarding::Message::Finish => {
                         self.account_store = Some(Self::init_account_store_sync());
-                        self.navigate_to_screen(ImpactorScreenType::Main);
+                        self.navigate_to_screen(YmpactorScreenType::Main);
                         Task::done(Message::ShowBanner(components::Banner::success(
                             t!("onboarding_done").to_string(),
                         )))
@@ -1206,16 +1214,16 @@ impl Impactor {
                     self.pending_installation = false;
                     return Task::none();
                 }
-                if matches!(self.current_screen, ImpactorScreen::Onboarding(_)) {
+                if matches!(self.current_screen, YmpactorScreen::Onboarding(_)) {
                     return Task::none();
                 }
                 if matches!(
                     self.current_screen,
-                    ImpactorScreen::Settings(_)
-                        | ImpactorScreen::Apps(_)
-                        | ImpactorScreen::Sources(_)
-                        | ImpactorScreen::Utilities(_)
-                        | ImpactorScreen::Installer(_)
+                    YmpactorScreen::Settings(_)
+                        | YmpactorScreen::Apps(_)
+                        | YmpactorScreen::Sources(_)
+                        | YmpactorScreen::Utilities(_)
+                        | YmpactorScreen::Installer(_)
                 ) {
                     return Task::done(Message::PreviousScreen);
                 }
@@ -1223,7 +1231,7 @@ impl Impactor {
             }
             Message::ToggleMaximize(id) => window::toggle_maximize(id),
             Message::OpenFiles(files) => {
-                if files.is_empty() || matches!(self.current_screen, ImpactorScreen::Onboarding(_))
+                if files.is_empty() || matches!(self.current_screen, YmpactorScreen::Onboarding(_))
                 {
                     return Task::none();
                 }
@@ -1234,8 +1242,8 @@ impl Impactor {
                 }
                 self.discard_finished_queue();
                 // A new main screen would lose the files that are already loading.
-                if !matches!(self.current_screen, ImpactorScreen::Main(_)) {
-                    self.navigate_to_screen(ImpactorScreenType::Main);
+                if !matches!(self.current_screen, YmpactorScreen::Main(_)) {
+                    self.navigate_to_screen(YmpactorScreenType::Main);
                 }
                 if self.queue.is_some() {
                     return Task::done(Message::QueueScreen(queue::Message::FilesPicked(files)));
@@ -1243,25 +1251,25 @@ impl Impactor {
                 Task::done(Message::MainScreen(general::Message::FilesDropped(files)))
             }
             Message::OpenFileShortcut => {
-                if matches!(self.current_screen, ImpactorScreen::Onboarding(_)) {
+                if matches!(self.current_screen, YmpactorScreen::Onboarding(_)) {
                     return Task::none();
                 }
                 if self.install_running() {
-                    self.navigate_to_screen(ImpactorScreenType::Main);
+                    self.navigate_to_screen(YmpactorScreenType::Main);
                     return Task::none();
                 }
                 self.discard_finished_queue();
                 if self.queue.is_some() {
-                    self.navigate_to_screen(ImpactorScreenType::Main);
+                    self.navigate_to_screen(YmpactorScreenType::Main);
                     return Task::done(Message::QueueScreen(queue::Message::AddFiles));
                 }
                 // Route through a fresh main screen so the picked file starts the
                 // install flow, exactly like the drop zone's button does.
-                self.navigate_to_screen(ImpactorScreenType::Main);
+                self.navigate_to_screen(YmpactorScreenType::Main);
                 Task::done(Message::MainScreen(general::Message::OpenFileDialog))
             }
             Message::MainScreen(msg) => {
-                if let ImpactorScreen::Main(ref mut screen) = self.current_screen {
+                if let YmpactorScreen::Main(ref mut screen) = self.current_screen {
                     let task = screen.update(msg.clone()).map(Message::MainScreen);
 
                     if let general::Message::NavigateToInstaller(package) = msg {
@@ -1271,14 +1279,14 @@ impl Impactor {
                     } else if let general::Message::OpenSources = msg {
                         let urls = Self::init_account_store_sync().sources().to_vec();
                         let (screen, task) = sources::SourcesScreen::new(&urls);
-                        self.current_screen = ImpactorScreen::Sources(screen);
+                        self.current_screen = YmpactorScreen::Sources(screen);
                         return task.map(Message::SourcesScreen);
                     } else if let general::Message::NavigateToUtilities = msg {
                         let rppairing_enabled = match &self.current_screen {
-                            ImpactorScreen::Utilities(screen) => screen.rppairing_enabled,
+                            YmpactorScreen::Utilities(screen) => screen.rppairing_enabled,
                             _ => false,
                         };
-                        self.current_screen = ImpactorScreen::Utilities(
+                        self.current_screen = YmpactorScreen::Utilities(
                             utilties::UtilitiesScreen::new(self.selected_device.clone()),
                         );
                         return Task::done(Message::UtilitiesScreen(
@@ -1318,7 +1326,7 @@ impl Impactor {
                     queue::Message::Edit(index) => {
                         if let Some(mut item) = queue.take_for_editing(index) {
                             item.in_queue = true;
-                            self.current_screen = ImpactorScreen::Installer(item);
+                            self.current_screen = YmpactorScreen::Installer(item);
                         }
                         Task::none()
                     }
@@ -1334,7 +1342,7 @@ impl Impactor {
                             for item in self.queue.take().into_iter().flat_map(|q| q.into_items()) {
                                 Self::cleanup_package_stage(&item);
                             }
-                            self.navigate_to_screen(ImpactorScreenType::Main);
+                            self.navigate_to_screen(YmpactorScreenType::Main);
                         }
                         Task::none()
                     }
@@ -1356,7 +1364,7 @@ impl Impactor {
                 }
             }
             Message::SourcesScreen(msg) => {
-                let ImpactorScreen::Sources(ref mut screen) = self.current_screen else {
+                let YmpactorScreen::Sources(ref mut screen) = self.current_screen else {
                     if let sources::Message::PackageReady(package)
                     | sources::Message::Downloaded(Ok(package)) = msg
                     {
@@ -1390,14 +1398,14 @@ impl Impactor {
                 }
             }
             Message::AppsScreen(msg) => {
-                if !matches!(self.current_screen, ImpactorScreen::Apps(_)) {
+                if !matches!(self.current_screen, YmpactorScreen::Apps(_)) {
                     return Task::none();
                 }
                 match msg {
                     apps::Message::Tick => {
                         // The daemon may have updated accounts.json on disk; reload.
                         self.account_store = Some(Self::init_account_store_sync());
-                        if let ImpactorScreen::Apps(ref mut screen) = self.current_screen {
+                        if let YmpactorScreen::Apps(ref mut screen) = self.current_screen {
                             let _ = screen.update(msg);
                             screen.refresh_icons(self.account_store.as_ref());
                         }
@@ -1439,10 +1447,10 @@ impl Impactor {
                         }
                     }
                     apps::Message::NavigateToInstall => {
-                        Task::done(Message::NavigateToScreen(ImpactorScreenType::Main))
+                        Task::done(Message::NavigateToScreen(YmpactorScreenType::Main))
                     }
                     other => {
-                        if let ImpactorScreen::Apps(ref mut screen) = self.current_screen {
+                        if let YmpactorScreen::Apps(ref mut screen) = self.current_screen {
                             screen.update(other).map(Message::AppsScreen)
                         } else {
                             Task::none()
@@ -1464,7 +1472,7 @@ impl Impactor {
                     ),
                 };
                 let reload = match &mut self.current_screen {
-                    ImpactorScreen::Utilities(screen) => {
+                    YmpactorScreen::Utilities(screen) => {
                         screen.load_all_apps().map(Message::UtilitiesScreen)
                     }
                     _ => Task::none(),
@@ -1476,14 +1484,14 @@ impl Impactor {
                 ])
             }
             Message::UtilitiesScreen(msg) => {
-                if let ImpactorScreen::Utilities(ref mut screen) = self.current_screen {
+                if let YmpactorScreen::Utilities(ref mut screen) = self.current_screen {
                     screen.update(msg).map(Message::UtilitiesScreen)
                 } else {
                     Task::none()
                 }
             }
             Message::SettingsScreen(msg) => {
-                if let ImpactorScreen::Settings(ref mut screen) = self.current_screen {
+                if let YmpactorScreen::Settings(ref mut screen) = self.current_screen {
                     match msg {
                         settings::Message::ShowLogin => {
                             self.login_sheet = Some(login::LoginForm::new());
@@ -1644,13 +1652,13 @@ impl Impactor {
                 }
             }
             Message::InstallerScreen(msg) => {
-                if let ImpactorScreen::Installer(ref mut screen) = self.current_screen {
+                if let YmpactorScreen::Installer(ref mut screen) = self.current_screen {
                     match msg {
                         package::Message::Back | package::Message::RequestInstallation
                             if screen.in_queue =>
                         {
                             self.finish_queue_edit();
-                            self.current_screen = ImpactorScreen::Queue;
+                            self.current_screen = YmpactorScreen::Queue;
                             Task::none()
                         }
                         package::Message::InstallOnSeveral => {
@@ -1661,9 +1669,9 @@ impl Impactor {
                             }
                             let screen = std::mem::replace(
                                 &mut self.current_screen,
-                                ImpactorScreen::Queue,
+                                YmpactorScreen::Queue,
                             );
-                            if let ImpactorScreen::Installer(item) = screen {
+                            if let YmpactorScreen::Installer(item) = screen {
                                 self.add_to_queue(vec![item], Vec::new());
                             }
                             Task::none()
@@ -1695,14 +1703,14 @@ impl Impactor {
                 }
             }
             Message::ProgressScreen(msg) => {
-                if let ImpactorScreen::Progress(ref mut screen) = self.current_screen {
+                if let YmpactorScreen::Progress(ref mut screen) = self.current_screen {
                     match msg {
                         progress::Message::Back => Task::done(Message::PreviousScreen),
                         progress::Message::Retry => {
                             if let Some(installer) = self.installer_screen.take() {
-                                self.current_screen = ImpactorScreen::Installer(installer);
+                                self.current_screen = YmpactorScreen::Installer(installer);
                             } else {
-                                self.navigate_to_screen(ImpactorScreenType::Main);
+                                self.navigate_to_screen(YmpactorScreenType::Main);
                                 return Task::none();
                             }
                             Task::done(Message::InstallerScreen(
@@ -1711,9 +1719,9 @@ impl Impactor {
                         }
                         progress::Message::SignInAgain => {
                             if let Some(installer) = self.installer_screen.take() {
-                                self.current_screen = ImpactorScreen::Installer(installer);
+                                self.current_screen = YmpactorScreen::Installer(installer);
                             } else {
-                                self.navigate_to_screen(ImpactorScreenType::Main);
+                                self.navigate_to_screen(YmpactorScreenType::Main);
                                 return Task::none();
                             }
                             self.pending_installation = true;
@@ -1724,17 +1732,17 @@ impl Impactor {
                             Task::none()
                         }
                         progress::Message::ViewApps => {
-                            Task::done(Message::NavigateToScreen(ImpactorScreenType::Apps))
+                            Task::done(Message::NavigateToScreen(YmpactorScreenType::Apps))
                         }
                         progress::Message::InstallAnother | progress::Message::Done => {
-                            self.navigate_to_screen(ImpactorScreenType::Main);
+                            self.navigate_to_screen(YmpactorScreenType::Main);
                             Task::none()
                         }
                         progress::Message::ExportCancelled => {
                             if let Some(installer) = self.installer_screen.take() {
-                                self.current_screen = ImpactorScreen::Installer(installer);
+                                self.current_screen = YmpactorScreen::Installer(installer);
                             } else {
-                                self.navigate_to_screen(ImpactorScreenType::Main);
+                                self.navigate_to_screen(YmpactorScreenType::Main);
                             }
                             Task::done(Message::ShowBanner(components::Banner::info(
                                 t!("progress_export_cancelled").to_string(),
@@ -1846,7 +1854,7 @@ impl Impactor {
                     package.remove_package_stage();
                     return Task::none();
                 };
-                self.navigate_to_screen(ImpactorScreenType::Main);
+                self.navigate_to_screen(YmpactorScreenType::Main);
                 let mut options = SignerOptions::default();
                 package.load_into_signer_options(&mut options);
                 let mut installer = package::PackageScreen::new(Some(package), options);
@@ -1854,7 +1862,7 @@ impl Impactor {
                     installer.restore_options(&saved);
                 }
                 installer.set_update_target(target);
-                self.current_screen = ImpactorScreen::Installer(installer);
+                self.current_screen = YmpactorScreen::Installer(installer);
                 Task::none()
             }
             Message::RefreshAllNow => {
@@ -1908,7 +1916,7 @@ impl Impactor {
                             existing_tray.update_refresh_apps(store);
                         }
                         None => {
-                            let mut new_tray = ImpactorTray::new();
+                            let mut new_tray = YmpactorTray::new();
                             new_tray.update_refresh_apps(store);
                             self.tray = Some(new_tray);
                         }
@@ -1933,7 +1941,7 @@ impl Impactor {
                             self.ensure_selected_account();
                             if self.needs_onboarding() {
                                 self.current_screen =
-                                    ImpactorScreen::Onboarding(onboarding::OnboardingScreen::new());
+                                    YmpactorScreen::Onboarding(onboarding::OnboardingScreen::new());
                             }
                             return Task::done(Message::UpdateTrayMenu);
                         }
@@ -1949,7 +1957,7 @@ impl Impactor {
                             else {
                                 return Task::none();
                             };
-                            if let ImpactorScreen::Settings(screen) = &mut self.current_screen {
+                            if let YmpactorScreen::Settings(screen) = &mut self.current_screen {
                                 screen.assets.loading = true;
                             }
                             return subscriptions::run_in_background(
@@ -2065,14 +2073,14 @@ impl Impactor {
 
         let tray_subscription = subscriptions::tray_subscription();
 
-        let hover_subscription = if let ImpactorScreen::Main(_) = self.current_screen {
+        let hover_subscription = if let YmpactorScreen::Main(_) = self.current_screen {
             subscriptions::file_hover_subscription()
         } else {
             Subscription::none()
         };
 
         let active_progress = match &self.current_screen {
-            ImpactorScreen::Progress(progress) => Some(progress),
+            YmpactorScreen::Progress(progress) => Some(progress),
             _ => self.background_install.as_ref(),
         };
         let progress_subscription = if let Some(progress) = active_progress {
@@ -2114,27 +2122,27 @@ impl Impactor {
                 return None;
             }
             match key.as_ref() {
-                Key::Character("1") => Some(Message::NavigateToScreen(ImpactorScreenType::Main)),
-                Key::Character("2") => Some(Message::NavigateToScreen(ImpactorScreenType::Apps)),
+                Key::Character("1") => Some(Message::NavigateToScreen(YmpactorScreenType::Main)),
+                Key::Character("2") => Some(Message::NavigateToScreen(YmpactorScreenType::Apps)),
                 Key::Character("3") => {
-                    Some(Message::NavigateToScreen(ImpactorScreenType::Utilities))
+                    Some(Message::NavigateToScreen(YmpactorScreenType::Utilities))
                 }
                 Key::Character("4") => {
-                    Some(Message::NavigateToScreen(ImpactorScreenType::Settings))
+                    Some(Message::NavigateToScreen(YmpactorScreenType::Settings))
                 }
                 Key::Character("o") | Key::Character("O") => Some(Message::OpenFileShortcut),
                 Key::Character(",") => {
-                    Some(Message::NavigateToScreen(ImpactorScreenType::Settings))
+                    Some(Message::NavigateToScreen(YmpactorScreenType::Settings))
                 }
                 _ => None,
             }
         });
 
         let frame_subscription = match &self.current_screen {
-            ImpactorScreen::Progress(progress) if progress.is_moving() => {
+            YmpactorScreen::Progress(progress) if progress.is_moving() => {
                 window::frames().map(|_| Message::ProgressScreen(progress::Message::Frame))
             }
-            ImpactorScreen::Onboarding(onboarding) if onboarding.is_moving() => window::frames()
+            YmpactorScreen::Onboarding(onboarding) if onboarding.is_moving() => window::frames()
                 .map(|now| Message::OnboardingScreen(onboarding::Message::Frame(now))),
             _ => Subscription::none(),
         };
@@ -2178,7 +2186,7 @@ impl Impactor {
 
     pub fn view(&self, window_id: window::Id) -> Element<'_, Message> {
         let base: Element<'_, Message> =
-            if matches!(self.current_screen, ImpactorScreen::Onboarding(_)) {
+            if matches!(self.current_screen, YmpactorScreen::Onboarding(_)) {
                 // Onboarding keeps its full-window layout without the sidebar; the
                 // spacer keeps its content below the macOS traffic lights.
                 let screen_content = self.view_current_screen();
@@ -2198,7 +2206,7 @@ impl Impactor {
                 // over the sidebar. The install pages have their own progress bar.
                 let shows_install = matches!(
                     self.current_screen,
-                    ImpactorScreen::Progress(_) | ImpactorScreen::Queue
+                    YmpactorScreen::Progress(_) | YmpactorScreen::Queue
                 );
                 let install = self.install_activity().filter(|_| !shows_install);
                 let mut content = column![];
@@ -2265,7 +2273,7 @@ impl Impactor {
 
     fn view_current_screen(&self) -> Element<'_, Message> {
         match &self.current_screen {
-            ImpactorScreen::Main(screen) => {
+            YmpactorScreen::Main(screen) => {
                 let device_name = self.selected_device.as_ref().map(|d| d.name.clone());
                 let is_developer_mode_off = self
                     .selected_device
@@ -2280,9 +2288,9 @@ impl Impactor {
                     .view(device_name, is_developer_mode_off, account_email)
                     .map(Message::MainScreen)
             }
-            ImpactorScreen::Utilities(screen) => screen.view().map(Message::UtilitiesScreen),
-            ImpactorScreen::Sources(screen) => screen.view().map(Message::SourcesScreen),
-            ImpactorScreen::Queue => match &self.queue {
+            YmpactorScreen::Utilities(screen) => screen.view().map(Message::UtilitiesScreen),
+            YmpactorScreen::Sources(screen) => screen.view().map(Message::SourcesScreen),
+            YmpactorScreen::Queue => match &self.queue {
                 Some(queue) => {
                     let devices = self.connected_devices();
                     let labels = plume_utils::device_labels(&devices.iter().collect::<Vec<_>>());
@@ -2293,7 +2301,7 @@ impl Impactor {
                 }
                 None => column![].into(),
             },
-            ImpactorScreen::Apps(screen) => {
+            YmpactorScreen::Apps(screen) => {
                 let connected_udids: Vec<String> =
                     self.devices.iter().map(|d| d.udid.clone()).collect();
                 screen
@@ -2304,7 +2312,7 @@ impl Impactor {
                     )
                     .map(Message::AppsScreen)
             }
-            ImpactorScreen::Settings(screen) => screen
+            YmpactorScreen::Settings(screen) => screen
                 .view(
                     &self.account_store,
                     &self.selected_locale,
@@ -2312,7 +2320,7 @@ impl Impactor {
                     &self.updates,
                 )
                 .map(Message::SettingsScreen),
-            ImpactorScreen::Installer(screen) => {
+            YmpactorScreen::Installer(screen) => {
                 let device = self.installer_device(screen);
                 screen
                     .view(
@@ -2322,15 +2330,15 @@ impl Impactor {
                     )
                     .map(Message::InstallerScreen)
             }
-            ImpactorScreen::Progress(screen) => screen.view().map(Message::ProgressScreen),
-            ImpactorScreen::Onboarding(screen) => screen
+            YmpactorScreen::Progress(screen) => screen.view().map(Message::ProgressScreen),
+            YmpactorScreen::Onboarding(screen) => screen
                 .view(self.selected_device.as_ref())
                 .map(Message::OnboardingScreen),
         }
     }
 
     fn view_sidebar(&self) -> Element<'_, Message> {
-        let nav_msg = |screen: ImpactorScreenType| Some(Message::NavigateToScreen(screen));
+        let nav_msg = |screen: YmpactorScreenType| Some(Message::NavigateToScreen(screen));
 
         let running_percent = match (&self.background_install, &self.queue) {
             (Some(p), _) if p.is_installing => Some(p.percent()),
@@ -2348,15 +2356,15 @@ impl Impactor {
         // The install flow (installer and progress screens) counts as "Install".
         let install_selected = matches!(
             self.current_screen,
-            ImpactorScreen::Main(_)
-                | ImpactorScreen::Sources(_)
-                | ImpactorScreen::Queue
-                | ImpactorScreen::Installer(_)
-                | ImpactorScreen::Progress(_)
+            YmpactorScreen::Main(_)
+                | YmpactorScreen::Sources(_)
+                | YmpactorScreen::Queue
+                | YmpactorScreen::Installer(_)
+                | YmpactorScreen::Progress(_)
         );
-        let apps_selected = matches!(self.current_screen, ImpactorScreen::Apps(_));
-        let devices_selected = matches!(self.current_screen, ImpactorScreen::Utilities(_));
-        let settings_selected = matches!(self.current_screen, ImpactorScreen::Settings(_));
+        let apps_selected = matches!(self.current_screen, YmpactorScreen::Apps(_));
+        let devices_selected = matches!(self.current_screen, YmpactorScreen::Utilities(_));
+        let settings_selected = matches!(self.current_screen, YmpactorScreen::Settings(_));
 
         let nav = column![
             components::nav_item(
@@ -2364,7 +2372,7 @@ impl Impactor {
                 install_label,
                 install_selected,
                 None,
-                nav_msg(ImpactorScreenType::Main),
+                nav_msg(YmpactorScreenType::Main),
             ),
             components::nav_item(
                 appearance::STAR,
@@ -2374,14 +2382,14 @@ impl Impactor {
                     let count = apps::attention_count(store, chrono::Utc::now());
                     if count > 0 { Some(count) } else { None }
                 }),
-                nav_msg(ImpactorScreenType::Apps),
+                nav_msg(YmpactorScreenType::Apps),
             ),
             components::nav_item(
                 appearance::WRENCH,
                 t!("nav_device_tools").to_string(),
                 devices_selected,
                 None,
-                nav_msg(ImpactorScreenType::Utilities),
+                nav_msg(YmpactorScreenType::Utilities),
             ),
             components::nav_item(
                 appearance::GEAR,
@@ -2392,7 +2400,7 @@ impl Impactor {
                     UpdateStatus::Available(_) | UpdateStatus::Ready(_)
                 )
                 .then_some(1),
-                nav_msg(ImpactorScreenType::Settings),
+                nav_msg(YmpactorScreenType::Settings),
             ),
         ]
         .spacing(appearance::SPACE_XS);
@@ -2560,34 +2568,34 @@ impl Impactor {
         }
     }
 
-    fn navigate_to_screen(&mut self, screen_type: ImpactorScreenType) {
+    fn navigate_to_screen(&mut self, screen_type: YmpactorScreenType) {
         self.finish_queue_edit();
-        if let ImpactorScreen::Main(screen) = &mut self.current_screen {
+        if let YmpactorScreen::Main(screen) = &mut self.current_screen {
             screen.loaded.drain(..).for_each(|p| p.remove_package_stage());
         }
         let leaving_flow = matches!(
             screen_type,
-            ImpactorScreenType::Apps | ImpactorScreenType::Utilities | ImpactorScreenType::Settings
+            YmpactorScreenType::Apps | YmpactorScreenType::Utilities | YmpactorScreenType::Settings
         );
         if leaving_flow
-            && matches!(&self.current_screen, ImpactorScreen::Progress(p) if p.is_installing)
+            && matches!(&self.current_screen, YmpactorScreen::Progress(p) if p.is_installing)
         {
             let placeholder =
-                ImpactorScreen::Apps(apps::AppsScreen::new(self.account_store.as_ref()));
-            if let ImpactorScreen::Progress(p) =
+                YmpactorScreen::Apps(apps::AppsScreen::new(self.account_store.as_ref()));
+            if let YmpactorScreen::Progress(p) =
                 std::mem::replace(&mut self.current_screen, placeholder)
             {
                 self.background_install = Some(p);
             }
         }
 
-        if screen_type == ImpactorScreenType::Main {
+        if screen_type == YmpactorScreenType::Main {
             // Already looking at the running install: nothing to do.
-            if matches!(&self.current_screen, ImpactorScreen::Progress(p) if p.is_installing) {
+            if matches!(&self.current_screen, YmpactorScreen::Progress(p) if p.is_installing) {
                 return;
             }
             if let Some(p) = self.background_install.take() {
-                self.current_screen = ImpactorScreen::Progress(p);
+                self.current_screen = YmpactorScreen::Progress(p);
                 return;
             }
         }
@@ -2597,13 +2605,13 @@ impl Impactor {
         if self.background_install.is_none()
             && matches!(
                 screen_type,
-                ImpactorScreenType::Main
-                    | ImpactorScreenType::Apps
-                    | ImpactorScreenType::Utilities
-                    | ImpactorScreenType::Settings
+                YmpactorScreenType::Main
+                    | YmpactorScreenType::Apps
+                    | YmpactorScreenType::Utilities
+                    | YmpactorScreenType::Settings
             )
         {
-            if let ImpactorScreen::Installer(installer) = &self.current_screen {
+            if let YmpactorScreen::Installer(installer) = &self.current_screen {
                 Self::cleanup_package_stage(installer);
             }
             if let Some(installer) = self.installer_screen.take() {
@@ -2612,31 +2620,31 @@ impl Impactor {
         }
 
         match screen_type {
-            ImpactorScreenType::Main if self.queue.is_some() => {
-                self.current_screen = ImpactorScreen::Queue;
+            YmpactorScreenType::Main if self.queue.is_some() => {
+                self.current_screen = YmpactorScreen::Queue;
             }
-            ImpactorScreenType::Main => {
-                self.current_screen = ImpactorScreen::Main(general::GeneralScreen::new());
+            YmpactorScreenType::Main => {
+                self.current_screen = YmpactorScreen::Main(general::GeneralScreen::new());
             }
-            ImpactorScreenType::Apps => {
+            YmpactorScreenType::Apps => {
                 // Reload from disk: the daemon may have updated accounts.json.
                 self.account_store = Some(Self::init_account_store_sync());
                 self.current_screen =
-                    ImpactorScreen::Apps(apps::AppsScreen::new(self.account_store.as_ref()));
+                    YmpactorScreen::Apps(apps::AppsScreen::new(self.account_store.as_ref()));
             }
-            ImpactorScreenType::Utilities => {
-                self.current_screen = ImpactorScreen::Utilities(utilties::UtilitiesScreen::new(
+            YmpactorScreenType::Utilities => {
+                self.current_screen = YmpactorScreen::Utilities(utilties::UtilitiesScreen::new(
                     self.selected_device.clone(),
                 ));
             }
-            ImpactorScreenType::Settings => {
-                self.current_screen = ImpactorScreen::Settings(settings::SettingsScreen::new());
+            YmpactorScreenType::Settings => {
+                self.current_screen = YmpactorScreen::Settings(settings::SettingsScreen::new());
             }
-            ImpactorScreenType::Progress => {
+            YmpactorScreenType::Progress => {
                 // Progress screen is normally created by start_installation_task with a
                 // proper context. This path is only reachable via the unused NextScreen
                 // message, so use a placeholder context.
-                self.current_screen = ImpactorScreen::Progress(progress::ProgressScreen::new(
+                self.current_screen = YmpactorScreen::Progress(progress::ProgressScreen::new(
                     progress::ProgressContext {
                         app_name: String::new(),
                         device_name: None,
@@ -2674,7 +2682,7 @@ impl Impactor {
 
     /// Shows a package's options, starting from those it was last installed with.
     fn open_installer(&mut self, package: plume_utils::Package) {
-        self.current_screen = ImpactorScreen::Installer(Self::package_screen(package));
+        self.current_screen = YmpactorScreen::Installer(Self::package_screen(package));
     }
 
     fn package_screen(package: plume_utils::Package) -> package::PackageScreen {
@@ -2691,7 +2699,7 @@ impl Impactor {
     }
 
     fn install_running(&self) -> bool {
-        matches!(&self.current_screen, ImpactorScreen::Progress(p) if p.is_installing)
+        matches!(&self.current_screen, YmpactorScreen::Progress(p) if p.is_installing)
             || self
                 .background_install
                 .as_ref()
@@ -2716,7 +2724,7 @@ impl Impactor {
     fn open_queue(&mut self, packages: Vec<plume_utils::Package>, errors: Vec<String>) {
         let items = packages.into_iter().map(Self::package_screen).collect();
         self.add_to_queue(items, errors);
-        self.current_screen = ImpactorScreen::Queue;
+        self.current_screen = YmpactorScreen::Queue;
     }
 
     fn add_to_queue(&mut self, items: Vec<package::PackageScreen>, errors: Vec<String>) {
@@ -2745,12 +2753,12 @@ impl Impactor {
 
     /// Returns the app whose options are on screen to the queue it came from.
     fn finish_queue_edit(&mut self) {
-        let is_editing = matches!(&self.current_screen, ImpactorScreen::Installer(i) if i.in_queue);
+        let is_editing = matches!(&self.current_screen, YmpactorScreen::Installer(i) if i.in_queue);
         if !is_editing {
             return;
         }
-        let screen = std::mem::replace(&mut self.current_screen, ImpactorScreen::Queue);
-        if let (ImpactorScreen::Installer(mut item), Some(queue)) = (screen, &mut self.queue) {
+        let screen = std::mem::replace(&mut self.current_screen, YmpactorScreen::Queue);
+        if let (YmpactorScreen::Installer(mut item), Some(queue)) = (screen, &mut self.queue) {
             item.in_queue = false;
             queue.put_back(item);
         }
@@ -2808,7 +2816,7 @@ impl Impactor {
     }
 
     fn start_installation_task(&mut self) -> Task<Message> {
-        if let ImpactorScreen::Installer(installer) = &self.current_screen {
+        if let YmpactorScreen::Installer(installer) = &self.current_screen {
             let Some(package) = installer.selected_package.clone() else {
                 return Task::none();
             };
@@ -2846,9 +2854,9 @@ impl Impactor {
 
             let previous = std::mem::replace(
                 &mut self.current_screen,
-                ImpactorScreen::Progress(progress_screen),
+                YmpactorScreen::Progress(progress_screen),
             );
-            if let ImpactorScreen::Installer(installer) = previous
+            if let YmpactorScreen::Installer(installer) = previous
                 && let Some(stale) = self.installer_screen.replace(installer) {
                     Self::cleanup_package_stage(&stale);
                 }

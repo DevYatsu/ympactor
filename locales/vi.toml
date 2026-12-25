@@ -22,7 +22,7 @@ home_invalid_file = "Không thể mở tệp này: %{reason}"
 home_unsupported_file = "%{name} không phải là tệp .ipa hoặc .tipa"
 home_ready = "Sẵn sàng cài đặt trên %{device}"
 home_signed_in = "Đã đăng nhập với %{email}"
-home_no_device = "Chưa có thiết bị kết nối. Kết nối một thiết bị qua USB để cài đặt, hoặc xuất tệp .ipa thay vào đó."
+home_no_device = "Chưa có thiết bị kết nối. Lần đầu, hãy kết nối qua USB và tin cậy máy tính này. Sau đó, thiết bị cũng hiện qua Wi-Fi. Bạn cũng có thể xuất tệp .ipa."
 developer_mode_needed = "Ứng dụng đã cài sẽ không mở được cho đến khi bật Chế độ nhà phát triển. Trên %{device}: Cài đặt › Quyền riêng tư & Bảo mật › Chế độ nhà phát triển, rồi khởi động lại."
 
 device_this_mac = "Máy Mac này"

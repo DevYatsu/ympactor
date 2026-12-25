@@ -23,7 +23,7 @@ The project is seperated in multiple modules, all serve single or multiple uses 
 
 | Module                        | Description                                                                                                                       |
 | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/plumeimpactor`          | GUI interface for the crates shown below, backend using Iced.                                                                     |
+| `apps/ympactor`               | GUI interface for the crates shown below, backend using Iced.                                                                     |
 | `apps/plumesign`              | Simple CLI interface for signing, using `clap`.                                                                                   |
 | `crates/plume_compression`.   | Handles compression logic, copied and modified from https://github.com/rusty-ferris-club/decompress.                              |
 | `crates/plume_core`.          | Handles all api request used for communicating with Apple developer services, along with providing auth for Apple's grandslam.    |
@@ -41,7 +41,7 @@ You need:
 
 ```sh
 # Building / testing GUI
-cargo run --bin plumeimpactor
+cargo run --bin ympactor
 # Building / texting CLI
 cargo run --bin plumesign -- <args>
 ```

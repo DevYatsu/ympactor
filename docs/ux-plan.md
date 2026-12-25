@@ -1,15 +1,15 @@
-# Impactor UI/UX overhaul plan
+# Ympactor UI/UX overhaul plan
 
-Scope: `apps/plumeimpactor` (iced 0.14 desktop GUI). `plumesign` CLI is out of scope.
+Scope: `apps/ympactor` (iced 0.14 desktop GUI). `plumesign` CLI is out of scope.
 
-Goal: someone who has never sideloaded before can open Impactor, understand what every screen and button does, and get an app onto their iPhone without guessing. An Apple account is required before the app can be used.
+Goal: someone who has never sideloaded before can open Ympactor, understand what every screen and button does, and get an app onto their iPhone without guessing. An Apple account is required before the app can be used.
 
 ---
 
 ## 1. What is wrong today
 
 ### 1.1 No onboarding, and no account up front
-- The app opens straight to a drop zone (`screen/general.rs:82`). Nothing says what Impactor does, that an Apple ID is needed, or that a device must be connected and trusted.
+- The app opens straight to a drop zone (`screen/general.rs:82`). Nothing says what Ympactor does, that an Apple ID is needed, or that a device must be connected and trusted.
 - The account requirement shows up late. After the user picks an IPA, sets options and clicks Install, a separate login window pops up (`screen/mod.rs:748-762`). That OS window can open behind the main one.
 - The login screen's email placeholder is a real person's address, `claration@riseup.net` (`windows/login_window.rs:845`). Users read it as a prefilled value or wonder whose address it is.
 
@@ -69,7 +69,7 @@ Goal: someone who has never sideloaded before can open Impactor, understand what
 ```text
 Launch
   └─ no account stored? ──yes──► Onboarding (blocking)
-  │                               1. Welcome: what Impactor does, why an Apple ID is needed
+  │                               1. Welcome: what Ympactor does, why an Apple ID is needed
   │                               2. Sign in (in-app, not a separate window)
   │                               3. Two-factor code (SMS fallback)
   │                               4. Team picker (skipped automatically if only one team)
@@ -85,7 +85,7 @@ Home ─► Installer (Basic visible, Advanced collapsed) ─► Progress (step 
 ```
 
 Gate rules:
-- In `Impactor::new` (`mod.rs:241`), if `store.selected_account().is_none()`, start on `ImpactorScreen::Onboarding`. Home, Installer and Utilities can't be reached until sign-in succeeds.
+- In `Ympactor::new` (`mod.rs:241`), if `store.selected_account().is_none()`, start on `YmpactorScreen::Onboarding`. Home, Installer and Utilities can't be reached until sign-in succeeds.
 - If the app is launched with "start in tray" and no account exists, open the window anyway. A tray-only app with no account does nothing.
 - Removing the last account in Settings shows a confirmation ("You will be returned to setup") and then goes back to Onboarding.
 - If a stored session has expired, which surfaces at "Ensuring account is valid" (`subscriptions.rs:302`), send the user to an inline re-sign-in sheet and continue the install afterwards, instead of showing a raw error.
@@ -101,23 +101,23 @@ Gate rules:
 3. Move every hard-coded string from 1.5 into `locales/en.toml`. The other 14 locales fall back to `en` (`main.rs:3`), so translation doesn't block this.
 4. Filter `is_mac` devices out of the picker, or show them disabled with a "not supported" suffix.
 
-Done when: `cargo check -p plumeimpactor` passes and switching to a non-English locale leaves no English strings in the paths above (other than fallback keys).
+Done when: `cargo check -p ympactor` passes and switching to a non-English locale leaves no English strings in the paths above (other than fallback keys).
 
 ### Phase 1: Shared UI building blocks (DRY, needed by every later phase)
 Add these to `appearance/` or a new `screen/components.rs`:
 - **`confirm_dialog(title, body, confirm_label, destructive)`**, generalized from `view_certificate_reset_prompt` (`mod.rs:1058`). It becomes the only modal used for destructive actions.
-- **`toast` / inline banner** (success, info, error) with auto-dismiss, stored as `Option<Banner>` on `Impactor`. Replaces silent success and the threaded `rfd` error dialogs.
+- **`toast` / inline banner** (success, info, error) with auto-dismiss, stored as `Option<Banner>` on `Ympactor`. Replaces silent success and the threaded `rfd` error dialogs.
 - **`help(text)`**: a small "?" icon wrapped in `iced::widget::tooltip`, placed next to any label that needs explaining.
 - **`field(label, helper, control)`**: label above, control in the middle, helper text below. Use it for every Installer and Settings input.
 - **`section(title, collapsible)`** for grouping and progressive disclosure.
 - **`LoginForm`**: extract the state, `update` and `view` from `login_window.rs` so they no longer depend on `window::Id`. Onboarding embeds it, and Settings > Add account shows it as an in-app sheet (overlay via `stack!`). The separate OS window is then deleted (KISS: one way to sign in, which also can't hide behind the main window).
 
 ### Phase 2: Onboarding and the account gate
-1. Add `ImpactorScreen::Onboarding(onboarding::OnboardingScreen)` with steps `Welcome → SignIn → TwoFactor → Team → Device`.
+1. Add `YmpactorScreen::Onboarding(onboarding::OnboardingScreen)` with steps `Welcome → SignIn → TwoFactor → Team → Device`.
 2. Welcome copy (new keys in `en.toml`):
-   - "Impactor signs and installs iOS apps onto your iPhone or iPad."
+   - "Ympactor signs and installs iOS apps onto your iPhone or iPad."
    - "It needs an Apple ID. A free account works. Apple uses it to issue a signing certificate. Your password is sent only to Apple."
-   - "Apps signed with a free account expire after 7 days. Impactor can refresh them automatically."
+   - "Apps signed with a free account expire after 7 days. Ympactor can refresh them automatically."
 3. Sign-in step: `LoginForm` with visible labels, a show-password toggle, the error shown under the field it relates to, and a spinner on the primary button.
 4. Team step: fetch teams automatically after sign-in. With one team, select it and skip the step. With several, show radio rows labelled "Personal Team (free)" or the team name.
 5. Device step: live device status with a 3-item checklist (plugged in, unlocked, "Trust This Computer" accepted) and a "Trust now" button that calls `device.pair()`. Offer "Skip for now", since Export doesn't need a device.
@@ -198,7 +198,7 @@ Done when: launching with an empty data dir (`XDG_CONFIG_HOME=$(mktemp -d)`) lan
 
 **Device tools:**
 - A device card with name, UDID (copy button), connection type, and pairing status.
-- "Trust this computer", with the helper text "Creates a pairing so Impactor can talk to the device. Accept the prompt on the iPhone."
+- "Trust this computer", with the helper text "Creates a pairing so Ympactor can talk to the device. Accept the prompt on the iPhone."
 - "Pairing files" section: "Some apps (SideStore, StikDebug, etc.) need a pairing file to connect to the device without a computer." One row per supported app with an "Install pairing file" button and an inline status.
 - Remote pairing toggle with the helper text "Use for iOS 17.4+ apps that connect over Wi-Fi."
 - Empty states: no device (with the Connect checklist from onboarding) and "No supported apps found on this device."
@@ -221,8 +221,8 @@ Done when: launching with an empty data dir (`XDG_CONFIG_HOME=$(mktemp -d)`) lan
 3. **Font.** Keep Hack (monospace) everywhere, or use a proportional UI font for body text and keep Hack for UDIDs and bundle IDs. Recommendation: proportional for body, which reads better at small sizes. This adds one font file to the binary.
 
 ## 5. Verification per phase
-- Compile: `cargo check -p plumeimpactor` and `cargo clippy -p plumeimpactor`.
-- First run: `XDG_CONFIG_HOME=$(mktemp -d) cargo run -p plumeimpactor` must land on onboarding.
+- Compile: `cargo check -p ympactor` and `cargo clippy -p ympactor`.
+- First run: `XDG_CONFIG_HOME=$(mktemp -d) cargo run -p ympactor` must land on onboarding.
 - Manual scripts, each run on every PR that touches the flow:
   1. fresh install, then sign in with 2FA, then install to a device;
   2. no device, then Export;

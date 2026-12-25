@@ -297,7 +297,7 @@ pub fn status_pill<'a, M: 'a>(kind: StatusKind, label: String) -> Element<'a, M>
 }
 
 /// Keeps the text of an empty state in short, centred lines. The scene fits in it.
-const EMPTY_MAX_WIDTH: f32 = 460.0;
+pub const EMPTY_MAX_WIDTH: f32 = 460.0;
 
 /// A centered empty-state block: a drawing, title, muted body, optional action.
 pub fn empty_state<'a, M: 'a>(

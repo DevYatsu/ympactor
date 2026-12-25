@@ -1,4 +1,4 @@
-ID := dev.khcrysalis.PlumeImpactor
+ID := dev.yatsu.Ympactor
 ifeq ($(OS),Windows_NT)
 OS := windows
 # TODO: i don't know how to get this on windows
@@ -46,7 +46,7 @@ macos:
 	@mkdir -p dist
 ifeq ($(and $(BIN1),$(BIN2)),)
 	@cargo build --bins --workspace --$(PROFILE)
-	@cp target/$(PROFILE)/plumeimpactor dist/plumeimpactor-$(SUFFIX)
+	@cp target/$(PROFILE)/ympactor dist/ympactor-$(SUFFIX)
 	@cp target/$(PROFILE)/plumesign dist/plumesign-$(SUFFIX)
 else
 	@name=$$(basename $(BIN1)); \
@@ -55,10 +55,10 @@ else
 endif
 ifeq ($(BUNDLE),1)
 	@cp -R package/macos/Ympactor.app dist/Ympactor.app
-	@vtool -arch x86_64 -arch arm64 -set-build-version 1 10.12 26.0 -output dist/plumeimpactor-$(SUFFIX) dist/plumeimpactor-$(SUFFIX)
-	@cp dist/plumeimpactor-$(SUFFIX) dist/Ympactor.app/Contents/MacOS/Impactor
-	@chmod +x dist/Ympactor.app/Contents/MacOS/Impactor
-	@strip dist/Ympactor.app/Contents/MacOS/Impactor
+	@vtool -arch x86_64 -arch arm64 -set-build-version 1 10.12 26.0 -output dist/ympactor-$(SUFFIX) dist/ympactor-$(SUFFIX)
+	@cp dist/ympactor-$(SUFFIX) dist/Ympactor.app/Contents/MacOS/Ympactor
+	@chmod +x dist/Ympactor.app/Contents/MacOS/Ympactor
+	@strip dist/Ympactor.app/Contents/MacOS/Ympactor
 	@VERSION=$$(awk '/\[workspace.package\]/,/^$$/' Cargo.toml | sed -nE 's/version *= *"([^"]*)".*/\1/p'); \
 		/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $$VERSION" ./dist/Ympactor.app/Contents/Info.plist; \
 		/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $$VERSION" ./dist/Ympactor.app/Contents/Info.plist
@@ -88,7 +88,7 @@ endif
 endif
 	@cargo build --bins --workspace --$(PROFILE)
 	@mkdir -p dist
-	@cp target/$(PROFILE)/plumeimpactor ./dist/Ympactor-$(SUFFIX)
+	@cp target/$(PROFILE)/ympactor ./dist/Ympactor-$(SUFFIX)
 	@cp target/$(PROFILE)/plumesign ./dist/plumesign-$(SUFFIX)
 	@strip dist/Ympactor-$(SUFFIX)
 ifeq ($(APPIMAGE),1)
@@ -120,7 +120,7 @@ ifeq ($(APPIMAGE),1)
 		NO_STRIP=true \
 		/tmp/linuxdeploy.appimage --appimage-extract-and-run \
 			--appdir $(APPIMAGE_APPDIR) \
-			--executable target/$(PROFILE)/plumeimpactor \
+			--executable target/$(PROFILE)/ympactor \
 			--desktop-file package/linux/$(ID).desktop \
 			--exclude-library='libglib-2.0.so*' \
 			--exclude-library='libgobject-2.0.so*' \
@@ -143,9 +143,9 @@ windows:
 	@mkdir -p dist
 	@mkdir -p dist/nsis
 	@cp target/$(PROFILE)/plumesign.exe dist/plumesign-$(SUFFIX).exe
-	@cp target/$(PROFILE)/plumeimpactor.exe dist/Ympactor-$(SUFFIX)-portable.exe
+	@cp target/$(PROFILE)/ympactor.exe dist/Ympactor-$(SUFFIX)-portable.exe
 ifeq ($(NSIS),1)
-	@cp target/$(PROFILE)/plumeimpactor.exe dist/nsis/
+	@cp target/$(PROFILE)/ympactor.exe dist/nsis/
 	@cp target/$(PROFILE)/plumesign.exe dist/nsis/
 	@cp -r package/windows/* dist/nsis/
 	@VERSION=$$(awk '/\[workspace.package\]/,/^$$/' Cargo.toml | sed -nE 's/version *= *"([^"]*)".*/\1/p'); \
@@ -157,7 +157,7 @@ install:
 ifeq ($(OS),linux)
 ifneq ($(PREFIX),$(APPIMAGE_APPDIR)/usr)
 	@install -Dm755 target/$(PROFILE)/plumesign $(PREFIX)/bin/plumesign
-	@install -Dm755 target/$(PROFILE)/plumeimpactor $(PREFIX)/bin/plumeimpactor
+	@install -Dm755 target/$(PROFILE)/ympactor $(PREFIX)/bin/ympactor
 endif
 	@install -Dm644 package/linux/$(ID).desktop $(PREFIX)/share/applications/$(ID).desktop
 	@install -Dm644 package/linux/icons/hicolor/16x16/apps/$(ID).png $(PREFIX)/share/icons/hicolor/16x16/apps/$(ID).png

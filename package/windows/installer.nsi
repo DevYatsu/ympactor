@@ -6,14 +6,17 @@
 ; The app updates itself with /S /UPDATE: that waits for it to quit, then starts it again.
 ;===========================================================
 
-; Internal name, also of the registry key by which updates find older versions.
-!define APPNAME "PlumeImpactor"
 !define DISPLAYNAME "Ympactor"
-!define APPEXE  "plumeimpactor.exe"
+!define APPEXE  "ympactor.exe"
 !define CLIEXE  "plumesign.exe"
 !define COMPANY "Samara"
 !define PROGID  "Ympactor.ipa"
-!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}"
+!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${DISPLAYNAME}"
+
+; What versions up to 1.4.0 were called.
+!define OLDNAME "PlumeImpactor"
+!define OLDEXE  "plumeimpactor.exe"
+!define OLD_UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${OLDNAME}"
 
 !ifndef APPVERSION
     !error "APPVERSION must be defined when building the installer"
@@ -41,6 +44,7 @@ Var DesktopShortcut
 Var AddToPath
 Var AssociateIpa
 Var IsUpdate
+Var PreviousKey
 Var StartMenuFolder
 Var DesktopCheckbox
 Var PathCheckbox
@@ -90,7 +94,11 @@ Page custom OptionsPage OptionsPageLeave
 ; Through Explorer, because the installer runs as administrator: an app started from it
 ; would too, and Windows then blocks files dropped on it.
 !macro StartApp
-    Exec '"$WINDIR\explorer.exe" "$INSTDIR\${APPEXE}"'
+    ${If} ${FileExists} "$INSTDIR\${APPEXE}"
+        Exec '"$WINDIR\explorer.exe" "$INSTDIR\${APPEXE}"'
+    ${Else}
+        Exec '"$WINDIR\explorer.exe" "$INSTDIR\${OLDEXE}"'
+    ${EndIf}
 !macroend
 
 !macro QuitIfRunning FILE
@@ -172,9 +180,9 @@ Page custom OptionsPage OptionsPageLeave
 ; Version 1.0.0 made these for the user who ran the installer.
 !macro RemoveOldShortcuts
     SetShellVarContext current
-    Delete "$DESKTOP\${APPNAME}.lnk"
-    Delete "$SMPROGRAMS\${APPNAME}\${APPNAME}.lnk"
-    RMDir  "$SMPROGRAMS\${APPNAME}"
+    Delete "$DESKTOP\${OLDNAME}.lnk"
+    Delete "$SMPROGRAMS\${OLDNAME}\${OLDNAME}.lnk"
+    RMDir  "$SMPROGRAMS\${OLDNAME}"
     SetShellVarContext all
 !macroend
 
@@ -184,7 +192,7 @@ Page custom OptionsPage OptionsPageLeave
 !macro ReadOption VARIABLE NAME SWITCH DEFAULT
     StrCpy ${VARIABLE} ${DEFAULT}
     ClearErrors
-    ReadRegDWORD $0 HKLM "${UNINSTALL_KEY}" "${NAME}"
+    ReadRegDWORD $0 HKLM "$PreviousKey" "${NAME}"
     ${IfNot} ${Errors}
         StrCpy ${VARIABLE} $0
     ${EndIf}
@@ -197,6 +205,17 @@ Page custom OptionsPage OptionsPageLeave
 
 Function .onInit
     SetShellVarContext all
+    StrCpy $PreviousKey "${UNINSTALL_KEY}"
+    ReadRegStr $0 HKLM "${UNINSTALL_KEY}" "InstallLocation"
+    ReadRegStr $1 HKLM "${OLD_UNINSTALL_KEY}" "InstallLocation"
+    ${If} $0 == ""
+    ${AndIf} $1 != ""
+        StrCpy $PreviousKey "${OLD_UNINSTALL_KEY}"
+        ; Unless /D= chose another folder.
+        ${If} $INSTDIR == "$PROGRAMFILES64\${DISPLAYNAME}"
+            StrCpy $INSTDIR $1
+        ${EndIf}
+    ${EndIf}
     ${GetParameters} $R0
     !insertmacro ReadOption $DesktopShortcut "DesktopShortcut" "/DESKTOP=" 1
     !insertmacro ReadOption $AddToPath "AddToPath" "/PATH=" 0
@@ -250,9 +269,10 @@ FunctionEnd
 Section "Install"
     SetShellVarContext all
 
-    ReadRegStr $R1 HKLM "${UNINSTALL_KEY}" "InstallLocation"
-    ReadRegDWORD $R2 HKLM "${UNINSTALL_KEY}" "AddToPath"
+    ReadRegStr $R1 HKLM "$PreviousKey" "InstallLocation"
+    ReadRegDWORD $R2 HKLM "$PreviousKey" "AddToPath"
     ${If} $R1 != ""
+        !insertmacro QuitIfRunning "$R1\${OLDEXE}"
         !insertmacro QuitIfRunning "$R1\${APPEXE}"
         !insertmacro QuitIfRunning "$R1\${CLIEXE}"
     ${EndIf}
@@ -262,7 +282,7 @@ Section "Install"
     ; Clears what the previous version set up; what is still wanted is made again below.
     ${If} $R1 != ""
         DetailPrint "Removing the previous version"
-        ReadRegStr $R3 HKLM "${UNINSTALL_KEY}" "StartMenuFolder"
+        ReadRegStr $R3 HKLM "$PreviousKey" "StartMenuFolder"
         ${If} $R3 != ""
             ${If} ${Silent}
                 StrCpy $StartMenuFolder $R3
@@ -276,6 +296,7 @@ Section "Install"
         ${If} $R2 == 1
             !insertmacro UpdatePath remove "$R1"
         ${EndIf}
+        Delete "$R1\${OLDEXE}"
         ${If} $R1 != $INSTDIR
             Delete "$R1\${APPEXE}"
             Delete "$R1\${CLIEXE}"
@@ -309,6 +330,10 @@ Section "Install"
     WriteRegDWORD HKLM "${UNINSTALL_KEY}" "AssociateIpa" $AssociateIpa
     SectionGetSize 0 $0
     WriteRegDWORD HKLM "${UNINSTALL_KEY}" "EstimatedSize" $0
+
+    ${If} $PreviousKey == "${OLD_UNINSTALL_KEY}"
+        DeleteRegKey HKLM "${OLD_UNINSTALL_KEY}"
+    ${EndIf}
 
     ; Otherwise the uninstaller would remove the folder of an earlier install.
     DeleteRegValue HKLM "${UNINSTALL_KEY}" "StartMenuFolder"

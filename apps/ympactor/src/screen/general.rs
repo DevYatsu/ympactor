@@ -218,6 +218,8 @@ impl GeneralScreen {
                 0.0,
                 text(t!("home_no_device"))
                     .size(appearance::FONT_CAPTION)
+                    .align_x(Center)
+                    .width(iced::Length::Fit.max(components::EMPTY_MAX_WIDTH))
                     .style(|theme: &Theme| text::Style {
                         color: Some(appearance::muted_text(theme)),
                     })

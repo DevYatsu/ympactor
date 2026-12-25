@@ -81,7 +81,9 @@ impl Vault for SystemKeychain {
     }
 
     fn get(&self, id: &str) -> Result<Option<Vec<u8>>, Error> {
-        if let Some(secret) = CACHE.lock().unwrap().get(id) {
+        // Held while asking: tasks that need a secret at the same time would each show a prompt.
+        let mut cache = CACHE.lock().unwrap();
+        if let Some(secret) = cache.get(id) {
             return Ok(Some(secret.clone()));
         }
         let secret = with_entry(id, |entry| match entry.get_secret() {
@@ -90,7 +92,7 @@ impl Vault for SystemKeychain {
             Err(e) => Err(e),
         })?;
         if let Some(secret) = &secret {
-            CACHE.lock().unwrap().insert(id.to_string(), secret.clone());
+            cache.insert(id.to_string(), secret.clone());
         }
         Ok(secret)
     }
