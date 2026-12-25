@@ -194,6 +194,8 @@ pub enum Message {
 #[derive(Debug, Clone)]
 pub enum PendingConfirm {
     RemoveAccount(String), // email
+    /// The user opened another version than the one that is running.
+    SwitchVersion(crate::relaunch::OtherVersion),
     ResetAnisette {
         then_sign_in: bool,
     },
@@ -964,6 +966,10 @@ impl Ympactor {
                 }
             }
             Message::RelaunchRequested(files) => {
+                if self.pending_confirm.is_none() {
+                    self.pending_confirm =
+                        crate::relaunch::take_other_version().map(PendingConfirm::SwitchVersion);
+                }
                 let show = if self.main_window.is_none() || !files.is_empty() {
                     Task::done(Message::ShowWindow)
                 } else {
@@ -2035,6 +2041,22 @@ impl Ympactor {
                                 move |result| Message::AppUninstalled(app.name, result),
                             );
                         }
+                        PendingConfirm::SwitchVersion(other) => {
+                            if self.install_running() || crate::refresh::is_refreshing() {
+                                return Task::done(Message::ShowBanner(components::Banner::info(
+                                    t!("install_busy").to_string(),
+                                )));
+                            }
+                            crate::relaunch::release();
+                            return match crate::self_update::launch_program(&other.program) {
+                                Ok(()) => Task::done(Message::Quit),
+                                Err(e) => Task::done(Message::ShowBanner(
+                                    components::Banner::error(
+                                        t!("update_install_failed", error = e).to_string(),
+                                    ),
+                                )),
+                            };
+                        }
                         PendingConfirm::ResetAnisette { then_sign_in } => {
                             let path = crate::defaults::get_data_path().join("state.plist");
                             let _ = std::fs::remove_file(path);
@@ -2605,6 +2627,19 @@ impl Ympactor {
                 Message::CancelPending,
                 Message::ConfirmPending,
                 true,
+            ),
+            PendingConfirm::SwitchVersion(other) => components::confirm_dialog(
+                t!("confirm_other_version_title").to_string(),
+                t!(
+                    "confirm_other_version_body",
+                    new = other.version,
+                    current = env!("CARGO_PKG_VERSION")
+                )
+                .to_string(),
+                t!("confirm_other_version", new = other.version).to_string(),
+                Message::CancelPending,
+                Message::ConfirmPending,
+                false,
             ),
             PendingConfirm::ResetAnisette { .. } => components::confirm_dialog(
                 t!("confirm_reset_anisette_title").to_string(),
