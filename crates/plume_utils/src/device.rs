@@ -395,8 +395,8 @@ impl Device {
         Ok(())
     }
 
-    /// Opens a service of the device, wherever it is.
-    fn connection_name(&self) -> &'static str {
+    /// How the device is connected, in one word that is the same in every language.
+    pub fn connection_name(&self) -> &'static str {
         match &self.usbmuxd_device {
             Some(device) => match &device.connection_type {
                 Connection::Usb => "USB",
@@ -408,6 +408,7 @@ impl Device {
         }
     }
 
+    /// Opens a service of the device, wherever it is.
     async fn open<S: IdeviceService + RsdService>(&self, label: &str) -> Result<S, Error> {
         match &self.remote_address {
             Some(address) => address.open().await,

@@ -25,6 +25,7 @@ use std::path::Path;
 use iced::Length::Fill;
 use iced::event::{self, Event, Status};
 use iced::keyboard::{self, Key, key};
+use iced::advanced::text::Renderer as _;
 use iced::widget::operation::{focus_next, focus_previous};
 use iced::widget::{column, container, mouse_area, pick_list, row, stack, text};
 use iced::window;
@@ -2592,30 +2593,55 @@ impl Ympactor {
             labeled_devices
                 .iter()
                 .find(|(_, device)| device.device_id == selected.device_id)
-                .map(|(label, _)| label.clone())
+                // Its badge already tells how it is connected.
+                .map(|(label, device)| {
+                    label.replace(&format!(" ({})", device.connection_name()), "")
+                })
         });
         let device_names: Vec<String> =
             labeled_devices.into_iter().map(|(label, _)| label).collect();
-        let placeholder_str = selected_device_name
-            .clone()
-            .or_else(|| {
-                let name = self.device_to_unlock()?;
-                Some(t!("topbar_unlock_device", name = name).to_string())
-            })
-            .or_else(|| {
-                let away = self.away_device.as_ref()?;
-                Some(t!("topbar_device_away", name = away.name).to_string())
-            })
-            .unwrap_or_else(|| t!("topbar_no_device").to_string());
-        let device_picker = pick_list(
-            selected_device_name,
-            device_names,
-            ToString::to_string,
-        )
-        .on_select(Message::ComboBoxSelected)
-        .style(appearance::s_pick_list)
-        .placeholder(placeholder_str)
-        .width(Fill);
+        let device_picker = pick_list(None::<String>, device_names, ToString::to_string)
+            .on_select(Message::ComboBoxSelected)
+            .style(appearance::s_pick_list)
+            .ellipsis(text::Ellipsis::Middle)
+            .width(Fill);
+        let device_picker: Element<'_, Message> = match (&self.selected_device, selected_device_name)
+        {
+            // The picker can only show text, so its content is drawn over it.
+            (Some(device), Some(name)) => stack![
+                device_picker
+                    .placeholder("")
+                    .handle(pick_list::Handle::None),
+                container(
+                    row![
+                        text(name)
+                            .wrapping(text::Wrapping::None)
+                            .ellipsis(text::Ellipsis::Middle)
+                            .width(Fill),
+                        components::status_pill(
+                            components::StatusKind::Neutral,
+                            device.connection_name().to_string(),
+                        ),
+                        text(iced::Renderer::ARROW_DOWN_ICON).font(iced::Renderer::ICON_FONT),
+                    ]
+                    .spacing(appearance::SPACE_S)
+                    .align_y(iced::Center),
+                )
+                .padding(iced::Padding::ZERO.horizontal(10))
+                .center_y(Fill),
+            ]
+            .into(),
+            _ => {
+                let placeholder = if let Some(name) = self.device_to_unlock() {
+                    t!("topbar_unlock_device", name = name)
+                } else if let Some(away) = &self.away_device {
+                    t!("topbar_device_away", name = away.name)
+                } else {
+                    t!("topbar_no_device")
+                };
+                device_picker.placeholder(placeholder).into()
+            }
+        };
 
         let account_email = self
             .account_store
