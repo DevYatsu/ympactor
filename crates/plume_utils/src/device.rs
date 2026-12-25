@@ -93,6 +93,44 @@ pub struct Device {
     pub is_mac: bool,
 }
 
+/// Asks a device not to fall asleep, which would close its connections over Wi-Fi. It may sleep
+/// again once this is dropped.
+pub struct KeepAwake(Idevice);
+
+impl IdeviceService for KeepAwake {
+    fn service_name() -> std::borrow::Cow<'static, str> {
+        "com.apple.mobile.assertion_agent".into()
+    }
+
+    async fn from_stream(idevice: Idevice) -> Result<Self, IdeviceError> {
+        Ok(Self(idevice))
+    }
+}
+
+impl KeepAwake {
+    async fn start(&mut self) -> Result<(), IdeviceError> {
+        let request = plist::Dictionary::from_iter([
+            ("CommandKey", Value::from("CommandCreateAssertion")),
+            ("AssertionTypeKey", "AMDPowerAssertionTypeWirelessSync".into()),
+            ("AssertionNameKey", INSTALLATION_LABEL.into()),
+            // In seconds, in case the device does not notice that we are gone.
+            ("AssertionTimeoutKey", 1800.into()),
+        ]);
+        let mut message = Vec::new();
+        Value::from(request).to_writer_xml(&mut message)?;
+        let len = (message.len() as u32).to_be_bytes();
+        self.0.send_raw(&[&len[..], &message].concat()).await?;
+        let answer_len = self.0.read_raw(4).await?;
+        let answer_len = answer_len.iter().fold(0, |len, byte| len << 8 | *byte as usize);
+        let answer: Value = plist::from_bytes(&self.0.read_raw(answer_len).await?)?;
+        // Empty when it accepts.
+        match answer.as_dictionary().and_then(|answer| answer.get("ErrorKey")) {
+            Some(error) => Err(IdeviceError::UnexpectedResponse(format!("{error:?}"))),
+            None => Ok(()),
+        }
+    }
+}
+
 /// How far an install is, in percent of each phase.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum InstallProgress {
@@ -177,6 +215,25 @@ impl Device {
         self.usbmuxd_device
             .as_ref()
             .is_some_and(|d| matches!(d.connection_type, Connection::Network(_)))
+    }
+
+    /// Keeps a device on Wi-Fi awake while the result is held. Work goes on without it.
+    pub async fn keep_awake(&self) -> Option<KeepAwake> {
+        if !self.is_on_wifi() {
+            return None;
+        }
+        let provider = self.provider(INSTALLATION_LABEL).ok()?;
+        let start = async {
+            let mut awake = KeepAwake::connect(&provider).await?;
+            awake.start().await?;
+            Ok::<_, IdeviceError>(awake)
+        };
+        match tokio::time::timeout(WIFI_TIMEOUT, start).await {
+            Ok(Ok(awake)) => return Some(awake),
+            Ok(Err(e)) => log::warn!("Can't keep the device awake: {e}"),
+            Err(_) => log::warn!("Can't keep the device awake: no answer"),
+        }
+        None
     }
 
     /// Whether a device is awake at a network address, which is cheaper to ask than to connect.

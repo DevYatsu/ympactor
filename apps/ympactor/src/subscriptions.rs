@@ -468,6 +468,10 @@ pub(crate) async fn run_installation(
         options: options.clone(),
     };
     let unsent = take_unsent(package.stage_dir(), &request);
+    let _awake = match device {
+        Some(device) => device.keep_awake().await,
+        None => None,
+    };
 
     let package_file: Bundle;
     let mut certificate_serial = None;
