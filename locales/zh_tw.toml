@@ -29,6 +29,7 @@ device_this_mac = "這台 Mac"
 notify_refresh_failed = "無法重新整理 %{device} 的 %{app}：%{error}"
 notify_app_removed = "%{app} 已從 %{device} 中移除。Ympactor 將不再重新整理它。"
 topbar_no_device = "無裝置"
+topbar_device_away = "正在等待 %{name}"
 
 certificate_reset_continue = "繼續"
 certificate_reset_required = "需要重置憑證"

@@ -218,6 +218,8 @@ pub struct Ympactor {
     refreshes: Vec<crate::refresh::Refreshing>,
     devices: Vec<Device>,
     selected_device: Option<Device>,
+    /// The selected device, once it disconnected. No other one is selected in its place.
+    away_device: Option<Device>,
     /// UDIDs of the devices whose Developer Mode is off.
     developer_mode_off: HashSet<String>,
     tray: Option<YmpactorTray>,
@@ -322,6 +324,7 @@ impl Ympactor {
                 refreshes: Vec::new(),
                 devices: Vec::new(),
                 selected_device: None,
+                away_device: None,
                 developer_mode_off: HashSet::new(),
                 tray: Some(tray),
                 main_window,
@@ -729,6 +732,7 @@ impl Ympactor {
                 ])
             }
             Message::ComboBoxSelected(value) => {
+                self.away_device = None;
                 self.selected_device = self
                     .labeled_devices()
                     .into_iter()
@@ -763,11 +767,15 @@ impl Ympactor {
                 if !self.devices.iter().any(|d| d.device_id == device.device_id) {
                     self.devices.push(device.clone());
 
+                    // The first setup has no picker to change device with.
+                    if matches!(self.current_screen, YmpactorScreen::Onboarding(_)) {
+                        self.away_device = None;
+                    }
                     if self.selected_device.is_none()
-                        && device.device_id != u32::MAX
-                        && !device.is_mac
+                        && becomes_selected(&device, self.away_device.as_ref())
                     {
                         self.selected_device = Some(device.clone());
+                        self.away_device = None;
                     }
                 }
 
@@ -800,8 +808,12 @@ impl Ympactor {
 
                 self.devices.retain(|d| d.device_id != id);
 
-                if self.selected_device.as_ref().map(|d| d.device_id) == Some(id) {
-                    self.selected_device = self.devices.iter().find(|d| !d.is_mac).cloned();
+                if let Some(selected) = self.selected_device.take_if(|d| d.device_id == id) {
+                    // It may still be connected another way.
+                    self.selected_device = self.best_connection(&selected.udid).cloned();
+                    if self.selected_device.is_none() {
+                        self.away_device = Some(selected);
+                    }
                 }
 
                 if let Some(udid) = udid {
@@ -2457,6 +2469,10 @@ impl Ympactor {
             labeled_devices.into_iter().map(|(label, _)| label).collect();
         let placeholder_str = selected_device_name
             .clone()
+            .or_else(|| {
+                let away = self.away_device.as_ref()?;
+                Some(t!("topbar_device_away", name = away.name).to_string())
+            })
             .unwrap_or_else(|| t!("topbar_no_device").to_string());
         let device_picker = pick_list(
             selected_device_name,
@@ -2929,5 +2945,34 @@ impl Ympactor {
         } else {
             Task::none()
         }
+    }
+}
+
+/// Whether a device that connects while none is selected gets selected: not when the user's
+/// choice is only away, or the next app could go to someone else's phone.
+fn becomes_selected(device: &Device, away: Option<&Device>) -> bool {
+    device.device_id != u32::MAX
+        && !device.is_mac
+        && away.is_none_or(|away| away.udid == device.udid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_device_that_left_takes_its_place_back() {
+        let device = |udid: &str, device_id| Device {
+            name: udid.to_string(),
+            udid: udid.to_string(),
+            device_id,
+            usbmuxd_device: None,
+            wifi_address: None,
+            is_mac: false,
+        };
+        let mine = device("mine", 1);
+        assert!(becomes_selected(&mine, None));
+        assert!(becomes_selected(&device("mine", 7), Some(&mine)));
+        assert!(!becomes_selected(&device("other", 2), Some(&mine)));
     }
 }

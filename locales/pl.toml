@@ -29,6 +29,7 @@ device_this_mac = "Ten Mac"
 notify_refresh_failed = "Nie udało się odświeżyć %{app} dla %{device}: %{error}"
 notify_app_removed = "Usunięto %{app} z %{device}. Ympactor nie będzie już odświeżać tej aplikacji."
 topbar_no_device = "Brak urządzenia"
+topbar_device_away = "Oczekiwanie na: %{name}"
 
 certificate_reset_continue = "Kontynuuj"
 certificate_reset_required = "Wymagane zresetowanie certyfikatu"
