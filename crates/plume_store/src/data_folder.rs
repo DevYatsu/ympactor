@@ -37,8 +37,8 @@ pub fn data_folder() -> PathBuf {
     FOLDER.clone()
 }
 
-/// Copies what must outlive the change of folder. The Anisette data stays behind: Apple refuses
-/// sign-ins when two programs present the same.
+/// Copies what must outlive the change of folder. That includes the Anisette data: Apple ties a
+/// session to it, so without it every account would have to sign in again.
 fn import(old: &Path, folder: &Path) -> Result<(), Error> {
     // Renamed once complete, so that a copy that was cut short starts over.
     let partial = folder.with_extension("partial");
@@ -57,6 +57,11 @@ fn import(old: &Path, folder: &Path) -> Result<(), Error> {
                 ))
                 .map_err(|e| Error::Io(std::io::Error::other(e)))?;
         }
+    }
+
+    let anisette = old.join("state.plist");
+    if anisette.exists() {
+        fs::copy(&anisette, partial.join("state.plist"))?;
     }
 
     let accounts = old.join("accounts.json");
@@ -79,7 +84,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn everything_but_the_anisette_data_is_copied() {
+    fn the_old_data_is_copied_and_stays_in_place() {
         let base = env::temp_dir().join(format!("data-folder-{}", std::process::id()));
         let (old, folder) = (base.join(OLD_NAME), base.join(NAME));
         let app = old.join("refresh_store").join("A.app");
@@ -112,7 +117,7 @@ mod tests {
         assert_eq!(fs::read_to_string(path.join("Info.plist")).unwrap(), "app");
         assert_eq!(store.sources(), ["https://example.com"]);
         assert!(folder.join("keys").join("key").exists());
-        assert!(!folder.join("state.plist").exists());
+        assert_eq!(fs::read_to_string(folder.join("state.plist")).unwrap(), "anisette");
         assert!(!folder.join("junk").exists());
         assert!(app.exists() && old.join("state.plist").exists());
         fs::remove_dir_all(base).unwrap();
