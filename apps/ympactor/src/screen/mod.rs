@@ -9,6 +9,8 @@ pub(crate) mod onboarding;
 mod package;
 mod progress;
 mod queue;
+#[cfg(test)]
+mod render;
 mod scene;
 mod selectable_text;
 mod sensitive_text;

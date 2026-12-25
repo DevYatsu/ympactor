@@ -57,4 +57,5 @@ gtk = "0.18"                                                                    
 windows-sys = { version = "0.61", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] } # Starting the setup program
 
 [dev-dependencies]
+iced_test = { git = "https://github.com/iced-rs/iced", rev = "60720274e079e1a570f7f7203fe8a3cddfc7a01c" } # Same as iced; pictures of the screens
 zip.workspace = true
