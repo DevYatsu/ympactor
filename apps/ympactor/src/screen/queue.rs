@@ -101,9 +101,28 @@ impl QueueScreen {
         self.items
     }
 
-    pub fn add_items(&mut self, items: Vec<PackageScreen>, errors: Vec<String>) {
-        self.items.extend(items);
+    /// Once the queue has started, the new apps are installed after the others.
+    pub fn add_items(
+        &mut self,
+        items: Vec<PackageScreen>,
+        errors: Vec<String>,
+        devices: &[Device],
+        account: Option<&GsaAccount>,
+    ) -> Task<Message> {
         self.errors = errors;
+        let has_started = self.has_started();
+        if has_started {
+            let jobs = self.jobs_for(&items, devices, account);
+            if jobs.is_empty() && !items.is_empty() {
+                self.errors.push(t!("install_error_no_device").to_string());
+            }
+            self.jobs.extend(jobs);
+        }
+        self.items.extend(items);
+        if has_started && !self.running {
+            return self.run_waiting();
+        }
+        Task::none()
     }
 
     pub fn take_for_editing(&mut self, index: usize) -> Option<PackageScreen> {
@@ -166,15 +185,25 @@ impl QueueScreen {
         (done.count(), self.jobs.len())
     }
 
-    /// Starts one job per app and selected device. Exports need no device.
     pub fn start(&mut self, devices: &[Device], account: Option<&GsaAccount>) -> Task<Message> {
+        self.jobs = self.jobs_for(&self.items, devices, account);
+        self.run_waiting()
+    }
+
+    /// One job per app and selected device. Exports need no device.
+    fn jobs_for(
+        &self,
+        items: &[PackageScreen],
+        devices: &[Device],
+        account: Option<&GsaAccount>,
+    ) -> Vec<(Job, JobState)> {
         let devices: Vec<&Device> = devices
             .iter()
             .filter(|device| self.selected_devices.contains(&device.udid))
             .collect();
-        self.jobs = plan(&self.items, &devices)
+        plan(items, &devices)
             .into_iter()
-            .map(|(item, device)| {
+            .filter_map(|(item, device)| {
                 let job = Job {
                     package: item.selected_package.clone()?,
                     options: item.options.clone(),
@@ -184,9 +213,7 @@ impl QueueScreen {
                 };
                 Some((job, JobState::Waiting))
             })
-            .collect::<Option<_>>()
-            .unwrap_or_default();
-        self.run_waiting()
+            .collect()
     }
 
     fn run_waiting(&mut self) -> Task<Message> {
@@ -257,7 +284,18 @@ impl QueueScreen {
                     *state = JobState::Skipped;
                 }
             }
-            Message::Finished => self.running = false,
+            Message::Finished => {
+                self.running = false;
+                if self.stop.load(Ordering::Relaxed) {
+                    for (_, state) in &mut self.jobs {
+                        if *state == JobState::Waiting {
+                            *state = JobState::Skipped;
+                        }
+                    }
+                }
+                // Apps may have been added since the queue started.
+                return self.run_waiting();
+            }
             Message::Stop => self.stop.store(true, Ordering::Relaxed),
             Message::RetryFailed if !self.running => {
                 for (_, state) in &mut self.jobs {
@@ -283,13 +321,7 @@ impl QueueScreen {
 
     /// `devices` holds a label and a UDID for each connected device.
     fn view_setup(&self, devices: Vec<(String, String)>) -> Element<'_, Message> {
-        let mut body = column![].spacing(appearance::SPACE_L);
-        for error in &self.errors {
-            body = body.push(components::copyable_error(
-                error.clone(),
-                appearance::FONT_CAPTION,
-            ));
-        }
+        let mut body = self.view_errors();
 
         let rows = self.items.iter().enumerate().map(|(index, item)| {
             let actions = row![
@@ -376,6 +408,13 @@ impl QueueScreen {
         )
     }
 
+    fn view_errors(&self) -> iced::widget::Column<'_, Message> {
+        column(self.errors.iter().map(|error| {
+            components::copyable_error(error.clone(), appearance::FONT_CAPTION)
+        }))
+        .spacing(appearance::SPACE_L)
+    }
+
     fn view_jobs(&self) -> Element<'_, Message> {
         let rows = self.jobs.iter().map(|(job, state)| {
             let (kind, label) = match state {
@@ -418,6 +457,12 @@ impl QueueScreen {
         if self.running {
             let stopping = self.stop.load(Ordering::Relaxed);
             actions.push(
+                button(text(t!("queue_add")))
+                    .on_press_maybe((!stopping).then_some(Message::AddFiles))
+                    .style(appearance::s_button)
+                    .into(),
+            );
+            actions.push(
                 button(text(t!("queue_stop")))
                     .on_press_maybe((!stopping).then_some(Message::Stop))
                     .style(appearance::s_button)
@@ -445,14 +490,14 @@ impl QueueScreen {
             self.running
                 .then(|| t!("progress_keep_connected").to_string()),
             actions,
-            column![
-                progress_bar(0.0..=100.0, self.percent() as f32)
-                    .girth(8)
-                    .style(appearance::s_progress),
-                components::card(components::list(rows.collect())),
-            ]
-            .spacing(appearance::SPACE_L)
-            .into(),
+            self.view_errors()
+                .push(
+                    progress_bar(0.0..=100.0, self.percent() as f32)
+                        .girth(8)
+                        .style(appearance::s_progress),
+                )
+                .push(components::card(components::list(rows.collect())))
+                .into(),
         )
     }
 }
@@ -556,5 +601,43 @@ mod tests {
         queue.put_back(edited);
         assert_eq!(names(&queue), ["a", "B", "c"]);
         assert!(queue.take_for_editing(3).is_none());
+    }
+
+    fn package() -> Package {
+        let path = std::env::temp_dir().join(format!("ympactor_{}.ipa", uuid::Uuid::new_v4()));
+        let mut archive = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        archive.start_file("Payload/A.app/Info.plist", options).unwrap();
+        let info = plist::Dictionary::from_iter([("CFBundleIdentifier", "a")]);
+        let mut plist = Vec::new();
+        plist::to_writer_xml(&mut plist, &info).unwrap();
+        std::io::Write::write_all(&mut archive, &plist).unwrap();
+        archive.finish().unwrap();
+        let package = Package::new(path.clone()).unwrap();
+        std::fs::remove_file(path).unwrap();
+        package
+    }
+
+    #[test]
+    fn apps_can_be_added_while_the_queue_runs() {
+        let item = || PackageScreen::new(Some(package()), SignerOptions::default());
+        let devices = [device("a"), device("b")];
+        let mut queue = QueueScreen::new(vec![item()], Vec::new(), Some(&devices[0]));
+        queue.jobs = queue.jobs_for(&queue.items, &devices, None);
+        queue.running = true;
+
+        let _ = queue.add_items(vec![item()], Vec::new(), &devices, None);
+        assert_eq!(queue.jobs.len(), 2);
+        let _ = queue.add_items(vec![item()], Vec::new(), &devices[1..], None);
+        assert_eq!((queue.jobs.len(), queue.errors.len()), (2, 1));
+
+        // Stopping also skips the apps that were added.
+        let _ = queue.update(Message::Stop);
+        let _ = queue.update(Message::Finished);
+        assert!(queue.jobs.iter().all(|(_, state)| *state == JobState::Skipped));
+        assert!(!queue.is_running());
+        for item in queue.into_items() {
+            item.selected_package.unwrap().remove_package_stage();
+        }
     }
 }

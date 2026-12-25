@@ -55,3 +55,6 @@ gtk = "0.18"                                                                    
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] } # Starting the setup program
+
+[dev-dependencies]
+zip.workspace = true

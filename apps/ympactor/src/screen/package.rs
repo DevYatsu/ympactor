@@ -38,7 +38,7 @@ pub enum Message {
     ClearCustomEntitlements,
     /// Go back to the options a new app starts with.
     ResetOptions,
-    /// The root moves this app to the queue, to pick several devices.
+    /// The root moves this app to the queue, to add other apps or devices.
     InstallOnSeveral,
     Back,
     RequestInstallation,
@@ -391,7 +391,6 @@ impl PackageScreen {
         &self,
         has_device: bool,
         device_name: Option<String>,
-        has_several_devices: bool,
     ) -> Element<'_, Message> {
         let Some(pkg) = &self.selected_package else {
             return self.view_no_package();
@@ -419,7 +418,7 @@ impl PackageScreen {
         // pinned below it.
         column![
             components::page_with_header(self.view_header(pkg, name, ver, id), body),
-            self.view_footer(has_device, device_name, has_several_devices),
+            self.view_footer(has_device, device_name),
         ]
         .spacing(appearance::SPACE_XS)
         .into()
@@ -764,7 +763,6 @@ impl PackageScreen {
         &self,
         has_device: bool,
         device_name: Option<String>,
-        has_several_devices: bool,
     ) -> Element<'_, Message> {
         let pkg_id = self
             .selected_package
@@ -799,11 +797,7 @@ impl PackageScreen {
             None
         };
 
-        let can_pick_devices = has_several_devices
-            && !self.in_queue
-            && self.update_target.is_none()
-            && self.options.install_mode == SignerInstallMode::Install;
-        let several = can_pick_devices.then(|| {
+        let several = (!self.in_queue && self.update_target.is_none()).then(|| {
             button(text(t!("queue_several")))
                 .on_press_maybe(bundle_id_valid.then_some(Message::InstallOnSeveral))
                 .style(appearance::s_button)
