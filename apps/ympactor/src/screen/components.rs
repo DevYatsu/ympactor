@@ -14,7 +14,7 @@ use crate::appearance;
 /// subtitle, then the body. The body scrolls vertically inside a column capped
 /// at [`appearance::CONTENT_MAX_WIDTH`] and centered. Never pass a Fill-height
 /// child as `body`: a scrollable offers unlimited height, so Fill would collapse.
-fn page_header<'a, M: 'a>(
+pub fn page_header<'a, M: 'a>(
     title: String,
     subtitle: Option<String>,
     actions: Vec<Element<'a, M>>,
@@ -103,6 +103,43 @@ pub fn page_empty<'a, M: 'a>(
     .spacing(appearance::SPACE_L)
     .padding(appearance::SPACE_XL)
     .into()
+}
+
+/// The parts of a page, next to its title. Each has a label, whether it is the one on screen,
+/// and what shows it.
+pub fn tabs<'a, M: Clone + 'a>(tabs: impl IntoIterator<Item = (String, bool, M)>) -> Element<'a, M> {
+    let tabs = tabs.into_iter().map(|(label, is_selected, on_press)| {
+        button(text(label).size(appearance::FONT_BODY).wrapping(text::Wrapping::None))
+            .on_press_maybe((!is_selected).then_some(on_press))
+            .padding(iced::Padding::ZERO
+                    .vertical(appearance::SPACE_XS)
+                    .horizontal(appearance::SPACE_M))
+            .style(move |theme: &Theme, status| {
+                let palette = theme.seed();
+                let (background, text_color) = match status {
+                    _ if is_selected => (palette.background, palette.text),
+                    button::Status::Hovered | button::Status::Pressed => {
+                        (palette.text.scale_alpha(0.06), palette.text)
+                    }
+                    _ => (iced::Color::TRANSPARENT, appearance::muted_text(theme)),
+                };
+                button::Style {
+                    background: Some(background.into()),
+                    text_color,
+                    border: iced::border::rounded(appearance::RADIUS_M),
+                    ..Default::default()
+                }
+            })
+            .into()
+    });
+    container(row(tabs).spacing(2).wrap())
+        .padding(3)
+        .style(|theme: &Theme| container::Style {
+            background: Some(theme.seed().text.scale_alpha(0.10).into()),
+            border: iced::border::rounded(appearance::RADIUS_M + 3.0),
+            ..Default::default()
+        })
+        .into()
 }
 
 /// A surface card: card background, 1px border, RADIUS_L corners, L padding.
@@ -752,6 +789,38 @@ pub fn disclosure<'a, M: 'a>(label: String, is_open: bool) -> Element<'a, M> {
         .spacing(appearance::SPACE_S)
         .align_y(Alignment::Center)
         .into()
+}
+
+/// A part of a page that is folded away: `summary` says what is in it while it is closed, and
+/// `content` is there once it is open.
+pub fn fold<'a, M: Clone + 'a>(
+    label: String,
+    summary: Option<String>,
+    on_press: M,
+    content: Option<Element<'a, M>>,
+) -> Element<'a, M> {
+    let summary = summary.filter(|_| content.is_none()).map(|summary| {
+        text(summary)
+            .size(appearance::FONT_CAPTION)
+            .wrapping(text::Wrapping::None)
+            .ellipsis(text::Ellipsis::End)
+            .width(Fill)
+            .style(|theme: &Theme| text::Style {
+                color: Some(appearance::muted_text(theme)),
+            })
+    });
+    let header = row![disclosure(label, content.is_some()), summary]
+        .spacing(appearance::SPACE_M)
+        .align_y(Alignment::Center);
+    column![
+        button(header)
+            .on_press(on_press)
+            .style(appearance::s_button)
+            .width(Fill)
+    ]
+    .push(content)
+    .spacing(appearance::SPACE_S)
+    .into()
 }
 
 /// A labeled field: label on top, control in the middle, optional helper text below.
