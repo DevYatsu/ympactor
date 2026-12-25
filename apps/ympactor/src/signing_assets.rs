@@ -78,6 +78,19 @@ fn app_id_infos(response: AppIDsResponse) -> (Vec<AppIdInfo>, Option<(i64, i64)>
     (app_ids, quota)
 }
 
+/// Each app with its extensions, whose identifiers start with the one of their app.
+pub fn by_app(app_ids: &[AppIdInfo]) -> Vec<(&AppIdInfo, Vec<&AppIdInfo>)> {
+    let is_inside = |app: &AppIdInfo, other: &AppIdInfo| {
+        let rest = app.identifier.strip_prefix(&other.identifier);
+        rest.is_some_and(|rest| rest.starts_with('.'))
+    };
+    app_ids
+        .iter()
+        .filter(|app| !app_ids.iter().any(|other| is_inside(app, other)))
+        .map(|app| (app, app_ids.iter().filter(|other| is_inside(other, app)).collect()))
+        .collect()
+}
+
 fn certificate_info(cert: Cert) -> CertificateInfo {
     CertificateInfo {
         serial_number: cert.serial_number,
@@ -207,6 +220,33 @@ mod tests {
         let (app_ids, quota) = app_id_infos(response(&app_id("a", ""), ""));
         assert_eq!(quota, None);
         assert_eq!(app_ids[0].expires_at, None);
+    }
+
+    #[test]
+    fn extensions_are_listed_under_their_app() {
+        let ids = ["a.b.T.widget", "a.b.T", "a.b.Tool", "a.b.T.widget.more", "gone.T.share"];
+        let app_ids = ids.map(|identifier| AppIdInfo {
+            id: identifier.to_string(),
+            name: String::new(),
+            identifier: identifier.to_string(),
+            expires_at: None,
+        });
+        let grouped: Vec<(&str, Vec<&str>)> = by_app(&app_ids)
+            .into_iter()
+            .map(|(app, extensions)| {
+                let extensions = extensions.iter().map(|app| app.identifier.as_str());
+                (app.identifier.as_str(), extensions.collect())
+            })
+            .collect();
+        assert_eq!(
+            grouped,
+            [
+                ("a.b.T", vec!["a.b.T.widget", "a.b.T.widget.more"]),
+                ("a.b.Tool", vec![]),
+                // Its app is no longer registered: it still has to be shown.
+                ("gone.T.share", vec![]),
+            ]
+        );
     }
 
     #[test]

@@ -74,6 +74,8 @@ pub enum Message {
     LoadAssets,
     AssetsLoaded(Result<SigningAssets, String>),
     RemoveAsset(Removal),
+    /// Shows or hides the extensions of the app with this identifier.
+    ToggleExtensions(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -238,6 +240,10 @@ impl SettingsScreen {
             Message::SelectTeam(_, _) => Task::none(),
             Message::AssetsLoaded(result) => {
                 self.assets.finish(result);
+                Task::none()
+            }
+            Message::ToggleExtensions(identifier) => {
+                self.assets.toggle_extensions(identifier);
                 Task::none()
             }
             Message::SelectLocale(_) => Task::none(),
