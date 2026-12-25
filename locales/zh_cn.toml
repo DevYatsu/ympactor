@@ -170,6 +170,7 @@ settings_reset_adi_done = "Anisette 数据已重置。"
 settings_anisette_server = "Anisette 服务器"
 settings_anisette_server_helper = "生成此数据的服务器。如果它没有响应，Ympactor 会改用其他公共服务器。更改后，Apple 可能会要求您重新登录。"
 settings_anisette_default = "默认"
+settings_anisette_local = "此 Mac（无需服务器）"
 settings_anisette_custom = "您自己的服务器"
 settings_anisette_use = "使用"
 

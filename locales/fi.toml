@@ -170,6 +170,7 @@ settings_reset_adi_done = "Anisette-tiedot nollattu."
 settings_anisette_server = "Anisette-palvelin"
 settings_anisette_server_helper = "Palvelin, joka luo nämä tiedot. Jos se ei vastaa, Ympactor käyttää toista julkista palvelinta. Vaihdon jälkeen Apple voi pyytää kirjautumaan uudelleen."
 settings_anisette_default = "Oletus"
+settings_anisette_local = "Tämä Mac (ei palvelinta)"
 settings_anisette_custom = "Oma palvelin"
 settings_anisette_use = "Käytä"
 

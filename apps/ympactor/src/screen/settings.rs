@@ -131,6 +131,11 @@ fn server_choices(
         name: t!("settings_anisette_default").to_string(),
         address: None,
     }];
+    #[cfg(target_os = "macos")]
+    choices.push(ServerChoice {
+        name: t!("settings_anisette_local").to_string(),
+        address: Some(plume_core::LOCAL_ANISETTE.to_string()),
+    });
     choices.extend(
         servers
             .iter()
@@ -685,8 +690,13 @@ impl SettingsScreen {
             ),
         );
 
+        // The identity of the Mac itself can't be replaced.
+        #[cfg(target_os = "macos")]
+        let can_reset = selected != Some(plume_core::LOCAL_ANISETTE);
+        #[cfg(not(target_os = "macos"))]
+        let can_reset = true;
         let reset_btn = button(text(t!("settings_action_reset")))
-            .on_press(Message::ResetAnisetteData)
+            .on_press_maybe(can_reset.then_some(Message::ResetAnisetteData))
             .style(appearance::d_button);
 
         let row = components::list_row(
@@ -811,8 +821,10 @@ mod tests {
         let servers = [server("a", "https://a.example"), server("b", DEFAULT_ANISETTE_URL)];
 
         let (choices, current) = server_choices(&servers, None);
-        assert_eq!(choices.len(), 2);
+        assert_eq!(choices.len(), if cfg!(target_os = "macos") { 3 } else { 2 });
         assert_eq!(current, choices[0]);
+        #[cfg(target_os = "macos")]
+        assert_eq!(server_choices(&servers, Some(plume_core::LOCAL_ANISETTE)).1, choices[1]);
         assert_eq!(server_choices(&servers, Some("https://a.example")).1.name, "a");
         let own = "http://192.168.1.2:6969";
         assert_eq!(server_choices(&servers, Some(own)).1.name, own);

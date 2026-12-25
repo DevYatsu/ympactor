@@ -170,6 +170,7 @@ settings_reset_adi_done = "Đã đặt lại dữ liệu Anisette."
 settings_anisette_server = "Máy chủ Anisette"
 settings_anisette_server_helper = "Máy chủ tạo ra dữ liệu này. Nếu máy chủ không phản hồi, Ympactor dùng một máy chủ công khai khác. Sau khi thay đổi, Apple có thể yêu cầu bạn đăng nhập lại."
 settings_anisette_default = "Mặc định"
+settings_anisette_local = "Máy Mac này (không cần máy chủ)"
 settings_anisette_custom = "Máy chủ của bạn"
 settings_anisette_use = "Dùng"
 

@@ -170,6 +170,7 @@ settings_reset_adi_done = "Anisette verileri sıfırlandı."
 settings_anisette_server = "Anisette sunucusu"
 settings_anisette_server_helper = "Bu verileri oluşturan sunucu. Yanıt vermezse Ympactor herkese açık başka bir sunucu kullanır. Değişiklikten sonra Apple yeniden giriş yapmanızı isteyebilir."
 settings_anisette_default = "Varsayılan"
+settings_anisette_local = "Bu Mac (sunucusuz)"
 settings_anisette_custom = "Kendi sunucunuz"
 settings_anisette_use = "Kullan"
 

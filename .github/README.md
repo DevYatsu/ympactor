@@ -35,7 +35,7 @@ Ympactor is a fork of [Impactor](https://github.com/claration/Impactor) by [clar
 **Your Apple account**
 - See how many App IDs are left, and delete App IDs or revoke certificates.
 - Sessions and signing keys are kept in the system keychain.
-- If an Anisette server is down, another one takes over. You can pick the server, or use your own, in the settings.
+- If an Anisette server is down, another one takes over. You can pick the server, or use your own, in the settings. On a Mac, you can also do without any server.
 - Sign-in errors say what went wrong and offer a fix.
 
 **Your device**
