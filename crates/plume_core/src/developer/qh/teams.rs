@@ -7,13 +7,19 @@ use super::{DeveloperSession, QHResponseMeta};
 use crate::developer_endpoint;
 
 impl DeveloperSession {
-    pub async fn qh_list_teams(&self) -> Result<TeamsResponse, Error> {
-        let endpoint = developer_endpoint!("/QH65B2/listTeams.action");
+    /// The teams of the account, requested once per session.
+    pub async fn qh_list_teams(&self) -> Result<&TeamsResponse, Error> {
+        self.teams
+            .get_or_try_init(|| async {
+                let endpoint = developer_endpoint!("/QH65B2/listTeams.action");
 
-        let response = self.qh_send_request(&endpoint, None).await?;
-        let response_data: TeamsResponse = plist::from_value(&Value::Dictionary(response))?;
+                let response = self.qh_send_request(&endpoint, None).await?;
+                let response_data: TeamsResponse =
+                    plist::from_value(&Value::Dictionary(response))?;
 
-        Ok(response_data)
+                Ok(response_data)
+            })
+            .await
     }
 }
 

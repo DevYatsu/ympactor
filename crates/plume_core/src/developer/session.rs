@@ -1,7 +1,7 @@
 use omnisette::AnisetteConfiguration;
 use reqwest::header::HeaderName;
 use std::sync::Arc;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OnceCell};
 
 use plist::{Dictionary, Value};
 use reqwest::Client;
@@ -16,6 +16,7 @@ use crate::auth::anisette_data::AnisetteData;
 use crate::auth::header_value;
 use crate::developer::qh::QHResponseMeta;
 use crate::developer::qh::app_groups::KnownAppGroups;
+use crate::developer::qh::teams::TeamsResponse;
 use crate::developer::v1::V1ErrorResponse;
 
 pub struct DeveloperSession {
@@ -24,6 +25,7 @@ pub struct DeveloperSession {
     adsid: String,          // from grandslam's SPD "adsid"
     xcode_gs_token: String, // requested from spd initially // com.apple.gs.xcode.auth
     pub(crate) app_groups: KnownAppGroups,
+    pub(crate) teams: OnceCell<TeamsResponse>,
 }
 
 impl DeveloperSession {
@@ -45,6 +47,7 @@ impl DeveloperSession {
             adsid: adsid.into(),
             xcode_gs_token,
             app_groups: Default::default(),
+            teams: Default::default(),
         })
     }
 
@@ -70,6 +73,7 @@ impl DeveloperSession {
             adsid,
             xcode_gs_token,
             app_groups: Default::default(),
+            teams: Default::default(),
         };
 
         // we test the session by listing teams

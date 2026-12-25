@@ -280,7 +280,11 @@ impl Signer {
                     .ok_or_else(|| Error::Other("Failed to get bundle executable name.".into()))?;
                 let bundle_executable_path = sub_bundle.bundle_dir().join(&bundle_executable_name);
 
-                let macho = plume_core::MachO::new(&bundle_executable_path)?;
+                // Not the whole file: it can take hundreds of megabytes, and requests follow.
+                let (entitlements, app_groups) = {
+                    let macho = plume_core::MachO::new(&bundle_executable_path)?;
+                    (macho.entitlements().clone(), macho.app_groups_for_entitlements())
+                };
 
                 let mut id = sub_bundle
                     .get_bundle_identifier()
@@ -288,30 +292,29 @@ impl Signer {
 
                 let name = sub_bundle.get_bundle_name().unwrap_or_else(|| id.clone());
 
-                if let Err(error) = session.qh_ensure_app_id(&team_id, &name, &id).await {
-                    let Some(free_id) =
-                        free_identifier(&error, sub_bundle.bundle_type(), &id, &team_id)
-                    else {
-                        return Err(error.into());
-                    };
-                    log::warn!("{id} is not available, registering {free_id} instead");
-                    session.qh_ensure_app_id(&team_id, &name, &free_id).await?;
-                    sub_bundle.set_bundle_identifier(&free_id)?;
-                    id = free_id;
-                }
+                let app_id = match session.qh_ensure_app_id(&team_id, &name, &id).await {
+                    Ok(app_id) => app_id,
+                    Err(error) => {
+                        let Some(free_id) =
+                            free_identifier(&error, sub_bundle.bundle_type(), &id, &team_id)
+                        else {
+                            return Err(error.into());
+                        };
+                        log::warn!("{id} is not available, registering {free_id} instead");
+                        let app_id = session.qh_ensure_app_id(&team_id, &name, &free_id).await?;
+                        sub_bundle.set_bundle_identifier(&free_id)?;
+                        id = free_id;
+                        app_id
+                    }
+                };
 
-                let app_id_id = session
-                    .qh_get_app_id(&team_id, &id)
-                    .await?
-                    .ok_or_else(|| Error::Other("Failed to get ensured app ID.".into()))?;
-
-                if let Some(e) = macho.entitlements().as_ref() {
+                if let Some(e) = entitlements.as_ref() {
                     session
                         .v1_request_capabilities_for_entitlements(&team_id, &id, e, is_free_team)
                         .await?;
                 }
 
-                if let Some(app_groups) = macho.app_groups_for_entitlements() {
+                if let Some(app_groups) = app_groups {
                     let mut app_group_ids: Vec<String> = Vec::new();
 
                     for group in &app_groups {
@@ -353,12 +356,12 @@ impl Signer {
                         }
 
                     session
-                        .qh_assign_app_group(&team_id, &app_id_id.app_id_id, &app_group_ids)
+                        .qh_assign_app_group(&team_id, &app_id.app_id_id, &app_group_ids)
                         .await?;
                 }
 
                 let profiles = session
-                    .qh_get_profile(&team_id, &app_id_id.app_id_id)
+                    .qh_get_profile(&team_id, &app_id.app_id_id)
                     .await?;
                 let profile_data = profiles.provisioning_profile.encoded_profile;
 

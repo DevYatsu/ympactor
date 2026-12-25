@@ -853,10 +853,10 @@ pub(crate) async fn fetch_teams(
 
     Ok(teams_response
         .teams
-        .into_iter()
+        .iter()
         .map(|t| crate::screen::settings::Team {
-            name: t.name,
-            id: t.team_id,
+            name: t.name.clone(),
+            id: t.team_id.clone(),
         })
         .collect())
 }
