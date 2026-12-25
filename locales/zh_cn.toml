@@ -18,6 +18,7 @@ nav_settings = "设置"
 
 home_drop_release = "释放以打开此应用"
 home_drop_hint = "支持 .ipa 和 .tipa 文件"
+home_recent_files = "最近的文件"
 home_invalid_file = "无法打开此文件：%{reason}"
 home_unsupported_file = "%{name} 不是 .ipa 或 .tipa 文件"
 home_ready = "准备在 %{device} 上安装"

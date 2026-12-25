@@ -18,6 +18,7 @@ nav_settings = "Ayarlar"
 
 home_drop_release = "Bu uygulamayı açmak için bırakın"
 home_drop_hint = ".ipa ve .tipa dosyalarını destekler"
+home_recent_files = "Son dosyalar"
 home_invalid_file = "Bu dosya açılamadı: %{reason}"
 home_unsupported_file = "%{name} bir .ipa veya .tipa dosyası değil"
 home_ready = "%{device} üzerine yüklemeye hazır"

@@ -18,6 +18,7 @@ nav_settings = "Einstellungen"
 
 home_drop_release = "Loslassen zum Öffnen dieser App"
 home_drop_hint = "Unterstützt .ipa- und .tipa-Dateien"
+home_recent_files = "Zuletzt verwendete Dateien"
 home_invalid_file = "Diese Datei konnte nicht geöffnet werden: %{reason}"
 home_unsupported_file = "%{name} ist keine .ipa- oder .tipa-Datei"
 home_ready = "Bereit zur Installation auf %{device}"

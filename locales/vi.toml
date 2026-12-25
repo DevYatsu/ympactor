@@ -18,6 +18,7 @@ nav_settings = "Cài đặt"
 
 home_drop_release = "Thả để mở ứng dụng này"
 home_drop_hint = "Hỗ trợ tệp .ipa và .tipa"
+home_recent_files = "Tệp gần đây"
 home_invalid_file = "Không thể mở tệp này: %{reason}"
 home_unsupported_file = "%{name} không phải là tệp .ipa hoặc .tipa"
 home_ready = "Sẵn sàng cài đặt trên %{device}"

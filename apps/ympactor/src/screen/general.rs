@@ -1,10 +1,11 @@
 use iced::widget::{button, column, container, row, text};
 use iced::{Center, Element, Fill, Task, Theme};
-use plume_utils::Package;
+use plume_utils::{Package, PlistInfoTrait};
 use rust_i18n::t;
 
 use super::{components, scene};
 use crate::appearance;
+use crate::recent::{self, RecentFile};
 
 const GITHUB_URL: &str = "https://github.com/DevYatsu/ympactor";
 
@@ -35,6 +36,7 @@ pub struct GeneralScreen {
     pending: Vec<std::path::PathBuf>,
     pub loaded: Vec<Package>,
     errors: Vec<String>,
+    recent: Vec<RecentFile>,
 }
 
 pub async fn pick_package() -> Option<std::path::PathBuf> {
@@ -69,9 +71,16 @@ pub fn load_packages<M: Send + 'static>(
             let mut packages = Vec::new();
             let mut errors = Vec::new();
             for path in paths {
-                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 match Package::new(path.clone()) {
-                    Ok(package) => packages.push(package),
+                    Ok(package) => {
+                        recent::remember(RecentFile {
+                            path,
+                            name: package.get_name(),
+                            version: package.get_version(),
+                        });
+                        packages.push(package);
+                    }
                     Err(e) => errors.push(
                         t!("home_invalid_file", reason = format!("{name}: {e}")).to_string(),
                     ),
@@ -88,7 +97,10 @@ pub fn load_packages<M: Send + 'static>(
 
 impl GeneralScreen {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            recent: recent::load(),
+            ..Self::default()
+        }
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -296,6 +308,10 @@ impl GeneralScreen {
             content = content.push(err);
         }
 
+        if !self.recent.is_empty() {
+            content = content.push(self.view_recent());
+        }
+
         content = content.push(footer_links);
 
         container(content)
@@ -303,5 +319,43 @@ impl GeneralScreen {
             .height(Fill)
             .padding(appearance::SPACE_XL)
             .into()
+    }
+
+    fn view_recent(&self) -> Element<'_, Message> {
+        let files = self.recent.iter().map(|file| {
+            let file_name = file.path.file_name().unwrap_or_default().to_string_lossy();
+            let mut title = file.name.clone().unwrap_or_else(|| file_name.to_string());
+            if let Some(version) = &file.version {
+                title = format!("{title} {version}");
+            }
+            let line = |content: String, size: f32| {
+                container(text(content).size(size).wrapping(text::Wrapping::None))
+                    .width(Fill)
+                    .clip(true)
+            };
+            button(
+                column![
+                    line(title, appearance::FONT_BODY),
+                    line(file_name.into_owned(), appearance::FONT_CAPTION),
+                ]
+                .spacing(appearance::SPACE_XS),
+            )
+            .on_press_maybe(
+                (!self.loading).then(|| Message::FilesSelected(vec![file.path.clone()])),
+            )
+            .width(Fill)
+            .style(appearance::s_button)
+            .into()
+        });
+        column![
+            text(t!("home_recent_files"))
+                .size(appearance::FONT_CAPTION)
+                .style(|theme: &Theme| text::Style {
+                    color: Some(appearance::muted_text(theme)),
+                }),
+            row(files).spacing(appearance::SPACE_S),
+        ]
+        .spacing(appearance::SPACE_XS)
+        .into()
     }
 }
