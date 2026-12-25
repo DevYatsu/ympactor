@@ -47,6 +47,22 @@ fn life_left(left: chrono::Duration) -> f32 {
     (left.num_minutes() as f32 / week.num_minutes() as f32).clamp(0.0, 1.0)
 }
 
+/// A device keeps at most this many apps signed with free Apple IDs.
+const FREE_APPS: usize = 3;
+
+/// Free signatures last 7 days, those of a paid account a year. A signature that was never
+/// refreshed is only known by the time it has left.
+fn is_free(app: &RefreshApp, now: DateTime<Utc>) -> bool {
+    app.expires_at.is_none_or(|expires_at| {
+        expires_at - app.last_refreshed.unwrap_or(now) <= chrono::Duration::days(8)
+    })
+}
+
+fn is_over_free_limit(device: &RefreshDevice, now: DateTime<Utc>) -> bool {
+    let free = device.apps.iter().filter(|app| app.enabled && is_free(app, now));
+    free.count() > FREE_APPS
+}
+
 /// Format a duration as a compact string like "3d 4h 12m" or "2h 15m".
 /// Zero and sub-minute durations return "0m".
 pub fn format_duration(d: chrono::Duration) -> String {
@@ -76,26 +92,13 @@ pub fn format_duration(d: chrono::Duration) -> String {
     if negative { format!("-{}", s) } else { s }
 }
 
-/// Count of enabled apps needing attention: expired, refresh failed, or expiring within 24h.
-/// Used for the sidebar nav badge.
+/// Count of the apps that show a problem in the list. Used for the sidebar nav badge.
 pub fn attention_count(store: &AccountStore, now: DateTime<Utc>) -> u32 {
     store
         .refreshes()
         .values()
         .flat_map(|d| d.apps.iter())
-        .filter(|app| {
-            if !app.enabled {
-                return false;
-            }
-            match app_status(app, now) {
-                AppStatus::Expired | AppStatus::RefreshFailed => true,
-                AppStatus::ExpiresSoon => app
-                    .expires_at
-                    .map(|e| e <= now + chrono::Duration::hours(24))
-                    .unwrap_or(false),
-                _ => false,
-            }
-        })
+        .filter(|app| !matches!(app_status(app, now), AppStatus::Paused | AppStatus::Active))
         .count() as u32
 }
 
@@ -223,15 +226,8 @@ impl AppsScreen {
             body.push(self.auto_start_card());
         }
 
-        // Free account limit warning: more than 3 enabled apps on one device.
-        if let Some(store) = store {
-            let any_over_limit = store
-                .refreshes()
-                .values()
-                .any(|d| d.apps.iter().filter(|a| a.enabled).count() > 3);
-            if any_over_limit {
-                body.push(self.free_limit_warning());
-            }
+        if store.is_some_and(|s| s.refreshes().values().any(|d| is_over_free_limit(d, now))) {
+            body.push(self.free_limit_warning());
         }
 
         // One section per device, connected first then by name.
@@ -679,6 +675,51 @@ mod tests {
             format_duration(-(chrono::Duration::days(1) + chrono::Duration::hours(5))),
             "-1d 5h"
         );
+    }
+
+    #[test]
+    fn only_free_apps_count_towards_the_limit() {
+        let now = Utc::now();
+        let device = |days: i64, count: usize| {
+            let app = make_app(true, Some(now + chrono::Duration::days(days)), 0);
+            RefreshDevice {
+                apps: vec![app; count],
+                ..serde_json::from_value(serde_json::json!({
+                    "udid": "", "name": "", "account": "", "is_mac": false, "apps": [],
+                }))
+                .unwrap()
+            }
+        };
+        assert!(!is_over_free_limit(&device(5, 3), now));
+        assert!(is_over_free_limit(&device(5, 4), now));
+        assert!(!is_over_free_limit(&device(300, 4), now));
+
+        // Refreshed for a year, and now in its last week.
+        let mut paid = device(5, 4);
+        for app in &mut paid.apps {
+            app.last_refreshed = Some(now - chrono::Duration::days(360));
+        }
+        assert!(!is_over_free_limit(&paid, now));
+    }
+
+    #[test]
+    fn the_badge_counts_what_the_list_warns_about() {
+        let now = Utc::now();
+        let app = |hours, failures, enabled| {
+            let mut app = make_app(enabled, Some(now + chrono::Duration::hours(hours)), failures);
+            app.path = PathBuf::from(format!("/tmp/{hours}-{failures}-{enabled}.app"));
+            app
+        };
+        let store: AccountStore = serde_json::from_value(serde_json::json!({
+            "selected_account": null, "accounts": {},
+            "refreshes": {"a": {
+                "udid": "a", "name": "", "account": "", "is_mac": false,
+                "apps": [app(40, 0, true), app(-1, 0, true), app(90, 1, true),
+                    app(90, 0, true), app(-1, 0, false)],
+            }},
+        }))
+        .unwrap();
+        assert_eq!(attention_count(&store, now), 3);
     }
 
     #[test]
