@@ -282,13 +282,23 @@ impl Signer {
 
                 let macho = plume_core::MachO::new(&bundle_executable_path)?;
 
-                let id = sub_bundle
+                let mut id = sub_bundle
                     .get_bundle_identifier()
                     .ok_or_else(|| Error::Other("Failed to get bundle identifier.".into()))?;
 
                 let name = sub_bundle.get_bundle_name().unwrap_or_else(|| id.clone());
 
-                session.qh_ensure_app_id(&team_id, &name, &id).await?;
+                if let Err(error) = session.qh_ensure_app_id(&team_id, &name, &id).await {
+                    let Some(free_id) =
+                        free_identifier(&error, sub_bundle.bundle_type(), &id, &team_id)
+                    else {
+                        return Err(error.into());
+                    };
+                    log::warn!("{id} is not available, registering {free_id} instead");
+                    session.qh_ensure_app_id(&team_id, &name, &free_id).await?;
+                    sub_bundle.set_bundle_identifier(&free_id)?;
+                    id = free_id;
+                }
 
                 let app_id_id = session
                     .qh_get_app_id(&team_id, &id)
@@ -484,9 +494,42 @@ impl Signer {
     }
 }
 
+/// Apple may refuse an identifier that the team's list does not show, such as one that differs
+/// from a registered one only by its case. Nothing refers to an extension by its identifier, so
+/// it can have another, always the same: free accounts can only register a few each week.
+fn free_identifier(
+    error: &plume_core::Error,
+    bundle_type: &BundleType,
+    id: &str,
+    team_id: &str,
+) -> Option<String> {
+    let is_taken = matches!(
+        error,
+        plume_core::Error::DeveloperApi { result_code: 9401, .. }
+    );
+    (is_taken && *bundle_type == BundleType::AppExtension).then(|| format!("{id}.{team_id}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_extension_whose_identifier_is_taken_gets_another() {
+        let error = |result_code| plume_core::Error::DeveloperApi {
+            url: String::new(),
+            result_code,
+            http_code: Some(200),
+            message: String::new(),
+        };
+        let free = |code, kind| free_identifier(&error(code), &kind, "a.b.Extension", "TEAM");
+        assert_eq!(
+            free(9401, BundleType::AppExtension).as_deref(),
+            Some("a.b.Extension.TEAM")
+        );
+        assert_eq!(free(9401, BundleType::App), None);
+        assert_eq!(free(35, BundleType::AppExtension), None);
+    }
 
     #[test]
     fn remove_url_schemes_drops_only_the_url_types() {

@@ -102,8 +102,15 @@ impl DeveloperSession {
         if let Some(app_id) = self.qh_get_app_id(team_id, identifier).await? {
             Ok(app_id)
         } else {
-            let response = self.qh_add_app_id(team_id, name, identifier).await?;
-            Ok(response.app_id)
+            match self.qh_add_app_id(team_id, name, identifier).await {
+                Ok(response) => Ok(response.app_id),
+                // Something registered at the same time may have the same identifier.
+                Err(error @ Error::DeveloperApi { .. }) => {
+                    let app_id = self.qh_get_app_id(team_id, identifier).await?;
+                    app_id.ok_or(error)
+                }
+                Err(error) => Err(error),
+            }
         }
     }
 }
