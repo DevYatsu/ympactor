@@ -23,7 +23,7 @@ use std::path::Path;
 use iced::Length::Fill;
 use iced::event::{self, Event, Status};
 use iced::keyboard::{self, Key, key};
-use iced::widget::operation::{focus_next, focus_previous};
+use iced::widget::operation::{Animation, focus_next, focus_previous, snap_to_end};
 use iced::widget::{column, container, mouse_area, pick_list, row, stack, text};
 use iced::window;
 use iced::{Element, Subscription, Task, Theme};
@@ -155,6 +155,8 @@ pub enum Message {
     // Banner
     ShowBanner(components::Banner),
     DismissBanner,
+    /// Opens the settings at their last section.
+    ShowAbout,
     AutoDismissBanner(u64),
 
     // Pending confirmations
@@ -1245,6 +1247,10 @@ impl Ympactor {
                     Task::none()
                 }
             }
+            Message::ShowAbout => Task::done(Message::NavigateToScreen(
+                YmpactorScreenType::Settings,
+            ))
+            .chain(snap_to_end(components::PAGE, Animation::Smooth)),
             Message::DismissBanner => {
                 self.banner = None;
                 Task::none()
@@ -2298,7 +2304,11 @@ impl Ympactor {
                     content = content.push(components::activity_bar(activity));
                 }
                 if let Some(banner) = &self.banner {
-                    content = content.push(components::banner_view(banner, Message::DismissBanner));
+                    content = content.push(components::banner_view(
+                        banner,
+                        (about_path(), Message::ShowAbout),
+                        Message::DismissBanner,
+                    ));
                 }
                 content = content.push(self.view_current_screen());
 
@@ -2992,6 +3002,11 @@ impl Ympactor {
     }
 }
 
+/// How a message names the section of the settings that has the updates.
+fn about_path() -> String {
+    format!("{} › {}", t!("nav_settings"), t!("settings_section_about"))
+}
+
 /// Whether a device that connects while none is selected gets selected: not when the user's
 /// choice is only away, or the next app could go to someone else's phone.
 fn becomes_selected(device: &Device, away: Option<&Device>) -> bool {
@@ -3018,5 +3033,17 @@ mod tests {
         assert!(becomes_selected(&mine, None));
         assert!(becomes_selected(&device("mine", 7), Some(&mine)));
         assert!(!becomes_selected(&device("other", 2), Some(&mine)));
+    }
+    #[test]
+    fn the_update_banners_link_to_the_settings_in_every_language() {
+        for locale in rust_i18n::available_locales!() {
+            let path = format!(
+                "{} › {}",
+                t!("nav_settings", locale = locale),
+                t!("settings_section_about", locale = locale)
+            );
+            assert!(t!("update_banner", locale = locale).contains(&path), "{locale}");
+            assert!(t!("update_ready_banner", locale = locale).contains(&path), "{locale}");
+        }
     }
 }
