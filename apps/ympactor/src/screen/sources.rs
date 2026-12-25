@@ -1,5 +1,7 @@
+use std::borrow::Cow;
+
 use iced::widget::{button, column, container, progress_bar, row, text, text_input};
-use iced::{Alignment, Element, Fill, Task, Theme};
+use iced::{Alignment, Element, Fill, Task};
 use plume_utils::Package;
 use rust_i18n::t;
 
@@ -15,13 +17,15 @@ const MAX_ROWS: usize = 50;
 #[derive(Debug, Clone)]
 pub enum Message {
     UrlChanged(String),
+    LinkChanged(String),
     SearchChanged(String),
     AddSource,
+    Retry(String),
     SourceLoaded(String, Result<Source, String>),
-    /// The root saves or removes the source.
+    /// The root saves the source, or asks whether to remove it.
     SaveSource(String),
     RemoveSource(String),
-    DownloadUrl,
+    DownloadLink,
     Install(String, Download),
     Progress(Option<u8>),
     Downloaded(Result<Package, String>),
@@ -45,10 +49,14 @@ struct Entry {
 }
 
 pub struct SourcesScreen {
+    /// The address of the source to add.
     url: String,
+    /// The .ipa file to download.
+    link: String,
     search: String,
     entries: Vec<Entry>,
-    error: Option<String>,
+    source_error: Option<String>,
+    download_error: Option<String>,
     download: Option<ActiveDownload>,
 }
 
@@ -56,6 +64,7 @@ impl SourcesScreen {
     pub fn new(urls: &[String]) -> (Self, Task<Message>) {
         let screen = Self {
             url: String::new(),
+            link: String::new(),
             search: String::new(),
             entries: urls
                 .iter()
@@ -65,7 +74,8 @@ impl SourcesScreen {
                     is_saved: true,
                 })
                 .collect(),
-            error: None,
+            source_error: None,
+            download_error: None,
             download: None,
         };
         let tasks = urls.iter().cloned().map(Self::load);
@@ -83,14 +93,15 @@ impl SourcesScreen {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::UrlChanged(url) => self.url = url,
+            Message::LinkChanged(link) => self.link = link,
             Message::SearchChanged(search) => self.search = search,
             Message::AddSource => match sources::normalize_url(&self.url) {
                 Ok(url) if self.entries.iter().any(|entry| entry.url == url) => {
-                    self.error = None;
+                    self.source_error = None;
                     self.url.clear();
                 }
                 Ok(url) => {
-                    self.error = None;
+                    self.source_error = None;
                     self.entries.push(Entry {
                         url: url.clone(),
                         state: None,
@@ -98,8 +109,14 @@ impl SourcesScreen {
                     });
                     return Self::load(url);
                 }
-                Err(e) => self.error = Some(e),
+                Err(e) => self.source_error = Some(e),
             },
+            Message::Retry(url) => {
+                if let Some(entry) = self.entries.iter_mut().find(|entry| entry.url == url) {
+                    entry.state = None;
+                    return Self::load(url);
+                }
+            }
             Message::SourceLoaded(url, result) => {
                 let Some(index) = self.entries.iter().position(|entry| entry.url == url) else {
                     return Task::none();
@@ -109,7 +126,7 @@ impl SourcesScreen {
                     // Only keep a new source once it is known to work.
                     if let Err(e) = result {
                         self.entries.remove(index);
-                        self.error = Some(e);
+                        self.source_error = Some(e);
                         return Task::none();
                     }
                     entry.is_saved = true;
@@ -120,12 +137,12 @@ impl SourcesScreen {
                 entry.state = Some(result);
             }
             Message::RemoveSource(url) => self.entries.retain(|entry| entry.url != url),
-            Message::DownloadUrl => match sources::normalize_url(&self.url) {
+            Message::DownloadLink => match sources::normalize_url(&self.link) {
                 Ok(url) => {
                     let name = url.clone();
                     return self.start_download(name, Download { url, sha256: None });
                 }
-                Err(e) => self.error = Some(e),
+                Err(e) => self.download_error = Some(e),
             },
             Message::Install(name, download) => return self.start_download(name, download),
             Message::Progress(percent) => {
@@ -137,7 +154,7 @@ impl SourcesScreen {
                 self.download = None;
                 match result {
                     Ok(package) => return Task::done(Message::PackageReady(package)),
-                    Err(e) => self.error = Some(e),
+                    Err(e) => self.download_error = Some(e),
                 }
             }
             Message::CancelDownload => self.download = None,
@@ -151,7 +168,7 @@ impl SourcesScreen {
         if self.download.is_some() {
             return Task::none();
         }
-        self.error = None;
+        self.download_error = None;
 
         let (tx, rx) = futures::channel::mpsc::unbounded();
         std::thread::spawn(move || {
@@ -203,51 +220,37 @@ impl SourcesScreen {
             body = body.push(self.view_source(entry));
         }
 
-        components::page(
-            t!("sources_title").to_string(),
-            Some(t!("sources_subtitle").to_string()),
-            vec![
-                button(text(t!("back")))
-                    .on_press(Message::Back)
-                    .style(appearance::s_button)
-                    .into(),
-            ],
+        components::page_with_header(
+            super::general::install_header(true, Message::Back),
             body.into(),
         )
     }
 
     fn view_input(&self) -> Element<'_, Message> {
-        let has_url = !self.url.trim().is_empty();
-        let mut content = column![
-            text_input("https://", &self.url)
-                .style(appearance::s_text_input)
-                .on_input(Message::UrlChanged)
-                .padding(8),
-            row![
-                button(text(t!("sources_add")))
-                    .on_press_maybe(has_url.then_some(Message::AddSource))
-                    .style(appearance::p_button),
-                button(text(t!("sources_download_ipa")))
-                    .on_press_maybe(
-                        (has_url && self.download.is_none()).then_some(Message::DownloadUrl)
-                    )
-                    .style(appearance::s_button),
+        components::card(
+            column![
+                address_field(
+                    t!("sources_address"),
+                    Some(t!("sources_warning")),
+                    &self.url,
+                    Message::UrlChanged,
+                    t!("sources_add"),
+                    Some(Message::AddSource),
+                    &self.source_error,
+                ),
+                address_field(
+                    t!("sources_link"),
+                    None,
+                    &self.link,
+                    Message::LinkChanged,
+                    t!("sources_download_ipa"),
+                    self.download.is_none().then_some(Message::DownloadLink),
+                    &self.download_error,
+                ),
             ]
-            .spacing(appearance::SPACE_S),
-            text(t!("sources_warning"))
-                .size(appearance::FONT_CAPTION)
-                .style(|theme: &Theme| text::Style {
-                    color: Some(appearance::muted_text(theme)),
-                }),
-        ]
-        .spacing(appearance::SPACE_M);
-        if let Some(error) = &self.error {
-            content = content.push(components::copyable_error(
-                error.clone(),
-                appearance::FONT_CAPTION,
-            ));
-        }
-        components::card(content.into())
+            .spacing(appearance::SPACE_L)
+            .into(),
+        )
     }
 
     fn view_download<'a>(&'a self, download: &'a ActiveDownload) -> Element<'a, Message> {
@@ -284,10 +287,16 @@ impl SourcesScreen {
                 .font(appearance::bold_font())
                 .size(appearance::FONT_SUBHEAD),
             container(text("")).width(Fill),
+            matches!(entry.state, Some(Err(_))).then(|| {
+                button(text(t!("progress_retry")))
+                    .on_press(Message::Retry(entry.url.clone()))
+                    .style(appearance::s_button)
+            }),
             button(text(t!("options_remove")))
                 .on_press(Message::RemoveSource(entry.url.clone()))
-                .style(appearance::s_button),
+                .style(appearance::q_button),
         ]
+        .spacing(appearance::SPACE_S)
         .align_y(Alignment::Center);
 
         let content: Element<'_, Message> = match &entry.state {
@@ -339,4 +348,41 @@ impl SourcesScreen {
             .spacing(appearance::SPACE_S)
             .into()
     }
+}
+
+/// An address to type, with the button that uses it and what went wrong with the last one.
+/// `on_submit` is `None` while the button must wait.
+fn address_field<'a>(
+    label: Cow<'a, str>,
+    helper: Option<Cow<'a, str>>,
+    value: &'a str,
+    on_input: fn(String) -> Message,
+    action: Cow<'a, str>,
+    on_submit: Option<Message>,
+    error: &Option<String>,
+) -> Element<'a, Message> {
+    let on_submit = on_submit.filter(|_| !value.trim().is_empty());
+    let control = row![
+        text_input("https://", value)
+            .style(appearance::s_text_input)
+            .on_input(on_input)
+            .on_submit_maybe(on_submit.clone())
+            .padding(8),
+        button(text(action))
+            .on_press_maybe(on_submit)
+            .style(appearance::s_button),
+    ]
+    .spacing(appearance::SPACE_S)
+    .align_y(Alignment::Center);
+    let error = error
+        .clone()
+        .map(|error| components::copyable_error(error, appearance::FONT_CAPTION));
+    column![components::field(
+        label.to_string(),
+        helper.map(|helper| helper.to_string()),
+        control.into()
+    )]
+    .push(error)
+    .spacing(appearance::SPACE_XS)
+    .into()
 }

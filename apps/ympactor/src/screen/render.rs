@@ -122,7 +122,9 @@ pub(super) fn progress(app: &mut Ympactor, events: Vec<InstallEvent>) {
         re_signs: true,
         auto_refresh: true,
     });
-    screen.is_installing = true;
+    let (_, rx) = std::sync::mpsc::channel();
+    let (abort, _) = futures::future::AbortHandle::new_pair();
+    screen.start_installation(std::sync::Arc::new(std::sync::Mutex::new(rx)), abort);
     for event in events {
         let _ = screen.update(progress::Message::Event(event));
     }
@@ -233,6 +235,22 @@ fn screens() {
     let youtube = || Ympactor::package_screen(package("YouTube", "com.google.ios.youtube"));
     app.current_screen = YmpactorScreen::Installer(youtube());
     shot(&app, "options");
+    use package::{Message as Options, Section};
+    let sections = [Section::App, Section::Features, Section::Signing, Section::Tweaks];
+    let changes = sections.map(Options::ToggleSection);
+    let changes = [Options::ToggleGameMode(true), Options::ToggleFileSharing(true)]
+        .into_iter()
+        .chain(changes);
+    for (index, change) in changes.enumerate() {
+        if index == 2 {
+            shot(&app, "options-changed");
+        }
+        let _ = app.update(Message::InstallerScreen(change));
+    }
+    shot(&app, "options-open");
+    let _ = app.update(Message::PreviousScreen);
+    shot(&app, "options-discard");
+    app.pending_confirm = None;
     let devices = vec![device("Sam's iPhone", 1), device("Living room iPad", 2)];
     app.devices = devices;
     app.queue = Some(queue::QueueScreen::new(
@@ -245,6 +263,9 @@ fn screens() {
     ));
     app.current_screen = YmpactorScreen::Queue;
     shot(&app, "queue");
+    let toggle = queue::Message::ToggleDevice(app.devices[0].udid.clone(), false);
+    let _ = app.update(Message::QueueScreen(toggle));
+    shot(&app, "queue-no-device");
     app.queue = None;
 
     let steps = || {
@@ -265,6 +286,8 @@ fn screens() {
     ));
     progress(&mut app, events);
     shot(&app, "failure");
+    let _ = app.update(Message::ProgressScreen(progress::Message::ToggleDetails));
+    shot(&app, "failure-details");
     let mut events = steps();
     events.push(InstallEvent::Done(InstallOutcome::Installed));
     progress(&mut app, events);

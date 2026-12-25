@@ -273,7 +273,7 @@ impl QueueScreen {
                 if let Some((_, state)) = self.jobs.get_mut(index) {
                     *state = match event {
                         InstallEvent::Step(_, percent, speed) => JobState::Running(percent, speed),
-                        InstallEvent::Done(InstallOutcome::ExportCancelled) => JobState::Skipped,
+                        InstallEvent::Done(InstallOutcome::Cancelled) => JobState::Skipped,
                         InstallEvent::Done(_) => JobState::Done,
                         InstallEvent::Failed(e) => JobState::Failed(e),
                     };
@@ -402,10 +402,18 @@ impl QueueScreen {
             .items
             .iter()
             .any(|item| item.options.install_mode == SignerInstallMode::Install);
-        let can_start = !self.items.is_empty() && (connected || !needs_device);
+        let reason = if self.items.is_empty() {
+            Some(t!("queue_reason_no_app"))
+        } else if needs_device && !connected {
+            Some(t!("queue_reason_no_device"))
+        } else {
+            None
+        };
+        let can_start = reason.is_none();
+        let subtitle = reason.unwrap_or_else(|| t!("queue_subtitle"));
         components::page(
             t!("queue_title").to_string(),
-            Some(t!("queue_subtitle").to_string()),
+            Some(subtitle.to_string()),
             vec![
                 button(text(t!("cancel")))
                     .on_press(Message::Close)
@@ -439,7 +447,7 @@ impl QueueScreen {
                 JobState::Done => (StatusKind::Ok, t!("progress_done").to_string()),
                 JobState::Skipped => (
                     StatusKind::Neutral,
-                    t!("login_error_cancelled").to_string(),
+                    t!("queue_skipped").to_string(),
                 ),
                 JobState::Failed(_) => (StatusKind::Danger, t!("queue_failed").to_string()),
             };
