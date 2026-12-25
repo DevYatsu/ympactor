@@ -736,31 +736,36 @@ async fn save_for_refresh(
             name: dev.name.clone(),
             account: account.email().clone(),
             apps: Vec::new(),
+            removed: Vec::new(),
             is_mac: dev.is_mac,
         });
 
+    // The copies this one replaces, also when the app had been removed from the device.
+    let mut replaced: Vec<_> = refresh_device
+        .removed
+        .extract_if(.., |a| a.bundle_id == refresh_app.bundle_id)
+        .map(|a| a.path)
+        .collect();
     let existing = refresh_device
         .apps
         .iter_mut()
         .find(|a| a.bundle_id == refresh_app.bundle_id);
-    let replaced = match existing {
-        Some(app) => Some(std::mem::replace(app, refresh_app).path),
-        None => {
-            refresh_device.apps.push(refresh_app);
-            None
-        }
-    };
+    match existing {
+        Some(app) => replaced.push(std::mem::replace(app, refresh_app).path),
+        None => refresh_device.apps.push(refresh_app),
+    }
 
     store
         .add_or_update_refresh_device_sync(refresh_device)
         .map_err(|e| e.to_string())?;
 
-    // The replaced copy is stale; delete it, but only inside our refresh store.
-    if let Some(old_path) = replaced
-        && old_path.starts_with(get_data_path().join("refresh_store"))
-        && let Err(e) = tokio::fs::remove_dir_all(&old_path).await
-    {
-        log::warn!("Failed to delete old refresh copy at {old_path:?}: {e}");
+    // The replaced copies are stale; delete them, but only inside our refresh store.
+    for old_path in replaced {
+        if old_path.starts_with(get_data_path().join("refresh_store"))
+            && let Err(e) = tokio::fs::remove_dir_all(&old_path).await
+        {
+            log::warn!("Failed to delete old refresh copy at {old_path:?}: {e}");
+        }
     }
 
     Ok(())

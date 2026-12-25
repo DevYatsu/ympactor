@@ -2020,7 +2020,7 @@ impl Impactor {
                                         .apps
                                         .retain(|a| a.path.to_string_lossy() != app_path);
 
-                                    if refresh_device.apps.is_empty() {
+                                    if refresh_device.is_empty() {
                                         let _ = store.remove_refresh_device_sync(&udid);
                                     } else {
                                         let _ =

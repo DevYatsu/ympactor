@@ -10,10 +10,17 @@ pub struct RefreshDevice {
     pub name: String,          // Device name
     pub account: String,       // Email
     pub apps: Vec<RefreshApp>, // Device apps to refresh
-    pub is_mac: bool,          // m1 sideloading
+    /// Apps the user removed from the device, kept with their copies in case they come back.
+    #[serde(default)]
+    pub removed: Vec<RefreshApp>,
+    pub is_mac: bool, // m1 sideloading
 }
 
 impl RefreshDevice {
+    pub fn is_empty(&self) -> bool {
+        self.apps.is_empty() && self.removed.is_empty()
+    }
+
     /// Email of the account that signs `app`.
     pub fn account_for<'a>(&'a self, app: &'a RefreshApp) -> &'a str {
         app.account.as_deref().unwrap_or(&self.account)
