@@ -65,7 +65,7 @@ pub(crate) fn classify(error: &str) -> LoginErrorKind {
         }
 
     // 7. Anisette / device identity failure
-    if has("anisette") || has("-36607") || has("provisioning") {
+    if super::install_error::is_identity_rejected(error) || has("anisette") || has("provisioning") {
         return LoginErrorKind::AnisetteFailed;
     }
 
@@ -335,6 +335,10 @@ mod tests {
         );
         assert_eq!(
             classify("Anisette error -36607"),
+            LoginErrorKind::AnisetteFailed
+        );
+        assert_eq!(
+            classify("Authentication SRP error -29004: Environment Mismatch"),
             LoginErrorKind::AnisetteFailed
         );
         assert_eq!(

@@ -34,7 +34,7 @@ pub enum Message {
     Frame,
     Back,
     Retry,
-    SignInAgain,
+    Fix(install_error::Fix),
     InstallAnother,
     Done,
     ViewApps,
@@ -173,7 +173,7 @@ impl ProgressScreen {
             // Navigation messages are handled by the root.
             Message::Back
             | Message::Retry
-            | Message::SignInAgain
+            | Message::Fix(_)
             | Message::InstallAnother
             | Message::ViewApps
             | Message::Done
@@ -284,7 +284,7 @@ impl ProgressScreen {
             .into(),
         );
 
-        let mut buttons = row![
+        let buttons = row![
             button(text(t!("progress_copy_error")))
                 .on_press(Message::CopyError)
                 .style(appearance::s_button),
@@ -296,15 +296,8 @@ impl ProgressScreen {
                 .style(appearance::p_button),
         ]
         .spacing(appearance::SPACE_M)
-        .align_y(iced::Alignment::Center);
-
-        if kind == install_error::InstallErrorKind::SessionExpired {
-            buttons = buttons.push(
-                button(text(t!("progress_sign_in_again")))
-                    .on_press(Message::SignInAgain)
-                    .style(appearance::p_button),
-            );
-        }
+        .align_y(iced::Alignment::Center)
+        .push(install_error::fix_button(err, Message::Fix));
 
         // The failure content grows with the error text, so it scrolls; the
         // card and its buttons stay centered horizontally.

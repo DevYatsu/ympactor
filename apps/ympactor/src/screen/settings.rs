@@ -8,6 +8,7 @@ use rust_i18n::t;
 use super::signing_assets::{self, AssetsState};
 use crate::appearance;
 use crate::screen::components;
+use crate::screen::install_error;
 use crate::screen::sensitive_text::{Mask, sensitive_text};
 use crate::signing_assets::{Removal, SigningAssets};
 use crate::updates::Release;
@@ -50,6 +51,8 @@ pub enum Message {
     ToggleAutoStart(bool),
     SelectLocale(Option<String>),
     ResetAnisetteData,
+    /// Handled by the root.
+    Fix(install_error::Fix),
     OpenLink(std::borrow::Cow<'static, str>),
     CheckForUpdates,
     DownloadUpdate(Release),
@@ -237,6 +240,7 @@ impl SettingsScreen {
                 });
 
                 let mut subtitle = None;
+                let mut fix_btn = None;
                 if is_selected {
                     let team_id = account.team_id();
                     let is_loading = self.loading_teams.as_ref() == Some(*email);
@@ -247,6 +251,7 @@ impl SettingsScreen {
                         subtitle = Some(
                             t!("settings_couldnt_load_teams", error = err.clone()).to_string(),
                         );
+                        fix_btn = install_error::fix_button(err, Message::Fix);
                     } else {
                         let current_team = if !team_id.is_empty() {
                             teams.iter().find(|t| t.id == *team_id).cloned()
@@ -302,7 +307,12 @@ impl SettingsScreen {
                         .size(appearance::FONT_BODY)
                         .into(),
                     subtitle,
-                    Some(select_btn.into()),
+                    Some(
+                        row![select_btn]
+                            .push(fix_btn)
+                            .spacing(appearance::SPACE_S)
+                            .into(),
+                    ),
                 ));
             }
         }

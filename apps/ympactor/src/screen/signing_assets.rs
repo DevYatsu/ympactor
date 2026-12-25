@@ -5,6 +5,7 @@ use iced::{Element, Theme};
 use rust_i18n::t;
 
 use super::components;
+use super::install_error;
 use super::settings::Message;
 use crate::appearance;
 use crate::signing_assets::{Removal, SigningAssets};
@@ -57,10 +58,12 @@ pub fn view<'a>(
     .spacing(appearance::SPACE_M);
 
     if let Some(error) = &state.error {
-        content = content.push(components::copyable_error(
-            error.clone(),
-            appearance::FONT_CAPTION,
-        ));
+        content = content
+            .push(components::copyable_error(
+                error.clone(),
+                appearance::FONT_CAPTION,
+            ))
+            .push(install_error::fix_button(error, Message::Fix));
     }
 
     if let Some(assets) = &state.assets {

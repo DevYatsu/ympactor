@@ -9,7 +9,7 @@ use rust_i18n::t;
 
 use crate::appearance;
 use crate::refresh::Refreshing;
-use crate::screen::{components, scene};
+use crate::screen::{components, install_error, scene};
 
 /// Status of a refresh app, computed from its fields at a given moment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,6 +124,8 @@ pub enum Message {
     },
     /// Ask the root to enable launch at login.
     EnableAutoStart,
+    /// Ask the root to fix what made a refresh fail.
+    Fix(install_error::Fix),
     /// Navigate to the Install screen.
     NavigateToInstall,
 }
@@ -550,6 +552,7 @@ impl AppsScreen {
                     appearance::FONT_CAPTION,
                 ));
             }
+            details = details.push(install_error::fix_button(error, Message::Fix));
         }
 
         let mut col = column![
