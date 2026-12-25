@@ -11,7 +11,7 @@
 	<key>CFBundleExecutable</key>
 	<string>Ympactor</string>
 	<key>CFBundleIdentifier</key>
-	<string>dev.khcrysalis.Ympactor</string>
+	<string>dev.yatsu.Ympactor</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>

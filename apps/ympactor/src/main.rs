@@ -73,7 +73,7 @@ fn main() -> iced::Result {
     // For notifications on macOS.
     #[cfg(target_os = "macos")]
     {
-        notify_rust::set_application("dev.khcrysalis.Ympactor").ok();
+        notify_rust::set_application("dev.yatsu.Ympactor").ok();
     }
 
     plume_core::secrets::enable();

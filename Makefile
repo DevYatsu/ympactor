@@ -1,4 +1,4 @@
-ID := dev.khcrysalis.Ympactor
+ID := dev.yatsu.Ympactor
 ifeq ($(OS),Windows_NT)
 OS := windows
 # TODO: i don't know how to get this on windows
