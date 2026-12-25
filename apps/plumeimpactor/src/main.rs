@@ -64,6 +64,9 @@ fn main() -> iced::Result {
         }
     }
 
+    // Only now: another instance may be using them.
+    std::thread::spawn(startup::delete_leftover_packages);
+
     // For tray on linux.
     #[cfg(target_os = "linux")]
     {

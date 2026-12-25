@@ -172,7 +172,7 @@ impl GeneralScreen {
     ) -> Element<'_, Message> {
         let is_hovering = self.is_hovering;
         let drop_zone_style = move |theme: &Theme| {
-            let palette = theme.palette();
+            let palette = theme.seed();
             container::Style {
                 background: if is_hovering {
                     Some(iced::Background::Color(palette.primary.scale_alpha(0.08)))
@@ -236,7 +236,7 @@ impl GeneralScreen {
                     .font(appearance::bold_font())
                     .size(appearance::FONT_TITLE)
                     .style(|theme: &Theme| text::Style {
-                        color: Some(theme.palette().text),
+                        color: Some(theme.seed().text),
                     }),
                 text(t!("home_drop_hint"))
                     .size(appearance::FONT_CAPTION)

@@ -97,16 +97,16 @@ async fn open_session(account: &GsaAccount) -> Result<DeveloperSession, String> 
 
 pub async fn load(account: GsaAccount) -> Result<SigningAssets, String> {
     let session = open_session(&account).await?;
-    let teams = session
+    let teams = &session
         .qh_list_teams()
         .await
         .map_err(|e| e.to_string())?
         .teams;
     let wanted = account.team_id();
     let team = if wanted.is_empty() {
-        teams.into_iter().next()
+        teams.first()
     } else {
-        teams.into_iter().find(|team| team.team_id == *wanted)
+        teams.iter().find(|team| team.team_id == *wanted)
     }
     .ok_or_else(|| t!("install_error_no_teams").to_string())?;
 
@@ -124,8 +124,8 @@ pub async fn load(account: GsaAccount) -> Result<SigningAssets, String> {
 
     Ok(SigningAssets {
         email: account.email().clone(),
-        team_id: team.team_id,
-        team_name: team.name,
+        team_id: team.team_id.clone(),
+        team_name: team.name.clone(),
         is_free: team.xcode_free_only,
         app_ids,
         quota,

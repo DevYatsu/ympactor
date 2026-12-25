@@ -6,8 +6,9 @@ use crate::appearance;
 
 pub(crate) fn default_settings() -> iced::Settings {
     iced::Settings {
-        default_font: appearance::p_font(),
-        default_text_size: appearance::THEME_FONT_SIZE.into(),
+        font: appearance::p_font(),
+        text_size: appearance::THEME_FONT_SIZE.into(),
+        line_height: iced::widget::text::LineHeight::Relative(1.3),
         fonts: appearance::load_fonts(),
         ..Default::default()
     }

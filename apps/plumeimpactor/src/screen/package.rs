@@ -521,14 +521,15 @@ impl PackageScreen {
         let pkg_id = pkg.get_bundle_identifier().unwrap_or_default();
         let pkg_ver = pkg.get_version().unwrap_or_default();
 
-        let name_value = self.options.custom_name.as_ref().unwrap_or(&pkg_name);
-        let id_value = self.options.custom_identifier.as_ref().unwrap_or(&pkg_id);
-        let ver_value = self.options.custom_version.as_ref().unwrap_or(&pkg_ver);
+        let name_value = self.options.custom_name.clone().unwrap_or(pkg_name);
+        let id_value = self.options.custom_identifier.clone().unwrap_or(pkg_id);
+        let ver_value = self.options.custom_version.clone().unwrap_or(pkg_ver);
 
         let name_field = components::field(
             t!("options_name").to_string(),
             None,
             text_input("example", name_value)
+                .style(appearance::s_text_input)
                 .on_input(Message::UpdateCustomName)
                 .padding(8)
                 .into(),
@@ -537,14 +538,15 @@ impl PackageScreen {
         let bundle_id_field = components::field(
             t!("options_identifier").to_string(),
             Some(t!("options_helper_bundle_id").to_string()),
-            text_input("com.example.app", id_value)
+            text_input("com.example.app", id_value.clone())
+                .style(appearance::s_text_input)
                 .on_input(Message::UpdateCustomIdentifier)
                 .font(appearance::mono_font())
                 .padding(8)
                 .into(),
         );
 
-        let bundle_id_field = match validate_bundle_id(id_value) {
+        let bundle_id_field = match validate_bundle_id(&id_value) {
             Ok(()) => bundle_id_field,
             Err(err) => column![bundle_id_field, error_text(bundle_id_error_message(err)),]
                 .spacing(appearance::SPACE_XS)
@@ -555,6 +557,7 @@ impl PackageScreen {
             t!("options_version").to_string(),
             None,
             text_input("1.0.0", ver_value)
+                .style(appearance::s_text_input)
                 .on_input(Message::UpdateCustomVersion)
                 .font(appearance::mono_font())
                 .padding(8)
@@ -664,13 +667,14 @@ impl PackageScreen {
             Some(install_helper),
             container(
                 pick_list(
+                    Some(InstallChoice(self.options.install_mode)),
                     &[
                         InstallChoice(SignerInstallMode::Install),
                         InstallChoice(SignerInstallMode::Export),
                     ][..],
-                    Some(InstallChoice(self.options.install_mode)),
-                    |choice| Message::UpdateInstallMode(choice.0),
+                    ToString::to_string,
                 )
+                .on_select(|choice| Message::UpdateInstallMode(choice.0))
                 .style(appearance::s_pick_list)
                 .placeholder(t!("options_mode_desc")),
             )
@@ -689,14 +693,15 @@ impl PackageScreen {
             Some(signing_helper),
             container(
                 pick_list(
+                    Some(SigningChoice(self.options.mode)),
                     &[
                         SigningChoice(SignerMode::Pem),
                         SigningChoice(SignerMode::Adhoc),
                         SigningChoice(SignerMode::None),
                     ][..],
-                    Some(SigningChoice(self.options.mode)),
-                    |choice| Message::UpdateSignerMode(choice.0),
+                    ToString::to_string,
                 )
+                .on_select(|choice| Message::UpdateSignerMode(choice.0))
                 .style(appearance::s_pick_list)
                 .placeholder(t!("options_signing_desc")),
             )
@@ -821,8 +826,7 @@ impl PackageScreen {
         // the scrollable content above it.
         container(
             container(footer)
-                .width(Fill)
-                .max_width(appearance::CONTENT_MAX_WIDTH)
+                .width(Fill.max(appearance::CONTENT_MAX_WIDTH))
                 .padding(iced::Padding {
                     top: appearance::SPACE_S,
                     bottom: appearance::SPACE_L,
@@ -968,7 +972,7 @@ fn muted_text<'a, M: 'a>(content: impl Into<String>) -> Element<'a, M> {
     text(content.into())
         .size(appearance::THEME_FONT_SIZE_SMALL)
         .style(|theme: &Theme| text::Style {
-            color: Some(theme.palette().text.scale_alpha(0.7)),
+            color: Some(theme.seed().text.scale_alpha(0.7)),
         })
         .into()
 }
@@ -978,7 +982,7 @@ fn error_text<'a, M: 'a>(content: impl Into<String>) -> Element<'a, M> {
     text(content.into())
         .size(appearance::THEME_FONT_SIZE_SMALL)
         .style(|theme: &Theme| text::Style {
-            color: Some(theme.palette().danger),
+            color: Some(theme.seed().danger),
         })
         .into()
 }

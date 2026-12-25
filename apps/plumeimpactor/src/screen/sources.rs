@@ -193,7 +193,8 @@ impl SourcesScreen {
             ));
         } else {
             body = body.push(
-                text_input(&t!("sources_search"), &self.search)
+                text_input(t!("sources_search"), &self.search)
+                    .style(appearance::s_text_input)
                     .on_input(Message::SearchChanged)
                     .padding(8),
             );
@@ -219,6 +220,7 @@ impl SourcesScreen {
         let has_url = !self.url.trim().is_empty();
         let mut content = column![
             text_input("https://", &self.url)
+                .style(appearance::s_text_input)
                 .on_input(Message::UrlChanged)
                 .padding(8),
             row![

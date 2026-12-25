@@ -150,7 +150,7 @@ impl DeveloperTools {
             Message::FilterChanged(filter) => self.log_filter = filter,
             Message::CopyLogs => {
                 let lines: Vec<&str> = self.matching_lines().collect();
-                return iced::clipboard::write(lines.join("\n"));
+                return iced::clipboard::write(lines.join("\n")).discard();
             }
         }
         Task::none()
@@ -195,7 +195,7 @@ impl DeveloperTools {
                 text(message)
                     .size(appearance::FONT_BODY)
                     .style(|theme: &iced::Theme| text::Style {
-                        color: Some(theme.palette().success),
+                        color: Some(theme.seed().success),
                     })
                     .into(),
             ),
@@ -269,7 +269,8 @@ impl DeveloperTools {
         column![
             header,
             row![
-                text_input(&t!("dev_logs_filter"), &self.log_filter)
+                text_input(t!("dev_logs_filter"), &self.log_filter)
+                    .style(appearance::s_text_input)
                     .on_input(Message::FilterChanged)
                     .padding(8),
                 button(text(t!("utilities_copy")))

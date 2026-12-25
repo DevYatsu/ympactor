@@ -198,7 +198,8 @@ impl OnboardingScreen {
         )
         .direction(appearance::thin_scrollbar())
         .style(appearance::s_scrollable);
-        container(container(content).max_width(max_width + 2.0 * appearance::SCROLLBAR_GUTTER))
+        let max_width = max_width + 2.0 * appearance::SCROLLBAR_GUTTER;
+        container(container(content).width(iced::Length::Fit.max(max_width)))
             .width(Fill)
             .height(Fill)
             .center(Fill)
@@ -228,7 +229,7 @@ impl OnboardingScreen {
         let point = |number, title, body| {
             column![
                 row![
-                    components::marker(number, |theme| theme.palette().primary, false),
+                    components::marker(number, |theme| theme.seed().primary, false),
                     text(title).font(appearance::bold_font()),
                 ]
                 .spacing(appearance::SPACE_S)
@@ -279,7 +280,7 @@ impl OnboardingScreen {
             ]
             .spacing(appearance::SPACE_XL)
             .align_x(Alignment::Center)
-            .max_width(appearance::CONTENT_MAX_WIDTH),
+            .width(iced::Length::Fit.max(appearance::CONTENT_MAX_WIDTH)),
         )
         .padding(iced::Padding::ZERO.horizontal(appearance::SPACE_M))
         .center(Fill)
@@ -356,7 +357,7 @@ impl OnboardingScreen {
             row![
                 components::marker(
                     if is_done { "✓" } else { number },
-                    |theme| theme.palette().primary,
+                    |theme| theme.seed().primary,
                     is_done,
                 ),
                 text(label),
@@ -406,7 +407,7 @@ impl OnboardingScreen {
                 Ok(()) => {
                     status_extra = status_extra.push(text(t!("onboarding_pair_success")).style(
                         |theme: &iced::Theme| text::Style {
-                            color: Some(theme.palette().success),
+                            color: Some(theme.seed().success),
                         },
                     ));
                 }

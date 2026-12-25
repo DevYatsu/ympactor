@@ -683,7 +683,7 @@ pub(crate) async fn run_installation(
     Ok(outcome)
 }
 
-/// Copies the signed app to `copy_path` and enrols it in auto-refresh.
+/// Moves the signed app to `copy_path` and enrols it in auto-refresh.
 async fn save_for_refresh(
     package_file: &Bundle,
     copy_path: &std::path::Path,
@@ -694,7 +694,9 @@ async fn save_for_refresh(
 ) -> Result<(), String> {
     use plume_core::MobileProvision;
 
-    plume_utils::copy_dir_recursively(package_file.bundle_dir(), copy_path)
+    let name = package_file.get_name();
+    let bundle_id = package_file.get_bundle_identifier();
+    plume_utils::move_dir(package_file.bundle_dir(), copy_path)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -707,8 +709,8 @@ async fn save_for_refresh(
         .unwrap_or_else(|_| chrono::Utc::now() + chrono::Duration::days(4));
 
     let refresh_app = plume_store::RefreshApp {
-        name: package_file.get_name(),
-        bundle_id: package_file.get_bundle_identifier(),
+        name,
+        bundle_id,
         path: copy_path.to_path_buf(),
         scheduled_refresh: expires_at - chrono::Duration::days(3),
         expires_at: Some(expires_at),
@@ -851,10 +853,10 @@ pub(crate) async fn fetch_teams(
 
     Ok(teams_response
         .teams
-        .into_iter()
+        .iter()
         .map(|t| crate::screen::settings::Team {
-            name: t.name,
-            id: t.team_id,
+            name: t.name.clone(),
+            id: t.team_id.clone(),
         })
         .collect())
 }

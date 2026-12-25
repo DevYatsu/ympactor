@@ -5,10 +5,10 @@ use super::{THEME_CORNER_RADIUS, lighten, muted_text, raised};
 
 /// Secondary pick list style
 pub fn s_pick_list(theme: &Theme, status: pick_list::Status) -> pick_list::Style {
-    let palette = theme.palette();
+    let palette = theme.seed();
 
     match status {
-        pick_list::Status::Active => pick_list::Style {
+        pick_list::Status::Active | pick_list::Status::Disabled => pick_list::Style {
             text_color: palette.text,
             placeholder_color: muted_text(theme),
             handle_color: palette.text,

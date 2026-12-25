@@ -291,7 +291,7 @@ async fn register_device(args: RegisterDeviceArgs) -> Result<()> {
 }
 
 pub async fn teams(session: &DeveloperSession) -> Result<String> {
-    let teams = session.qh_list_teams().await?.teams;
+    let teams = &session.qh_list_teams().await?.teams;
 
     if teams.len() == 1 {
         return Ok(teams[0].team_id.clone());

@@ -306,12 +306,13 @@ impl LoginForm {
 
     fn view_login(&self) -> Element<'_, Message> {
         let email_input = text_input("name@example.com", &self.email)
+            .style(appearance::s_text_input)
             .on_input(Message::EmailChanged)
             .padding(appearance::SPACE_S)
             .width(Fill);
 
-        let password_placeholder = t!("login_password_placeholder").to_string();
-        let mut password_input = text_input(&password_placeholder, &self.password)
+        let mut password_input = text_input(t!("login_password_placeholder"), &self.password)
+            .style(appearance::s_text_input)
             .on_input(Message::PasswordChanged)
             .secure(!self.show_password)
             .padding(appearance::SPACE_S)
@@ -357,11 +358,14 @@ impl LoginForm {
     }
 
     fn view_two_factor(&self) -> Element<'_, Message> {
-        let code_placeholder = t!("login_verification_code_placeholder").to_string();
-        let mut code_input = text_input(&code_placeholder, &self.two_factor_code)
-            .on_input(Message::TwoFactorCodeChanged)
-            .padding(appearance::SPACE_S)
-            .width(Fill);
+        let mut code_input = text_input(
+            t!("login_verification_code_placeholder"),
+            &self.two_factor_code,
+        )
+        .style(appearance::s_text_input)
+        .on_input(Message::TwoFactorCodeChanged)
+        .padding(appearance::SPACE_S)
+        .width(Fill);
         if !self.is_logging_in {
             code_input = code_input.on_submit(Message::TwoFactorSubmit);
         }
@@ -451,7 +455,7 @@ impl LoginForm {
             .font(appearance::bold_font())
             .size(appearance::FONT_BODY)
             .style(|theme: &Theme| text::Style {
-                color: Some(theme.palette().danger),
+                color: Some(theme.seed().danger),
             });
 
         let summary = text(troubleshooting.summary).size(appearance::FONT_BODY);
@@ -547,11 +551,11 @@ impl LoginForm {
             .width(Fill)
             .style(|theme: &Theme| container::Style {
                 background: Some(iced::Background::Color(
-                    theme.palette().danger.scale_alpha(0.08),
+                    theme.seed().danger.scale_alpha(0.08),
                 )),
                 border: iced::Border {
                     width: 1.0,
-                    color: theme.palette().danger.scale_alpha(0.4),
+                    color: theme.seed().danger.scale_alpha(0.4),
                     radius: appearance::RADIUS_L.into(),
                 },
                 ..Default::default()
@@ -641,8 +645,8 @@ fn link_button<'a>(label: String, url: &'static str) -> Element<'a, Message> {
         .style(|theme: &Theme, status| iced::widget::button::Style {
             background: None,
             text_color: match status {
-                iced::widget::button::Status::Hovered => theme.palette().primary.scale_alpha(0.75),
-                _ => theme.palette().primary,
+                iced::widget::button::Status::Hovered => theme.seed().primary.scale_alpha(0.75),
+                _ => theme.seed().primary,
             },
             border: iced::Border::default(),
             shadow: iced::Shadow::default(),
