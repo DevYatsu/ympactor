@@ -32,6 +32,8 @@ pub struct AccountStore {
     anisette_server: Option<String>, // Its address. None = the default one
     #[serde(default)]
     refresh_days: Option<i64>, // None = DEFAULT_REFRESH_DAYS
+    #[serde(default)]
+    remote_addresses: HashMap<String, String>, // UDID -> address on another network
     #[serde(skip)]
     path: Option<PathBuf>,
 }
@@ -257,6 +259,23 @@ impl AccountStore {
 
     pub fn set_anisette_server_sync(&mut self, server: Option<String>) -> Result<(), Error> {
         self.anisette_server = server;
+        self.save_sync()
+    }
+
+    /// Where devices are on another network, by UDID.
+    pub fn remote_addresses(&self) -> &HashMap<String, String> {
+        &self.remote_addresses
+    }
+
+    pub fn set_remote_address_sync(
+        &mut self,
+        udid: &str,
+        address: Option<String>,
+    ) -> Result<(), Error> {
+        match address {
+            Some(address) => self.remote_addresses.insert(udid.to_string(), address),
+            None => self.remote_addresses.remove(udid),
+        };
         self.save_sync()
     }
 

@@ -56,6 +56,7 @@ pub async fn execute(args: DeviceArgs) -> Result<()> {
                     device_id: 0,
                     usbmuxd_device: None,
                     wifi_address: None,
+                    remote_address: None,
                     is_mac: true,
                 }
             } else {

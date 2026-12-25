@@ -1,4 +1,4 @@
-use iced::widget::{button, column, container, row, text, toggler};
+use iced::widget::{button, column, container, row, text, text_input, toggler};
 use iced::{Alignment, Element, Fill, Task};
 use rust_i18n::t;
 
@@ -8,6 +8,7 @@ use crate::screen::components;
 use crate::screen::developer::{self, DeveloperTools};
 use crate::screen::sensitive_text::{Mask, sensitive_text};
 use crate::subscriptions::run_in_background;
+use plume_store::AccountStore;
 use plume_utils::{Device, InstalledApp, SignerAppReal};
 use std::collections::HashMap;
 
@@ -47,6 +48,11 @@ pub enum Message {
     /// The apps of the device with this UDID.
     AllAppsLoaded(String, Result<Vec<InstalledApp>, String>),
     ShowAllApps,
+    EditAddress(String),
+    /// Where the device is on another network, or `None` to forget it.
+    SaveAddress(Option<String>),
+    /// For the device with this UDID.
+    AddressChecked(String, Result<String, String>),
     /// The root asks for confirmation first.
     Uninstall(Device, InstalledApp),
     /// For the device with this UDID.
@@ -69,11 +75,23 @@ pub struct UtilitiesScreen {
     loading: bool,
     trust_loading: bool,
     pub rppairing_enabled: bool,
+    address_input: String,
+    saved_address: Option<String>,
+    checks_address: bool,
+    address_status: Option<StatusMessage>,
 }
 
 impl UtilitiesScreen {
     pub fn new(device: Option<Device>) -> Self {
+        let saved_address = device.as_ref().and_then(|d| {
+            let store = open_store().ok()?;
+            store.remote_addresses().get(&d.udid).cloned()
+        });
         let mut screen = Self {
+            address_input: saved_address.clone().unwrap_or_default(),
+            saved_address,
+            checks_address: false,
+            address_status: None,
             developer: device
                 .clone()
                 .filter(|d| !d.is_mac)
@@ -288,6 +306,56 @@ impl UtilitiesScreen {
                 self.shows_all_apps = true;
                 Task::none()
             }
+            Message::EditAddress(input) => {
+                self.address_input = input;
+                Task::none()
+            }
+            Message::SaveAddress(Some(address)) => {
+                let Some(device) = self.device.clone() else {
+                    return Task::none();
+                };
+                self.checks_address = true;
+                self.address_status = None;
+                let udid = device.udid.clone();
+                run_in_background(
+                    move || async move {
+                        device
+                            .check_remote_address(address.clone(), get_data_path())
+                            .await
+                            .map(|()| address)
+                            .map_err(|e| e.to_string())
+                    },
+                    move |result| Message::AddressChecked(udid, result),
+                )
+            }
+            Message::SaveAddress(None) => {
+                if let Some(device) = &self.device {
+                    match save_address(&device.udid, None) {
+                        Ok(()) => {
+                            self.saved_address = None;
+                            self.address_input.clear();
+                            self.address_status = None;
+                        }
+                        Err(e) => self.address_status = Some(StatusMessage::error(e)),
+                    }
+                }
+                Task::none()
+            }
+            Message::AddressChecked(udid, result) => {
+                let result =
+                    result.and_then(|address| save_address(&udid, Some(address.clone())).map(|()| address));
+                if self.device.as_ref().is_some_and(|d| d.udid == udid) {
+                    self.checks_address = false;
+                    self.address_status = Some(match result {
+                        Ok(address) => {
+                            self.saved_address = Some(address);
+                            StatusMessage::success(t!("remote_saved"))
+                        }
+                        Err(e) => StatusMessage::error(t!("remote_failed", error = e)),
+                    });
+                }
+                Task::none()
+            }
             Message::Developer(udid, message) => match &mut self.developer {
                 Some(tools) if self.device.as_ref().is_some_and(|d| d.udid == udid) => tools
                     .update(message)
@@ -352,6 +420,10 @@ impl UtilitiesScreen {
         // Remote pairing toggle
         body = body.push(self.view_remote_pairing_section());
 
+        if self.device.as_ref().is_some_and(|d| !d.is_mac) {
+            body = body.push(self.view_address_section());
+        }
+
         if let Some(device) = self.device.as_ref().filter(|d| !d.is_mac) {
             if let Some(tools) = &self.developer {
                 let udid = &device.udid;
@@ -406,6 +478,7 @@ impl UtilitiesScreen {
                             t!("devices_connection_unknown").to_string()
                         }
                     },
+                    None if device.remote_address.is_some() => "VPN".to_string(),
                     None => t!("devices_connection_local").to_string(),
                 };
 
@@ -595,6 +668,61 @@ impl UtilitiesScreen {
         )
     }
 
+    fn view_address_section(&self) -> Element<'_, Message> {
+        let save = host(&self.address_input)
+            .filter(|address| !self.checks_address && self.saved_address.as_ref() != Some(address))
+            .map(|address| Message::SaveAddress(Some(address)));
+        let remove = self.saved_address.is_some().then(|| {
+            button(text(t!("options_remove")))
+                .on_press_maybe((!self.checks_address).then_some(Message::SaveAddress(None)))
+                .style(appearance::s_button)
+        });
+        let form = row![
+            text_input("100.64.0.1", &self.address_input)
+                .style(appearance::s_text_input)
+                .on_input(Message::EditAddress)
+                .on_submit_maybe(save.clone())
+                .padding(8)
+                .width(Fill),
+            button(text(if self.checks_address {
+                t!("utilities_loading")
+            } else {
+                t!("settings_anisette_use")
+            }))
+            .on_press_maybe(save)
+            .style(appearance::s_button),
+            remove,
+        ]
+        .spacing(appearance::SPACE_S)
+        .align_y(Alignment::Center);
+
+        let status = self.address_status.as_ref().map(|status| -> Element<'_, Message> {
+            if status.is_error {
+                components::copyable_error(status.text.clone(), appearance::FONT_CAPTION)
+            } else {
+                text(&status.text)
+                    .size(appearance::FONT_CAPTION)
+                    .style(|theme: &iced::Theme| text::Style {
+                        color: Some(theme.seed().success),
+                    })
+                    .into()
+            }
+        });
+        let helper = text(t!("remote_helper"))
+            .size(appearance::FONT_CAPTION)
+            .style(|theme: &iced::Theme| text::Style {
+                color: Some(appearance::muted_text(theme)),
+            });
+        components::section(
+            t!("remote_title").to_string(),
+            components::card(
+                column![helper, form, status]
+                    .spacing(appearance::SPACE_M)
+                    .into(),
+            ),
+        )
+    }
+
     fn view_all_apps_section<'a>(&'a self, device: &'a Device) -> Element<'a, Message> {
         let note = |content| {
             text(content)
@@ -673,5 +801,39 @@ impl UtilitiesScreen {
 
     fn app_key(app: &SignerAppReal) -> String {
         app.bundle_id.clone().unwrap_or_else(|| app.app.to_string())
+    }
+}
+
+fn open_store() -> Result<AccountStore, String> {
+    AccountStore::load_sync(&Some(get_data_path().join("accounts.json"))).map_err(|e| e.to_string())
+}
+
+fn save_address(udid: &str, address: Option<String>) -> Result<(), String> {
+    open_store()?
+        .set_remote_address_sync(udid, address)
+        .map_err(|e| e.to_string())
+}
+
+/// An IP address or a host name, without what may surround it when it is pasted.
+fn host(input: &str) -> Option<String> {
+    let host = input.trim().trim_end_matches('.');
+    let is_host = !host.is_empty()
+        && host
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | ':' | '%'));
+    is_host.then(|| host.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::host;
+
+    #[test]
+    fn only_an_address_is_accepted() {
+        assert_eq!(host(" 100.101.102.103\n").as_deref(), Some("100.101.102.103"));
+        assert_eq!(host("iphone.tail1234.ts.net.").as_deref(), Some("iphone.tail1234.ts.net"));
+        assert_eq!(host("fd7a:115c:a1e0::1").as_deref(), Some("fd7a:115c:a1e0::1"));
+        assert_eq!(host("https://100.101.102.103"), None);
+        assert_eq!(host("  "), None);
     }
 }

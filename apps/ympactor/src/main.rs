@@ -17,6 +17,7 @@ mod macos_app;
 mod recent;
 mod refresh;
 mod relaunch;
+mod remote;
 mod screen;
 mod self_update;
 mod signing_assets;
