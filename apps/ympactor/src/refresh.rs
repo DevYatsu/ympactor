@@ -497,6 +497,7 @@ impl RefreshDaemon {
         }
 
         log::info!("Starting refresh for app at {:?}", app.path);
+        let _awake = device.keep_awake().await;
 
         if app.failure_count == 0 {
             // Quiet on retries: a failing app should not spam notifications.
