@@ -2237,6 +2237,7 @@ impl Impactor {
             overlays.push(components::modal(
                 form.view(Some(t!("cancel").to_string()))
                     .map(Message::Login),
+                form.max_width(components::MODAL_WIDTH),
             ));
         }
         if let Some(pending) = &self.pending_confirm {

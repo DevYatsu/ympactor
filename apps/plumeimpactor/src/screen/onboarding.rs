@@ -187,14 +187,18 @@ impl OnboardingScreen {
 
         // Center the card both horizontally and vertically in the full-window layout.
         // The max_width caps the card at ~440px for readability.
+        let max_width = match self.step {
+            Step::SignIn => self.login_form.max_width(440.0),
+            _ => 440.0,
+        };
         let content = column![way, card].spacing(appearance::SPACE_XL);
-        // A long sign-in error must not push the buttons out of a small window.
+        // A long error must not push the buttons out of a small window.
         let content = scrollable(
             container(content).padding(iced::Padding::ZERO.horizontal(appearance::SCROLLBAR_GUTTER)),
         )
         .direction(appearance::thin_scrollbar())
         .style(appearance::s_scrollable);
-        container(container(content).max_width(440.0 + 2.0 * appearance::SCROLLBAR_GUTTER))
+        container(container(content).max_width(max_width + 2.0 * appearance::SCROLLBAR_GUTTER))
             .width(Fill)
             .height(Fill)
             .center(Fill)

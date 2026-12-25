@@ -256,11 +256,12 @@ login_verification_code_placeholder = "Kod weryfikacyjny"
 
 login_trouble_things_to_try = "Rzeczy do wypróbowania"
 login_trouble_try_again = "Spróbuj ponownie"
+login_trouble_check_password = "Twój e-mail lub hasło również mogą być nieprawidłowe. Sprawdź je."
 login_trouble_show_details = "Pokaż szczegóły techniczne"
 login_trouble_hide_details = "Ukryj szczegóły techniczne"
 
 login_trouble_apple_unavailable_title = "Serwer logowania Apple odrzucił żądanie"
-login_trouble_apple_unavailable_summary = "Apple odpowiedział z HTTP %{code}. To pochodzi od Apple i zwykle jest tymczasowe. Twoje hasło nie jest problemem."
+login_trouble_apple_unavailable_summary = "Apple odpowiedział z HTTP %{code}. To pochodzi od Apple i zwykle jest tymczasowe."
 login_trouble_apple_unavailable_step1 = "Poczekaj 15-30 minut, potem spróbuj ponownie. Kilka prób z rzędu może wywołać tymczasowy blok."
 login_trouble_apple_unavailable_step2 = "Zresetuj dane Anisette. Apple może odrzucać tożsamość urządzenia, którą wysyła Ympactor."
 login_trouble_apple_unavailable_step3 = "Wyłącz wszelkie VPN, proxy lub iCloud Private Relay, potem spróbuj ponownie."

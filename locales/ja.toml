@@ -256,11 +256,12 @@ login_verification_code_placeholder = "確認コード"
 
 login_trouble_things_to_try = "試してみること"
 login_trouble_try_again = "もう一度試す"
+login_trouble_check_password = "メールアドレスまたはパスワードが間違っている可能性もあります。両方を確認してください。"
 login_trouble_show_details = "技術的詳細を表示"
 login_trouble_hide_details = "技術的詳細を非表示"
 
 login_trouble_apple_unavailable_title = "Appleのサインインサーバーがリクエストを拒否しました"
-login_trouble_apple_unavailable_summary = "AppleはHTTP %{code}で応答しました。これはApple側から来ており、通常は一時的です。パスワードに問題はありません。"
+login_trouble_apple_unavailable_summary = "AppleはHTTP %{code}で応答しました。これはApple側から来ており、通常は一時的です。"
 login_trouble_apple_unavailable_step1 = "15～30分待ってから、もう一度試してください。続けて何度も試すと一時的なブロックがトリガーされる可能性があります。"
 login_trouble_apple_unavailable_step2 = "Anisetteデータをリセットしてください。AppleがYmpactorが送信するデバイスのIDを拒否している可能性があります。"
 login_trouble_apple_unavailable_step3 = "すべてのVPN、プロキシまたはiCloud Private Relayをオフにしてから、もう一度試してください。"

@@ -256,11 +256,12 @@ login_verification_code_placeholder = "驗證碼"
 
 login_trouble_things_to_try = "可以嘗試的事情"
 login_trouble_try_again = "重試"
+login_trouble_check_password = "您的電子郵件或密碼也可能有誤。請檢查兩者。"
 login_trouble_show_details = "顯示技術詳情"
 login_trouble_hide_details = "隱藏技術詳情"
 
 login_trouble_apple_unavailable_title = "Apple 的登入伺服器拒絕了請求"
-login_trouble_apple_unavailable_summary = "Apple 用 HTTP %{code} 回答。這來自 Apple 一側，通常是暫時的。您的密碼不是問題。"
+login_trouble_apple_unavailable_summary = "Apple 用 HTTP %{code} 回答。這來自 Apple 一側，通常是暫時的。"
 login_trouble_apple_unavailable_step1 = "等待 15-30 分鐘，然後重試。連續多次嘗試可能觸發臨時封鎖。"
 login_trouble_apple_unavailable_step2 = "重置 Anisette 資料。Apple 可能正在拒絕 Ympactor 傳送的裝置識別。"
 login_trouble_apple_unavailable_step3 = "關閉任何 VPN、代理或 iCloud Private Relay，然後重試。"

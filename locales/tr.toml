@@ -256,11 +256,12 @@ login_verification_code_placeholder = "Doğrulama Kodu"
 
 login_trouble_things_to_try = "Denenecek şeyler"
 login_trouble_try_again = "Yeniden dene"
+login_trouble_check_password = "E-postanız veya şifreniz de yanlış olabilir. İkisini de kontrol edin."
 login_trouble_show_details = "Teknik detayları göster"
 login_trouble_hide_details = "Teknik detayları gizle"
 
 login_trouble_apple_unavailable_title = "Apple'ın giriş sunucusu isteği reddetti"
-login_trouble_apple_unavailable_summary = "Apple HTTP %{code} ile yanıt verdi. Bu Apple tarafındandır ve genellikle geçicidir. Şifreniz sorun değil."
+login_trouble_apple_unavailable_summary = "Apple HTTP %{code} ile yanıt verdi. Bu Apple tarafındandır ve genellikle geçicidir."
 login_trouble_apple_unavailable_step1 = "15-30 dakika bekleyin, sonra yeniden deneyin. Ardışık birkaç deneme geçici bir engellemeyi tetikleyebilir."
 login_trouble_apple_unavailable_step2 = "Anisette verilerini sıfırlayın. Apple Ympactor'un gönderdiği cihaz kimliğini reddediyor olabilir."
 login_trouble_apple_unavailable_step3 = "Herhangi bir VPN, proxy veya iCloud Private Relay'i kapatın, sonra yeniden deneyin."

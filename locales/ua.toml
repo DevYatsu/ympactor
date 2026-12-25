@@ -256,11 +256,12 @@ login_verification_code_placeholder = "Перевірочний код"
 
 login_trouble_things_to_try = "Що спробувати"
 login_trouble_try_again = "Спробувати знову"
+login_trouble_check_password = "Можливо, неправильні email або пароль. Перевірте їх."
 login_trouble_show_details = "Показати технічні деталі"
 login_trouble_hide_details = "Сховати технічні деталі"
 
 login_trouble_apple_unavailable_title = "Сервер входу Apple відхилив запит"
-login_trouble_apple_unavailable_summary = "Apple відповів з HTTP %{code}. Це з боку Apple і зазвичай тимчасово. Ваш пароль не є проблемою."
+login_trouble_apple_unavailable_summary = "Apple відповів з HTTP %{code}. Це з боку Apple і зазвичай тимчасово."
 login_trouble_apple_unavailable_step1 = "Зачекайте 15-30 хвилин, потім спробуйте знову. Кілька спроб поспіль можуть викликати тимчасову блокування."
 login_trouble_apple_unavailable_step2 = "Скиньте дані Anisette. Apple може відхиляти ідентифікатор пристрою, який надсилає Ympactor."
 login_trouble_apple_unavailable_step3 = "Вимкніть будь-який VPN, проксі або iCloud Private Relay, потім спробуйте знову."

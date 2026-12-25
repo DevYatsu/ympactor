@@ -256,11 +256,12 @@ login_verification_code_placeholder = "Mã xác minh"
 
 login_trouble_things_to_try = "Những điều cần thử"
 login_trouble_try_again = "Thử lại"
+login_trouble_check_password = "Email hoặc mật khẩu của bạn cũng có thể sai. Hãy kiểm tra cả hai."
 login_trouble_show_details = "Hiện chi tiết kỹ thuật"
 login_trouble_hide_details = "Ẩn chi tiết kỹ thuật"
 
 login_trouble_apple_unavailable_title = "Máy chủ đăng nhập của Apple đã từ chối yêu cầu"
-login_trouble_apple_unavailable_summary = "Apple đã trả lời với HTTP %{code}. Điều này đến từ phía Apple và thường là tạm thời. Mật khẩu của bạn không phải vấn đề."
+login_trouble_apple_unavailable_summary = "Apple đã trả lời với HTTP %{code}. Điều này đến từ phía Apple và thường là tạm thời."
 login_trouble_apple_unavailable_step1 = "Đợi 15-30 phút, sau đó thử lại. Một số lần thử liên tiếp có thể kích hoạt chặn tạm thời."
 login_trouble_apple_unavailable_step2 = "Đặt lại dữ liệu Anisette. Apple có thể đang từ chối danh tính thiết bị mà Ympactor gửi."
 login_trouble_apple_unavailable_step3 = "Tắt bất kỳ VPN, proxy hoặc iCloud Private Relay nào, sau đó thử lại."

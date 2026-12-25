@@ -150,7 +150,7 @@ impl LoginForm {
                     self.login_error = None;
                     self.two_factor_error = None;
                 } else {
-                    // Return to the credentials view so the card + Try again make sense.
+                    // Return to the credentials view so the card and Next make sense.
                     self.show_two_factor = false;
                     self.two_factor_code.clear();
                     self.failure = Some(error);
@@ -236,6 +236,15 @@ impl LoginForm {
         Task::run(Self::perform_login(email, password, rx), |msg| msg)
     }
 
+    /// How wide the box around the form may be: an error needs room beside it.
+    pub fn max_width(&self, without_error: f32) -> f32 {
+        if self.failure.is_some() {
+            appearance::CONTENT_MAX_WIDTH
+        } else {
+            without_error
+        }
+    }
+
     /// `cancel_label` adds a secondary button beside Next (Cancel in the sheet, Back in onboarding).
     pub fn view(&self, cancel_label: Option<String>) -> Element<'_, Message> {
         let title = text(t!("login_title"))
@@ -282,9 +291,17 @@ impl LoginForm {
             );
         }
 
-        let content = column![title, body, buttons,].spacing(appearance::SPACE_L);
+        let form = column![title, body, buttons,]
+            .spacing(appearance::SPACE_L)
+            .width(Fill);
 
-        container(content).into()
+        // Beside the form and not under it, where both would not fit in the window.
+        match &self.failure {
+            Some(raw) => row![form, self.view_failure(raw)]
+                .spacing(appearance::SPACE_XL)
+                .into(),
+            None => form.into(),
+        }
     }
 
     fn view_login(&self) -> Element<'_, Message> {
@@ -326,7 +343,7 @@ impl LoginForm {
             password_field_content.into(),
         );
 
-        let mut content = column![
+        column![
             text(t!("login_only_set_to_fruit"))
                 .size(appearance::FONT_CAPTION)
                 .style(|theme: &Theme| text::Style {
@@ -335,13 +352,8 @@ impl LoginForm {
             email_field,
             password_field,
         ]
-        .spacing(appearance::SPACE_M);
-
-        if let Some(raw) = &self.failure {
-            content = content.push(self.view_failure(raw));
-        }
-
-        content.into()
+        .spacing(appearance::SPACE_M)
+        .into()
     }
 
     fn view_two_factor(&self) -> Element<'_, Message> {
@@ -407,27 +419,26 @@ impl LoginForm {
             }
         }
 
-        if let Some(raw) = &self.failure {
-            content = content.push(self.view_failure(raw));
+        // A failed attempt takes no more codes: the error's Try again starts a new one.
+        if self.failure.is_none() {
+            let verify_button = button(text(if self.is_logging_in {
+                t!("login_verifying")
+            } else {
+                t!("login_verify")
+            }))
+            .on_press_maybe(if self.is_logging_in || self.two_factor_tx.is_none() {
+                None
+            } else {
+                Some(Message::TwoFactorSubmit)
+            })
+            .style(appearance::p_button);
+
+            let buttons = row![container(text("")).width(Fill), verify_button,]
+                .spacing(appearance::SPACE_S)
+                .align_y(Alignment::Center);
+
+            content = content.push(buttons);
         }
-
-        let verify_button = button(text(if self.is_logging_in {
-            t!("login_verifying")
-        } else {
-            t!("login_verify")
-        }))
-        .on_press_maybe(if self.is_logging_in || self.two_factor_tx.is_none() {
-            None
-        } else {
-            Some(Message::TwoFactorSubmit)
-        })
-        .style(appearance::p_button);
-
-        let buttons = row![container(text("")).width(Fill), verify_button,]
-            .spacing(appearance::SPACE_S)
-            .align_y(Alignment::Center);
-
-        content = content.push(buttons);
 
         content.into()
     }
@@ -469,15 +480,16 @@ impl LoginForm {
             steps_column = steps_column.push(row![number, step_body].spacing(appearance::SPACE_S));
         }
 
-        let try_again_button = button(text(t!("login_trouble_try_again")))
-            .on_press_maybe(if self.is_logging_in {
-                None
-            } else {
-                Some(Message::RetryLogin)
-            })
-            .style(appearance::p_button);
+        let mut actions = row![].spacing(appearance::SPACE_S);
 
-        let mut actions = row![try_again_button].spacing(appearance::SPACE_S);
+        // On the first page, the form's own button tries again.
+        if self.show_two_factor {
+            actions = actions.push(
+                button(text(t!("login_trouble_try_again")))
+                    .on_press(Message::RetryLogin)
+                    .style(appearance::p_button),
+            );
+        }
 
         if troubleshooting.offer_reset_anisette {
             actions = actions.push(
@@ -512,15 +524,16 @@ impl LoginForm {
             })
             .padding(0);
 
-        let mut card_content = column![
-            title,
-            summary,
-            things_to_try,
-            steps_column,
-            actions,
-            details_toggle,
-        ]
-        .spacing(appearance::SPACE_M);
+        let mut card_content = column![title, summary].spacing(appearance::SPACE_M);
+        if troubleshooting.suspect_password {
+            card_content = card_content
+                .push(text(t!("login_trouble_check_password")).font(appearance::bold_font()));
+        }
+        card_content = card_content.push(things_to_try).push(steps_column);
+        if self.show_two_factor || troubleshooting.offer_reset_anisette {
+            card_content = card_content.push(actions);
+        }
+        card_content = card_content.push(details_toggle);
 
         if self.show_details {
             let details_text = selectable_text::selectable_text(raw)

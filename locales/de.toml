@@ -256,11 +256,12 @@ login_verification_code_placeholder = "Bestätigungscode"
 
 login_trouble_things_to_try = "Dinge zum Ausprobieren"
 login_trouble_try_again = "Erneut versuchen"
+login_trouble_check_password = "Auch deine E-Mail oder dein Passwort kann falsch sein. Überprüfe beides."
 login_trouble_show_details = "Technische Details anzeigen"
 login_trouble_hide_details = "Technische Details ausblenden"
 
 login_trouble_apple_unavailable_title = "Apples Anmeldeserver hat die Anfrage abgelehnt"
-login_trouble_apple_unavailable_summary = "Apple hat mit HTTP %{code} geantwortet. Dies kommt von Apples Seite und ist meist vorübergehend. Dein Passwort ist nicht das Problem."
+login_trouble_apple_unavailable_summary = "Apple hat mit HTTP %{code} geantwortet. Dies kommt von Apples Seite und ist meist vorübergehend."
 login_trouble_apple_unavailable_step1 = "Warte 15 bis 30 Minuten, dann versuche es erneut. Mehrere Versuche hintereinander können eine vorübergehende Sperrung auslösen."
 login_trouble_apple_unavailable_step2 = "Setze die Anisette-Daten zurück. Apple lehnt möglicherweise die Geräteidentität ab, die Ympactor sendet."
 login_trouble_apple_unavailable_step3 = "Schalte jedes VPN, Proxy oder iCloud Private Relay aus, dann versuche es erneut."

@@ -88,12 +88,22 @@ pub(crate) struct Troubleshooting {
     pub summary: String,
     pub steps: Vec<String>,
     pub offer_reset_anisette: bool,
+    /// The password may be wrong too, which neither the title nor Apple's answer rules out.
+    pub suspect_password: bool,
     pub link: Option<(String, &'static str)>,
     /// Index of the step the link belongs to; the link is drawn right under that step.
     pub link_step: Option<usize>,
 }
 
 pub(crate) fn troubleshooting(kind: LoginErrorKind, error: &str) -> Troubleshooting {
+    let suspect_password = !matches!(
+        kind,
+        // Says so already.
+        LoginErrorKind::WrongCredentials
+            // Apple only gets this far with the right password.
+            | LoginErrorKind::WrongCode
+            | LoginErrorKind::AccountNeedsAttention
+    );
     match kind {
         LoginErrorKind::AppleUnavailable => {
             let code = http_status(error)
@@ -109,6 +119,7 @@ pub(crate) fn troubleshooting(kind: LoginErrorKind, error: &str) -> Troubleshoot
                     t!("login_trouble_apple_unavailable_step4").to_string(),
                 ],
                 offer_reset_anisette: true,
+                suspect_password,
                 link: Some((
                     t!("login_trouble_apple_unavailable_link").to_string(),
                     "https://www.apple.com/support/systemstatus/",
@@ -124,6 +135,7 @@ pub(crate) fn troubleshooting(kind: LoginErrorKind, error: &str) -> Troubleshoot
                 t!("login_trouble_rate_limited_step2").to_string(),
             ],
             offer_reset_anisette: true,
+            suspect_password,
             link: None,
             link_step: None,
         },
@@ -136,6 +148,7 @@ pub(crate) fn troubleshooting(kind: LoginErrorKind, error: &str) -> Troubleshoot
                 t!("login_trouble_anisette_failed_step3").to_string(),
             ],
             offer_reset_anisette: true,
+            suspect_password,
             link: None,
             link_step: None,
         },
@@ -149,6 +162,7 @@ pub(crate) fn troubleshooting(kind: LoginErrorKind, error: &str) -> Troubleshoot
                 t!("login_trouble_wrong_credentials_step4").to_string(),
             ],
             offer_reset_anisette: false,
+            suspect_password,
             link: Some((
                 t!("login_trouble_wrong_credentials_link").to_string(),
                 "https://iforgot.apple.com",
@@ -163,6 +177,7 @@ pub(crate) fn troubleshooting(kind: LoginErrorKind, error: &str) -> Troubleshoot
                 t!("login_trouble_account_locked_step2").to_string(),
             ],
             offer_reset_anisette: false,
+            suspect_password,
             link: Some((
                 t!("login_trouble_account_locked_link").to_string(),
                 "https://iforgot.apple.com",
@@ -178,6 +193,7 @@ pub(crate) fn troubleshooting(kind: LoginErrorKind, error: &str) -> Troubleshoot
                 t!("login_trouble_wrong_code_step3").to_string(),
             ],
             offer_reset_anisette: false,
+            suspect_password,
             link: None,
             link_step: None,
         },
@@ -190,6 +206,7 @@ pub(crate) fn troubleshooting(kind: LoginErrorKind, error: &str) -> Troubleshoot
                 t!("login_trouble_account_needs_attention_step3").to_string(),
             ],
             offer_reset_anisette: false,
+            suspect_password,
             link: Some((
                 t!("login_trouble_account_needs_attention_link").to_string(),
                 "https://appleid.apple.com",
@@ -205,6 +222,7 @@ pub(crate) fn troubleshooting(kind: LoginErrorKind, error: &str) -> Troubleshoot
                 t!("login_trouble_network_step3").to_string(),
             ],
             offer_reset_anisette: false,
+            suspect_password,
             link: None,
             link_step: None,
         },
@@ -217,6 +235,7 @@ pub(crate) fn troubleshooting(kind: LoginErrorKind, error: &str) -> Troubleshoot
                 t!("login_trouble_unknown_step3").to_string(),
             ],
             offer_reset_anisette: true,
+            suspect_password,
             link: Some((
                 t!("login_trouble_unknown_link").to_string(),
                 "https://github.com/DevYatsu/ympactor/issues",
@@ -408,6 +427,15 @@ mod tests {
                 assert!(i < t.steps.len(), "link_step out of range for {:?}", kind);
             }
         }
+    }
+
+    #[test]
+    fn the_password_is_suspected_unless_apple_accepted_it() {
+        let suspected = |kind| troubleshooting(kind, "").suspect_password;
+        assert!(suspected(LoginErrorKind::Unknown));
+        assert!(suspected(LoginErrorKind::AppleUnavailable));
+        assert!(!suspected(LoginErrorKind::WrongCode));
+        assert!(!suspected(LoginErrorKind::AccountNeedsAttention));
     }
 
     #[test]

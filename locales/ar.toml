@@ -256,11 +256,12 @@ login_verification_code_placeholder = "رمز التحقق"
 
 login_trouble_things_to_try = "أشياء يمكن تجربتها"
 login_trouble_try_again = "حاول مرة أخرى"
+login_trouble_check_password = "قد يكون بريدك الإلكتروني أو كلمة مرورك غير صحيحة أيضًا. تحقق منهما."
 login_trouble_show_details = "إظهار التفاصيل التقنية"
 login_trouble_hide_details = "إخفاء التفاصيل التقنية"
 
 login_trouble_apple_unavailable_title = "خادم تسجيل دخول Apple رفض الطلب"
-login_trouble_apple_unavailable_summary = "أجاب Apple بـ HTTP %{code}. هذا يأتي من جانب Apple وغالبًا ما يكون مؤقتًا. كلمة مرورك ليست المشكلة."
+login_trouble_apple_unavailable_summary = "أجاب Apple بـ HTTP %{code}. هذا يأتي من جانب Apple وغالبًا ما يكون مؤقتًا."
 login_trouble_apple_unavailable_step1 = "انتظر 15-30 دقيقة، ثم حاول مرة أخرى. عدة محاولات متتالية يمكن أن تؤدي إلى حظر مؤقت."
 login_trouble_apple_unavailable_step2 = "أعد تعيين بيانات Anisette. قد يكون Apple يرفض هوية الجهاز التي يرسلها Ympactor."
 login_trouble_apple_unavailable_step3 = "أوقف أي VPN أو وكيل أو iCloud Private Relay، ثم حاول مرة أخرى."

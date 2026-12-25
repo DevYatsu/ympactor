@@ -411,8 +411,11 @@ pub fn nav_item<'a, M: Clone + 'a>(
         .into()
 }
 
+/// How wide a dialog may be, unless its content needs more.
+pub const MODAL_WIDTH: f32 = 460.0;
+
 /// Full-size container with a semi-transparent black backdrop centering a card.
-pub fn modal<'a, M: 'a>(content: Element<'a, M>) -> Element<'a, M> {
+pub fn modal<'a, M: 'a>(content: Element<'a, M>, max_width: f32) -> Element<'a, M> {
     // iced's scrollbar floats over the content; keep a gutter so it never covers buttons.
     let content = container(content).padding(iced::Padding {
         right: appearance::SCROLLBAR_GUTTER,
@@ -425,7 +428,7 @@ pub fn modal<'a, M: 'a>(content: Element<'a, M>) -> Element<'a, M> {
             .height(iced::Length::Shrink),
     )
     .padding(appearance::SPACE_L)
-    .max_width(460.0)
+    .max_width(max_width)
     .style(|theme: &Theme| container::Style {
         background: Some(iced::Background::Color(appearance::surface_card(theme))),
         border: iced::Border {
@@ -495,7 +498,7 @@ pub fn confirm_dialog<'a, M: Clone + 'a>(
         .push(actions)
         .spacing(appearance::SPACE_M);
 
-    modal(content.into())
+    modal(content.into(), MODAL_WIDTH)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

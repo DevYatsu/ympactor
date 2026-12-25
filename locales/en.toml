@@ -262,11 +262,12 @@ login_verification_code_placeholder = "Verification Code"
 
 login_trouble_things_to_try = "Things to try"
 login_trouble_try_again = "Try again"
+login_trouble_check_password = "Your email or password may also be wrong. Check them both."
 login_trouble_show_details = "Show technical details"
 login_trouble_hide_details = "Hide technical details"
 
 login_trouble_apple_unavailable_title = "Apple's sign-in server refused the request"
-login_trouble_apple_unavailable_summary = "Apple answered with HTTP %{code}. This comes from Apple's side and is usually temporary. Your password is not the problem."
+login_trouble_apple_unavailable_summary = "Apple answered with HTTP %{code}. This comes from Apple's side and is usually temporary."
 login_trouble_apple_unavailable_step1 = "Wait 15 to 30 minutes, then try again. Several attempts in a row can trigger a temporary block."
 login_trouble_apple_unavailable_step2 = "Reset Anisette data. Apple may be rejecting the device identity Ympactor sends."
 login_trouble_apple_unavailable_step3 = "Turn off any VPN, proxy or iCloud Private Relay, then try again."

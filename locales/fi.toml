@@ -256,11 +256,12 @@ login_verification_code_placeholder = "Varmistuskoodi"
 
 login_trouble_things_to_try = "Asioita kokeiltavaksi"
 login_trouble_try_again = "Yritä uudelleen"
+login_trouble_check_password = "Myös sähköpostisi tai salasanasi voi olla väärin. Tarkista molemmat."
 login_trouble_show_details = "Näytä tekniset tiedot"
 login_trouble_hide_details = "Piilota tekniset tiedot"
 
 login_trouble_apple_unavailable_title = "Applen sisäänkirjautumispalvelin hylkäsi pyynnön"
-login_trouble_apple_unavailable_summary = "Apple vastasi HTTP %{code}:lla. Tämä tulee Applen puolelta ja on yleensä väliaikainen. Salasanaasi ei ole ongelma."
+login_trouble_apple_unavailable_summary = "Apple vastasi HTTP %{code}:lla. Tämä tulee Applen puolelta ja on yleensä väliaikainen."
 login_trouble_apple_unavailable_step1 = "Odota 15-30 minuuttia, sitten yritä uudelleen. Useat peräkkäiset yritykset voivat laukaista väliaikaisen eston."
 login_trouble_apple_unavailable_step2 = "Nollaa Anisette-tiedot. Apple saattaa hylätä Ympactorin lähettämän laitteen identiteetin."
 login_trouble_apple_unavailable_step3 = "Sammuta kaikki VPN:t, proxyt tai iCloud Private Relay, sitten yritä uudelleen."

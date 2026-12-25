@@ -256,11 +256,12 @@ login_verification_code_placeholder = "Código de verificación"
 
 login_trouble_things_to_try = "Cosas que probar"
 login_trouble_try_again = "Intentar de nuevo"
+login_trouble_check_password = "También puede que tu correo o tu contraseña sean incorrectos. Compruébalos."
 login_trouble_show_details = "Mostrar detalles técnicos"
 login_trouble_hide_details = "Ocultar detalles técnicos"
 
 login_trouble_apple_unavailable_title = "El servidor de inicio de sesión de Apple rechazó la solicitud"
-login_trouble_apple_unavailable_summary = "Apple respondió con HTTP %{code}. Esto viene del lado de Apple y suele ser temporal. Tu contraseña no es el problema."
+login_trouble_apple_unavailable_summary = "Apple respondió con HTTP %{code}. Esto viene del lado de Apple y suele ser temporal."
 login_trouble_apple_unavailable_step1 = "Espera 15 a 30 minutos, luego inténtalo de nuevo. Varios intentos seguidos pueden activar un bloqueo temporal."
 login_trouble_apple_unavailable_step2 = "Restablece los datos de Anisette. Apple puede estar rechazando la identidad del dispositivo que Ympactor envía."
 login_trouble_apple_unavailable_step3 = "Desactiva cualquier VPN, proxy o iCloud Private Relay, luego inténtalo de nuevo."
