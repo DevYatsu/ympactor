@@ -200,10 +200,7 @@ impl ProgressScreen {
             text(step.unwrap_or_default()).size(appearance::FONT_BODY).width(Fill),
             text(format!("{}%", self.percent))
                 .font(appearance::bold_font())
-                .size(appearance::FONT_BODY)
-                .style(|theme: &Theme| text::Style {
-                    color: Some(theme.seed().primary),
-                }),
+                .size(appearance::FONT_BODY),
         ];
 
         let mut content = column![
@@ -462,26 +459,27 @@ impl ProgressScreen {
             let current = self.current_step == Some(step);
 
             let marker = match (completed, current, has_error) {
-                (true, ..) => components::marker("✓", |theme| theme.seed().primary, true),
-                (_, true, true) => components::marker("✕", |theme| theme.seed().danger, true),
-                (_, true, false) => components::marker("•", |theme| theme.seed().primary, false),
-                _ => components::marker("", appearance::border_color, false),
+                (true, ..) => {
+                    let check = appearance::icon(appearance::CHECK);
+                    components::marker(check, |theme| theme.seed().success, true)
+                }
+                (_, true, true) => {
+                    let cross = appearance::icon(appearance::CLOSE);
+                    components::marker(cross, |theme| theme.seed().danger, true)
+                }
+                (_, true, false) => {
+                    components::marker(text("•"), |theme| theme.seed().primary, false)
+                }
+                _ => components::marker(text(""), appearance::border_color, false),
             };
 
-            // Completed steps keep the normal text color, the current step is
-            // highlighted, pending steps are muted.
-            let label_color: Option<fn(&Theme) -> iced::Color> = if current && !has_error {
-                Some(|theme| theme.seed().primary)
-            } else if completed || current {
-                None
-            } else {
-                Some(appearance::muted_text)
-            };
-
+            // The current step stands out, and those that did not start are muted.
             let mut label = text(step_label(step)).size(appearance::FONT_BODY);
-            if let Some(f) = label_color {
-                label = label.style(move |theme: &Theme| text::Style {
-                    color: Some(f(theme)),
+            if current {
+                label = label.font(appearance::bold_font());
+            } else if !completed {
+                label = label.style(|theme: &Theme| text::Style {
+                    color: Some(appearance::muted_text(theme)),
                 });
             }
 
@@ -517,7 +515,7 @@ fn glyph_tile<'a, M: 'a>(glyph: &'static str) -> Element<'a, M> {
 }
 
 /// A phone that lights up when the app lands on it.
-pub fn phone<'a, M: 'a>(has_landed: bool) -> Element<'a, M> {
+pub fn phone<'a, M: 'static>(has_landed: bool) -> Element<'a, M> {
     let speaker = container(text(""))
         .width(12)
         .height(3)
@@ -526,19 +524,19 @@ pub fn phone<'a, M: 'a>(has_landed: bool) -> Element<'a, M> {
             border: iced::border::rounded(2),
             ..Default::default()
         });
-    let check = text(if has_landed { "✓" } else { "" })
-        .size(appearance::FONT_SUBHEAD)
-        .style(|theme: &Theme| text::Style {
-            color: Some(theme.seed().primary),
-        });
+    let check = appearance::icon(if has_landed { appearance::CHECK } else { "" }).style(
+        |theme: &Theme| text::Style {
+            color: Some(theme.seed().success),
+        },
+    );
     container(column![speaker, container(check).center(Fill)].align_x(Center))
         .width(36)
         .height(64)
         .padding(5)
         .style(move |theme: &Theme| {
             let (fill, line) = if has_landed {
-                let primary = theme.seed().primary;
-                (primary.scale_alpha(0.14), primary)
+                let success = theme.seed().success;
+                (success.scale_alpha(appearance::PILL_TINT), success)
             } else {
                 (iced::Color::TRANSPARENT, appearance::muted_text(theme))
             };

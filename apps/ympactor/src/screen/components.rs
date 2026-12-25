@@ -275,16 +275,24 @@ impl StatusKind {
             StatusKind::Info => palette.primary,
         }
     }
+
+    /// Orange is hard to read on its own tint.
+    fn text_color(self, theme: &Theme) -> iced::Color {
+        match self {
+            StatusKind::Info => theme.seed().text,
+            _ => self.color(theme),
+        }
+    }
 }
 
-/// A small rounded pill: tinted background at 15% with coloured caption text.
+/// A small rounded pill: coloured caption text on a tint of the same colour.
 #[allow(dead_code)] // used by screens restyled in later phases
 pub fn status_pill<'a, M: 'a>(kind: StatusKind, label: String) -> Element<'a, M> {
     container(
         text(label)
             .size(appearance::FONT_CAPTION)
             .style(move |theme: &Theme| text::Style {
-                color: Some(kind.color(theme)),
+                color: Some(kind.text_color(theme)),
             }),
     )
     .padding(
@@ -293,7 +301,7 @@ pub fn status_pill<'a, M: 'a>(kind: StatusKind, label: String) -> Element<'a, M>
             .horizontal(appearance::SPACE_S),
     )
     .style(move |theme: &Theme| container::Style {
-        background: Some(iced::Background::Color(kind.color(theme).scale_alpha(0.15))),
+        background: Some(iced::Background::Color(kind.color(theme).scale_alpha(appearance::PILL_TINT))),
         border: iced::Border {
             radius: appearance::RADIUS_L.into(),
             ..Default::default()
@@ -348,8 +356,8 @@ pub fn empty_state<'a, M: 'a>(
         .into()
 }
 
-/// A sidebar navigation entry, 36px tall with RADIUS_M corners. Selected items
-/// use the primary colour at 14% background, hover text at 6%. `msg` is `None`
+/// A sidebar navigation entry, 36px tall with RADIUS_M corners. The icon of the selected one
+/// is orange, on a neutral background. `msg` is `None`
 /// while navigation is disabled (e.g. during a running install).
 pub fn nav_item<'a, M: Clone + 'a>(
     icon: &'static str,
@@ -359,7 +367,9 @@ pub fn nav_item<'a, M: Clone + 'a>(
     msg: Option<M>,
 ) -> Element<'a, M> {
     let mut content = row![
-        appearance::icon(icon),
+        appearance::icon(icon).style(move |theme: &Theme| text::Style {
+            color: selected.then(|| theme.seed().primary),
+        }),
         // Fill pushes the badge to the right edge, and wraps a long label instead of
         // squeezing the badge.
         text(label).size(appearance::FONT_BODY).width(Fill),
@@ -406,7 +416,7 @@ pub fn nav_item<'a, M: Clone + 'a>(
                 button::Status::Disabled => {
                     (iced::Color::TRANSPARENT, appearance::muted_text(theme))
                 }
-                _ if selected => (palette.primary.scale_alpha(0.14), palette.primary),
+                _ if selected => (palette.text.scale_alpha(0.10), palette.text),
                 button::Status::Hovered | button::Status::Pressed => {
                     (palette.text.scale_alpha(0.06), palette.text)
                 }
@@ -583,10 +593,8 @@ pub fn activity_bar<'a, M: 'a>(activity: Activity) -> Element<'a, M> {
         );
     }
     let percent = text(format!("{}%", activity.percent))
-        .size(appearance::FONT_CAPTION)
-        .style(|theme: &Theme| text::Style {
-            color: Some(theme.seed().primary),
-        });
+        .font(appearance::bold_font())
+        .size(appearance::FONT_CAPTION);
 
     container(column![
         row![container(line).width(Fill).clip(true), percent]
@@ -606,12 +614,13 @@ pub fn activity_bar<'a, M: 'a>(activity: Activity) -> Element<'a, M> {
 }
 
 /// A small round marker for steps and messages: filled for a result, outlined before that.
+/// `glyph` is an icon or a character.
 pub fn marker<'a, M: 'a>(
-    glyph: &'static str,
+    glyph: iced::widget::Text<'a>,
     color: fn(&Theme) -> iced::Color,
     is_filled: bool,
 ) -> Element<'a, M> {
-    let glyph = text(glyph)
+    let glyph = glyph
         .size(11)
         .style(move |theme: &Theme| text::Style {
             color: Some(if is_filled {
@@ -638,13 +647,15 @@ pub fn banner_view<'a, M: Clone + 'static>(
     link: (String, M),
     on_dismiss: M,
 ) -> Element<'a, M> {
-    let (glyph, kind): (&str, fn(&Theme) -> iced::Color) = match banner.kind {
-        BannerKind::Success => ("✓", |theme| theme.seed().success),
-        BannerKind::Info => ("i", |theme| theme.seed().primary),
-        BannerKind::Error => ("!", |theme| theme.seed().danger),
+    let (glyph, kind): (_, fn(&Theme) -> iced::Color) = match banner.kind {
+        BannerKind::Success => (appearance::icon(appearance::CHECK), |theme| {
+            theme.seed().success
+        }),
+        BannerKind::Info => (text("i"), |theme| theme.seed().primary),
+        BannerKind::Error => (text("!"), |theme| theme.seed().danger),
     };
 
-    let dismiss = button(text("×").size(appearance::FONT_SUBHEAD))
+    let dismiss = button(appearance::icon(appearance::CLOSE).size(11))
         .on_press(on_dismiss)
         .padding(iced::Padding::ZERO.horizontal(appearance::SPACE_XS))
         .style(|theme: &Theme, status| button::Style {
@@ -733,6 +744,14 @@ pub fn help<'a, M: 'a>(text_content: String) -> Element<'a, M> {
         });
 
     tooltip(question, tooltip_content, tooltip::Position::Top).into()
+}
+
+/// The label of a button that shows or hides what is under it.
+pub fn disclosure<'a, M: 'a>(label: String, is_open: bool) -> Element<'a, M> {
+    row![appearance::chevron(is_open), text(label)]
+        .spacing(appearance::SPACE_S)
+        .align_y(Alignment::Center)
+        .into()
 }
 
 /// A labeled field: label on top, control in the middle, optional helper text below.

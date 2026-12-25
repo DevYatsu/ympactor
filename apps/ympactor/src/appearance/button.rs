@@ -1,164 +1,73 @@
 use iced::widget::button;
-use iced::{Background, Border, Color, Shadow, Theme};
+use iced::{Background, Color, Theme};
 
-use super::{THEME_CORNER_RADIUS, darken, lighten, raised};
+use super::{RADIUS_M, darken, lighten};
 
-/// Primary button style
+/// The one main action of a page.
 pub fn p_button(theme: &Theme, status: button::Status) -> button::Style {
-    let palette = theme.seed();
-
-    match status {
-        button::Status::Active => button::Style {
-            background: Some(Background::Color(palette.primary)),
-            text_color: palette.background,
-            border: Border {
-                color: Color::TRANSPARENT,
-                width: 0.0,
-                radius: THEME_CORNER_RADIUS.into(),
-            },
-            shadow: Shadow::default(),
-            snap: false,
-        },
-        button::Status::Hovered => button::Style {
-            background: Some(Background::Color(lighten(palette.primary, 0.15))),
-            text_color: lighten(palette.background, 0.1),
-            border: Border {
-                color: Color::TRANSPARENT,
-                width: 0.0,
-                radius: THEME_CORNER_RADIUS.into(),
-            },
-            shadow: Shadow::default(),
-            snap: false,
-        },
-        button::Status::Pressed => button::Style {
-            background: Some(Background::Color(lighten(palette.primary, 0.03))),
-            text_color: darken(palette.background, 0.1),
-            border: Border {
-                color: Color::TRANSPARENT,
-                width: 0.0,
-                radius: THEME_CORNER_RADIUS.into(),
-            },
-            shadow: Shadow::default(),
-            snap: false,
-        },
-        button::Status::Disabled => button::Style {
-            background: Some(Background::Color(
-                lighten(palette.primary, 0.05).scale_alpha(0.2),
-            )),
-            text_color: palette.text.scale_alpha(0.5),
-            border: Border {
-                color: Color::TRANSPARENT,
-                width: 0.0,
-                radius: THEME_CORNER_RADIUS.into(),
-            },
-            shadow: Shadow::default(),
-            snap: false,
-        },
-    }
+    filled(theme, status, theme.seed().primary)
 }
 
-/// Danger button style
+/// Confirms something that can't be undone. The button that asks for it is a [`q_button`].
 pub fn d_button(theme: &Theme, status: button::Status) -> button::Style {
-    let palette = theme.seed();
+    filled(theme, status, theme.seed().danger)
+}
 
+fn filled(theme: &Theme, status: button::Status, color: Color) -> button::Style {
+    let palette = theme.seed();
+    // Away from the label, or it loses its contrast on a light theme.
+    let raised = |amount| {
+        if theme.palette().is_dark {
+            lighten(color, amount)
+        } else {
+            darken(color, amount)
+        }
+    };
+    let background = match status {
+        button::Status::Active => color,
+        button::Status::Hovered => raised(0.08),
+        button::Status::Pressed => raised(0.03),
+        button::Status::Disabled => color.scale_alpha(0.2),
+    };
+    let text_color = match status {
+        button::Status::Disabled => palette.text.scale_alpha(0.6),
+        _ => palette.background,
+    };
+    style(background, text_color)
+}
+
+/// Every other action.
+pub fn s_button(theme: &Theme, status: button::Status) -> button::Style {
+    let text = theme.seed().text;
+    tinted(theme, status, text, 0.10, 0.17)
+}
+
+/// An action that removes something, in a place where it must not draw the eye.
+pub fn q_button(theme: &Theme, status: button::Status) -> button::Style {
+    let danger = theme.seed().danger;
+    tinted(theme, status, danger, 0.12, 0.16)
+}
+
+fn tinted(
+    theme: &Theme,
+    status: button::Status,
+    color: Color,
+    tint: f32,
+    hovered_tint: f32,
+) -> button::Style {
+    let text = theme.seed().text;
     match status {
-        button::Status::Active => button::Style {
-            background: Some(Background::Color(palette.danger)),
-            text_color: palette.background,
-            border: Border {
-                color: Color::TRANSPARENT,
-                width: 0.0,
-                radius: THEME_CORNER_RADIUS.into(),
-            },
-            shadow: Shadow::default(),
-            snap: false,
-        },
-        button::Status::Hovered => button::Style {
-            background: Some(Background::Color(lighten(palette.danger, 0.15))),
-            text_color: lighten(palette.background, 0.1),
-            border: Border {
-                color: Color::TRANSPARENT,
-                width: 0.0,
-                radius: THEME_CORNER_RADIUS.into(),
-            },
-            shadow: Shadow::default(),
-            snap: false,
-        },
-        button::Status::Pressed => button::Style {
-            background: Some(Background::Color(lighten(palette.danger, 0.03))),
-            text_color: darken(palette.background, 0.1),
-            border: Border {
-                color: Color::TRANSPARENT,
-                width: 0.0,
-                radius: THEME_CORNER_RADIUS.into(),
-            },
-            shadow: Shadow::default(),
-            snap: false,
-        },
-        button::Status::Disabled => button::Style {
-            background: Some(Background::Color(
-                lighten(palette.danger, 0.05).scale_alpha(0.2),
-            )),
-            text_color: palette.text.scale_alpha(0.5),
-            border: Border {
-                color: Color::TRANSPARENT,
-                width: 0.0,
-                radius: THEME_CORNER_RADIUS.into(),
-            },
-            shadow: Shadow::default(),
-            snap: false,
-        },
+        button::Status::Active | button::Status::Pressed => style(color.scale_alpha(tint), color),
+        button::Status::Hovered => style(color.scale_alpha(hovered_tint), color),
+        button::Status::Disabled => style(text.scale_alpha(0.05), text.scale_alpha(0.5)),
     }
 }
 
-/// Secondary button style
-pub fn s_button(theme: &Theme, status: button::Status) -> button::Style {
-    let palette = theme.seed();
-
-    match status {
-        button::Status::Active => button::Style {
-            background: Some(Background::Color(raised(theme, 0.03))),
-            text_color: palette.text,
-            border: Border {
-                color: Color::TRANSPARENT,
-                width: 0.0,
-                radius: THEME_CORNER_RADIUS.into(),
-            },
-            shadow: Shadow::default(),
-            snap: false,
-        },
-        button::Status::Hovered => button::Style {
-            background: Some(Background::Color(raised(theme, 0.15))),
-            text_color: lighten(palette.text, 0.1),
-            border: Border {
-                color: Color::TRANSPARENT,
-                width: 0.0,
-                radius: THEME_CORNER_RADIUS.into(),
-            },
-            shadow: Shadow::default(),
-            snap: false,
-        },
-        button::Status::Pressed => button::Style {
-            background: Some(Background::Color(raised(theme, 0.03))),
-            text_color: darken(palette.text, 0.1),
-            border: Border {
-                color: Color::TRANSPARENT,
-                width: 0.0,
-                radius: THEME_CORNER_RADIUS.into(),
-            },
-            shadow: Shadow::default(),
-            snap: false,
-        },
-        button::Status::Disabled => button::Style {
-            background: Some(Background::Color(raised(theme, 0.05))),
-            text_color: palette.text.scale_alpha(0.5),
-            border: Border {
-                color: Color::TRANSPARENT,
-                width: 0.0,
-                radius: THEME_CORNER_RADIUS.into(),
-            },
-            shadow: Shadow::default(),
-            snap: false,
-        },
+fn style(background: Color, text_color: Color) -> button::Style {
+    button::Style {
+        background: Some(Background::Color(background)),
+        text_color,
+        border: iced::border::rounded(RADIUS_M),
+        ..Default::default()
     }
 }

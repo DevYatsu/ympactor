@@ -96,7 +96,7 @@ pub fn view<'a>(
             let expanded = state.expanded.contains(&app.identifier);
             let count = t!("assets_extensions", count = extensions.len());
             let toggle = button(components::list_row(
-                Some(text(if expanded { "⌄" } else { "›" }).width(ARROW_WIDTH).into()),
+                Some(appearance::chevron(expanded).width(ARROW_WIDTH).into()),
                 app.name.clone(),
                 Some(format!("{} · {count}", app_id_subtitle(app))),
                 None,
@@ -195,6 +195,6 @@ fn delete_app_id_btn<'a>(app: &AppIdInfo, loading: bool) -> Element<'a, Message>
 fn remove_btn<'a>(action: String, on_press: Option<Message>) -> Element<'a, Message> {
     button(text(action))
         .on_press_maybe(on_press)
-        .style(appearance::d_button)
+        .style(appearance::q_button)
         .into()
 }

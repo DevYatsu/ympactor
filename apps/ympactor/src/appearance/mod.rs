@@ -4,15 +4,14 @@ mod button;
 mod fonts;
 mod picklist;
 
-pub(crate) use button::{d_button, p_button, s_button};
+pub(crate) use button::{d_button, p_button, q_button, s_button};
 #[allow(unused)]
 pub(crate) use fonts::{
-    CHEVRON_BACK, DOWNLOAD, FILE, GEAR, MINUS, PLUS, SHARE, STAR, WRENCH, icon, icon_font,
-    icon_text, load_fonts,
+    APPS, CHECK, CHEVRON_BACK, CHEVRON_DOWN, CHEVRON_RIGHT, CLOSE, DOWNLOAD, FILE, GEAR, MINUS,
+    PLUS, SHARE, WRENCH, chevron, icon, icon_font, icon_text, load_fonts,
 };
 pub(crate) use picklist::s_pick_list;
 
-pub(crate) const THEME_CORNER_RADIUS: f32 = 4.0;
 pub(crate) const THEME_FONT_SIZE: f32 = 14.0;
 pub(crate) const THEME_FONT_SIZE_SMALL: f32 = 12.0;
 pub(crate) const THEME_FONT_SIZE_HEADING: f32 = 18.0;
@@ -31,11 +30,9 @@ pub(crate) const SPACE_M: f32 = 12.0;
 pub(crate) const SPACE_L: f32 = 16.0;
 pub(crate) const SPACE_XL: f32 = 24.0;
 
-// Corner radii.
-#[allow(dead_code)]
-pub(crate) const RADIUS_S: f32 = 4.0;
-pub(crate) const RADIUS_M: f32 = 6.0;
-pub(crate) const RADIUS_L: f32 = 10.0;
+// Corner radii: controls, then the surfaces that hold them.
+pub(crate) const RADIUS_M: f32 = 8.0;
+pub(crate) const RADIUS_L: f32 = 12.0;
 
 // Type scale.
 pub(crate) const FONT_CAPTION: f32 = 12.0;
@@ -101,12 +98,13 @@ impl PlumeTheme {
         Theme::custom(
             "Plume Light".to_string(),
             iced::theme::palette::Seed {
+                // Primary is the brand and the main action only; states have hues of their own.
                 // The dark palette's hues, darkened to stay readable on a light background.
                 background: color!(0xfcf9f6),
                 text: color!(0x2a2420),
-                primary: color!(0xc2470f),
-                success: color!(0x9a4a14),
-                danger: color!(0xc0342c),
+                primary: color!(0xb8420d),
+                success: color!(0x1b693a),
+                danger: color!(0xa8241d),
                 warning: color!(0x7f5a00),
             },
         )
@@ -120,10 +118,10 @@ impl PlumeTheme {
                 background: color!(0x221e1b),
                 text: color!(0xf3e8e0),
                 primary: color!(0xf26a2e),
-                success: color!(0xf4a36c),
+                success: color!(0x6cc08b),
                 // A true red (hue 3°): a rose red read as pink next to the orange primary.
-                danger: color!(0xe5534b),
-                warning: color!(0xf7c58a),
+                danger: color!(0xff8075),
+                warning: color!(0xf2c14e),
             },
         )
     }
@@ -148,17 +146,6 @@ pub(crate) fn darken(color: Color, amount: f32) -> Color {
     }
 }
 
-/// Background of a secondary control: a step away from the page, towards white on a dark
-/// theme and towards black on a light one.
-pub(crate) fn raised(theme: &Theme, amount: f32) -> Color {
-    let background = theme.seed().background;
-    if theme.palette().is_dark {
-        lighten(background, amount)
-    } else {
-        darken(background, amount)
-    }
-}
-
 /// Linear mix of `a` towards `b` by `amount` (0..=1), keeping `a`'s alpha.
 fn mix(a: Color, b: Color, amount: f32) -> Color {
     Color {
@@ -169,27 +156,30 @@ fn mix(a: Color, b: Color, amount: f32) -> Color {
     }
 }
 
-/// Card surface: background mixed towards the text colour by 3%.
+/// Card surface: background mixed towards the text colour by 5%.
 pub(crate) fn surface_card(theme: &Theme) -> Color {
-    mix(theme.seed().background, theme.seed().text, 0.03)
+    mix(theme.seed().background, theme.seed().text, 0.05)
 }
 
-/// Sidebar surface: background mixed towards the text colour by 6%.
+/// Sidebar surface: background mixed towards the text colour by 8%.
 pub(crate) fn surface_sidebar(theme: &Theme) -> Color {
-    mix(theme.seed().background, theme.seed().text, 0.06)
+    mix(theme.seed().background, theme.seed().text, 0.08)
 }
+
+/// How much of its colour a pill has behind its text.
+pub(crate) const PILL_TINT: f32 = 0.12;
 
 /// Hairline border colour: text at 10% alpha.
 pub(crate) fn border_color(theme: &Theme) -> Color {
     theme.seed().text.scale_alpha(0.10)
 }
 
-/// Muted caption text: text at 65% alpha.
+/// Muted caption text: text at 72% alpha.
 pub(crate) fn muted_text(theme: &Theme) -> Color {
-    theme.seed().text.scale_alpha(0.65)
+    theme.seed().text.scale_alpha(0.72)
 }
 
-/// Every progress bar: a comet, faint at the tail and brightest at the head.
+/// The bar of work in progress: a comet, faint at the tail and brightest at the head.
 pub(crate) fn s_progress(theme: &Theme) -> iced::widget::progress_bar::Style {
     comet(theme, theme.seed().primary)
 }
@@ -228,7 +218,9 @@ pub(crate) fn s_text_input(
 ) -> iced::widget::text_input::Style {
     use iced::widget::text_input::{Status, Style, default};
 
-    let style = default(theme, status);
+    let mut style = default(theme, status);
+    style.border.radius = RADIUS_M.into();
+    style.placeholder = muted_text(theme);
     if status == Status::Disabled {
         return style;
     }
@@ -281,19 +273,52 @@ mod tests {
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
     }
 
+    /// The colour that shows when `color`, which may be transparent, covers `background`.
+    fn over(background: Color, color: Color) -> Color {
+        Color { a: 1.0, ..mix(background, color, color.a) }
+    }
+
+    fn assert_readable(what: &str, text: Color, background: Color) {
+        let ratio = contrast(over(background, text), background);
+        assert!(ratio >= 4.5, "{what} has a contrast of {ratio}");
+    }
+
     #[test]
-    fn light_theme_colours_are_readable_on_cards() {
-        let theme = PlumeTheme::PlumeLight.to_iced_theme();
-        let palette = theme.seed();
-        for color in [
-            palette.text,
-            palette.primary,
-            palette.success,
-            palette.danger,
-            palette.warning,
-        ] {
-            let ratio = contrast(color, surface_card(&theme));
-            assert!(ratio >= 4.5, "{color:?} has a contrast of {ratio}");
+    fn text_is_readable_in_both_themes() {
+        use iced::widget::button::Status;
+
+        for theme in [PlumeTheme::PlumeLight, PlumeTheme::PlumeDark] {
+            let theme = theme.to_iced_theme();
+            let palette = theme.seed();
+            for surface in [palette.background, surface_card(&theme), surface_sidebar(&theme)] {
+                assert_readable("muted text", muted_text(&theme), surface);
+            }
+            let card = surface_card(&theme);
+            assert_readable("orange text", palette.primary, card);
+            for color in [palette.success, palette.danger, palette.warning] {
+                assert_readable("a state", color, card);
+                assert_readable("a pill", color, over(card, color.scale_alpha(PILL_TINT)));
+            }
+            for status in [Status::Active, Status::Hovered, Status::Pressed] {
+                for button in [p_button, d_button, s_button, q_button] {
+                    let style = button(&theme, status);
+                    let Some(iced::Background::Color(fill)) = style.background else {
+                        panic!("a button without a colour");
+                    };
+                    assert_readable("a button", style.text_color, over(card, fill));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_secondary_button_stands_out_from_its_card() {
+        for theme in [PlumeTheme::PlumeLight, PlumeTheme::PlumeDark] {
+            let theme = theme.to_iced_theme();
+            let card = surface_card(&theme);
+            let fill = theme.seed().text.scale_alpha(0.10);
+            let ratio = contrast(over(card, fill), card);
+            assert!(ratio >= 1.2, "a contrast of {ratio}");
         }
     }
 }

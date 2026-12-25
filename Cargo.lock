@@ -3488,6 +3488,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "iced_selector"
+version = "0.15.0-dev"
+source = "git+https://github.com/iced-rs/iced?rev=60720274e079e1a570f7f7203fe8a3cddfc7a01c#60720274e079e1a570f7f7203fe8a3cddfc7a01c"
+dependencies = [
+ "iced_core",
+]
+
+[[package]]
+name = "iced_test"
+version = "0.15.0-dev"
+source = "git+https://github.com/iced-rs/iced?rev=60720274e079e1a570f7f7203fe8a3cddfc7a01c#60720274e079e1a570f7f7203fe8a3cddfc7a01c"
+dependencies = [
+ "iced_futures",
+ "iced_program",
+ "iced_renderer",
+ "iced_runtime",
+ "iced_selector",
+ "nom 8.0.0",
+ "png 0.18.1",
+ "sha2 0.10.9",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "iced_tiny_skia"
 version = "0.15.0-dev"
 source = "git+https://github.com/iced-rs/iced?rev=60720274e079e1a570f7f7203fe8a3cddfc7a01c#60720274e079e1a570f7f7203fe8a3cddfc7a01c"
@@ -9758,6 +9782,7 @@ dependencies = [
  "futures",
  "gtk",
  "iced",
+ "iced_test",
  "idevice",
  "image",
  "log",

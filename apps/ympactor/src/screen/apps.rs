@@ -271,8 +271,10 @@ impl AppsScreen {
         history: &[plume_store::RefreshRecord],
         now: DateTime<Utc>,
     ) -> Element<'_, Message> {
-        let arrow = if self.show_history { "▾" } else { "▸" };
-        let header = button(text(format!("{arrow} {}", t!("apps_history"))))
+        let header = button(components::disclosure(
+            t!("apps_history").to_string(),
+            self.show_history,
+        ))
             .on_press(Message::ToggleHistory)
             .style(appearance::s_button)
             .width(Length::Fill);
@@ -494,8 +496,7 @@ impl AppsScreen {
             .style(appearance::s_button);
 
         let is_open = self.open_apps.contains(&app_key);
-        let arrow = if is_open { "▾" } else { "▸" };
-        let more_btn = button(text(format!("{} {arrow}", t!("apps_more"))))
+        let more_btn = button(components::disclosure(t!("apps_more").to_string(), is_open))
             .on_press(Message::ToggleMore(app_key.clone()))
             .style(iced::widget::button::text);
 
@@ -587,7 +588,7 @@ impl AppsScreen {
                     udid: udid.to_string(),
                     app_path,
                 })
-                .style(appearance::d_button);
+                .style(appearance::q_button);
 
             col = col.push(
                 row![

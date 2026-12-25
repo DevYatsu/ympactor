@@ -651,8 +651,10 @@ impl PackageScreen {
     }
 
     fn view_advanced_section(&self) -> Element<'_, Message> {
-        let arrow = if self.show_advanced { "▾" } else { "▸" };
-        let header = button(text(format!("{arrow} {}", t!("options_section_advanced"))))
+        let header = button(components::disclosure(
+            t!("options_section_advanced").to_string(),
+            self.show_advanced,
+        ))
             .on_press(Message::ToggleAdvanced)
             .style(appearance::s_button)
             .width(Fill);

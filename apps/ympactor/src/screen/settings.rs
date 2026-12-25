@@ -511,7 +511,7 @@ impl SettingsScreen {
             action_buttons = action_buttons.push(
                 button(text(t!("settings_remove_account")))
                     .on_press(Message::RemoveAccount(index))
-                    .style(appearance::d_button),
+                    .style(appearance::q_button),
             );
         }
 
@@ -586,7 +586,7 @@ impl SettingsScreen {
         } else if self.own_certificate.is_some() {
             button(text(t!("settings_remove_account")))
                 .on_press(Message::RemoveCertificate)
-                .style(appearance::d_button)
+                .style(appearance::q_button)
                 .into()
         } else {
             button(text(t!("settings_own_certificate_import")))
@@ -697,7 +697,7 @@ impl SettingsScreen {
         let can_reset = true;
         let reset_btn = button(text(t!("settings_action_reset")))
             .on_press_maybe(can_reset.then_some(Message::ResetAnisetteData))
-            .style(appearance::d_button);
+            .style(appearance::q_button);
 
         let row = components::list_row(
             None,

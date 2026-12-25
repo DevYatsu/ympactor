@@ -232,7 +232,7 @@ impl OnboardingScreen {
         let point = |number, title, body| {
             column![
                 row![
-                    components::marker(number, |theme| theme.seed().primary, false),
+                    components::marker(text(number), |theme| theme.seed().primary, false),
                     text(title).font(appearance::bold_font()),
                 ]
                 .spacing(appearance::SPACE_S)
@@ -360,11 +360,12 @@ impl OnboardingScreen {
         let is_paired = self.is_paired(device);
         let check = |number, is_done: bool, label| {
             row![
-                components::marker(
-                    if is_done { "✓" } else { number },
-                    |theme| theme.seed().primary,
-                    is_done,
-                ),
+                if is_done {
+                    let check = appearance::icon(appearance::CHECK);
+                    components::marker(check, |theme| theme.seed().success, true)
+                } else {
+                    components::marker(text(number), |theme| theme.seed().primary, false)
+                },
                 text(label),
             ]
             .spacing(appearance::SPACE_M)
