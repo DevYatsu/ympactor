@@ -330,6 +330,9 @@ impl Ympactor {
 
         let current_screen = if needs_onboarding {
             YmpactorScreen::Onboarding(onboarding::OnboardingScreen::new())
+        } else if store.refreshes().values().any(|device| !device.is_empty()) {
+            // How the apps are doing matters more than the next install.
+            YmpactorScreen::Apps(apps::AppsScreen::new(Some(&store)))
         } else {
             YmpactorScreen::Main(general::GeneralScreen::new())
         };
@@ -2815,7 +2818,7 @@ impl Ympactor {
             PendingConfirm::ForgetApp { .. } => components::confirm_dialog(
                 t!("confirm_forget_app_title").to_string(),
                 t!("confirm_forget_app_body").to_string(),
-                t!("confirm_forget").to_string(),
+                t!("apps_stop_refreshing").to_string(),
                 Message::CancelPending,
                 Message::ConfirmPending,
                 true,

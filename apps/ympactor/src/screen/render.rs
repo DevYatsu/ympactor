@@ -194,7 +194,16 @@ fn screens() {
     app.selected_device = phone.clone();
 
     app.current_screen = YmpactorScreen::Apps(apps::AppsScreen::new(None));
-    shot(&app, "apps");
+    for app_path in ["/tmp/none/Feather.app", "/tmp/none/Delta.app"] {
+        let key = format!("00008141-001A2B3C4D5E6F70|{app_path}");
+        if app_path.contains("Feather") {
+            shot(&app, "apps");
+            let _ = app.update(Message::AppsScreen(apps::Message::ToggleError(key.clone())));
+        }
+        let _ = app.update(Message::AppsScreen(apps::Message::ToggleMore(key)));
+    }
+    shot(&app, "apps-open");
+    app.current_screen = YmpactorScreen::Apps(apps::AppsScreen::new(None));
     app.pending_confirm = Some(PendingConfirm::ForgetApp {
         udid: "00008141-001A2B3C4D5E6F70".to_string(),
         app_path: "/tmp/none/Delta.app".to_string(),

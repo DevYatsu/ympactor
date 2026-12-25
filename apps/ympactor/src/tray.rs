@@ -201,7 +201,7 @@ impl YmpactorTray {
                         .iter()
                         .any(|r| r.udid == *udid && r.path == app.path);
                     let refresh_item = MenuItem::new(&t!("tray_refresh_now"), !is_refreshing, None);
-                    let forget_item = MenuItem::new(&t!("tray_forget_app"), true, None);
+                    let forget_item = MenuItem::new(&t!("apps_stop_refreshing"), true, None);
 
                     action_map.insert(
                         refresh_item.id().clone(),

@@ -328,6 +328,7 @@ pub fn status_pill<'a, M: 'a>(kind: StatusKind, label: String) -> Element<'a, M>
     container(
         text(label)
             .size(appearance::FONT_CAPTION)
+            .wrapping(text::Wrapping::None)
             .style(move |theme: &Theme| text::Style {
                 color: Some(kind.text_color(theme)),
             }),
