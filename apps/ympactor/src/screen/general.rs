@@ -7,8 +7,6 @@ use super::{components, scene};
 use crate::appearance;
 use crate::recent::{self, RecentFile};
 
-const GITHUB_URL: &str = "https://github.com/DevYatsu/ympactor";
-
 #[derive(Debug, Clone)]
 pub enum Message {
     FilesHovered,
@@ -22,7 +20,6 @@ pub enum Message {
     NavigateToInstaller(plume_utils::Package),
     #[allow(dead_code)]
     NavigateToUtilities,
-    OpenGitHub,
     /// Handled by the root.
     OpenSources,
 }
@@ -95,6 +92,18 @@ pub fn load_packages<M: Send + 'static>(
     )
 }
 
+/// The title of the two pages an app is installed from, with the tabs to change between them.
+pub fn install_header<'a, M: Clone + 'a>(is_source: bool, on_change: M) -> Element<'a, M> {
+    components::page_header(
+        t!("nav_install").to_string(),
+        None,
+        vec![components::tabs([
+            (t!("install_from_file").to_string(), !is_source, on_change.clone()),
+            (t!("install_from_source").to_string(), is_source, on_change),
+        ])],
+    )
+}
+
 impl GeneralScreen {
     pub fn new() -> Self {
         Self {
@@ -151,10 +160,6 @@ impl GeneralScreen {
                     (1, true) => Task::done(Message::NavigateToInstaller(packages.remove(0))),
                     _ => Task::done(Message::NavigateToQueue(packages, errors)),
                 }
-            }
-            Message::OpenGitHub => {
-                let _ = open::that(GITHUB_URL);
-                Task::none()
             }
             _ => Task::none(),
         }
@@ -258,19 +263,13 @@ impl GeneralScreen {
                     .style(|theme: &Theme| text::Style {
                         color: Some(appearance::muted_text(theme)),
                     }),
-                row![
-                    button(appearance::icon_text(
-                        appearance::DOWNLOAD,
-                        t!("import_ipa"),
-                        None,
-                    ))
-                    .on_press_maybe((!self.loading).then_some(Message::OpenFileDialog))
-                    .style(appearance::p_button),
-                    button(text(t!("sources_open")))
-                        .on_press_maybe((!self.loading).then_some(Message::OpenSources))
-                        .style(appearance::s_button),
-                ]
-                .spacing(appearance::SPACE_S),
+                button(appearance::icon_text(
+                    appearance::DOWNLOAD,
+                    t!("import_ipa"),
+                    None,
+                ))
+                .on_press_maybe((!self.loading).then_some(Message::OpenFileDialog))
+                .style(appearance::p_button),
             ]
             .spacing(appearance::SPACE_M)
             .align_x(Center)
@@ -286,24 +285,11 @@ impl GeneralScreen {
             .as_ref()
             .map(|err| components::copyable_error(err.clone(), appearance::FONT_CAPTION));
 
-        let footer_links: Element<'_, Message> = container(
-            row![
-                button(text(t!("star_us")).size(appearance::FONT_CAPTION).style(
-                    |theme: &Theme| text::Style {
-                        color: Some(appearance::muted_text(theme)),
-                    }
-                ),)
-                .on_press(Message::OpenGitHub)
-                .style(iced::widget::button::text),
-            ]
-            .spacing(appearance::SPACE_M)
-            .align_y(iced::Alignment::Center),
-        )
-        .width(Fill)
-        .align_x(Center)
-        .into();
-
-        let mut content = column![drop_zone].spacing(appearance::SPACE_M);
+        let mut content = column![
+            install_header(false, Message::OpenSources),
+            drop_zone
+        ]
+        .spacing(appearance::SPACE_M);
 
         if let Some(err) = error_line {
             content = content.push(err);
@@ -313,13 +299,18 @@ impl GeneralScreen {
             content = content.push(self.view_recent());
         }
 
-        content = content.push(footer_links);
-
-        container(content)
-            .width(Fill)
-            .height(Fill)
-            .padding(appearance::SPACE_XL)
-            .into()
+        // As wide as the page of the other tab.
+        container(
+            container(content)
+                .width(Fill.max(appearance::CONTENT_MAX_WIDTH))
+                .height(Fill)
+                .padding(iced::Padding {
+                    right: appearance::SCROLLBAR_GUTTER,
+                    ..iced::Padding::new(appearance::SPACE_XL)
+                }),
+        )
+        .center_x(Fill)
+        .into()
     }
 
     fn view_recent(&self) -> Element<'_, Message> {

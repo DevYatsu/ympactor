@@ -2,6 +2,7 @@ use iced::widget::{button, checkbox, column, container, image, pick_list, row, t
 use iced::{Alignment, Center, Element, Fill, Task, Theme};
 use plume_utils::{Package, PlistInfoTrait, SignerInstallMode, SignerMode, SignerOptions};
 use rust_i18n::t;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use tiny_skia::{FillRule, Mask, Path, PathBuilder, Transform};
 
@@ -25,7 +26,7 @@ pub enum Message {
     ToggleRemoveExtensions(bool),
     ToggleRefresh(bool),
     ToggleElleKit(bool),
-    ToggleAdvanced,
+    ToggleSection(Section),
     UpdateSignerMode(SignerMode),
     UpdateInstallMode(SignerInstallMode),
     AddTweak,
@@ -59,6 +60,15 @@ pub enum SelectionKind {
     Bundle,
     Image,
     Entitlements,
+}
+
+/// The options that are folded away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Section {
+    App,
+    Features,
+    Signing,
+    Tweaks,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,8 +112,10 @@ pub struct PackageScreen {
     package_icon_handle: Option<image::Handle>,
     custom_icon_path: Option<PathBuf>,
     custom_icon_handle: Option<image::Handle>,
-    show_advanced: bool,
+    open_sections: HashSet<Section>,
     default_options: SignerOptions,
+    /// The options before the user changed any.
+    opened_options: SignerOptions,
     has_saved_options: bool,
     missing_files: Vec<PathBuf>,
     pub update_target: Option<UpdateTarget>,
@@ -135,11 +147,12 @@ impl PackageScreen {
         Self {
             selected_package: package,
             default_options: options.clone(),
+            opened_options: options.clone(),
             options,
             package_icon_handle,
             custom_icon_path,
             custom_icon_handle,
-            show_advanced: false,
+            open_sections: HashSet::new(),
             has_saved_options: false,
             missing_files: Vec::new(),
             update_target: None,
@@ -157,13 +170,42 @@ impl PackageScreen {
             original.is_some_and(|original| is_made_for_a_team(id, &original))
         });
         self.has_saved_options = true;
+        self.opened_options = self.options.clone();
         self.sync_icon();
+    }
+
+    /// Whether leaving the page would lose a change.
+    pub fn has_edits(&self) -> bool {
+        self.options != self.opened_options
+    }
+
+    pub fn accept_edits(&mut self) {
+        self.opened_options = self.options.clone();
+    }
+
+    pub fn app_name(&self) -> String {
+        let package = self.selected_package.as_ref();
+        self.options
+            .custom_name
+            .clone()
+            .or_else(|| package.and_then(|p| p.get_name()))
+            .unwrap_or_else(|| t!("apps_app_fallback").to_string())
+    }
+
+    fn bundle_id(&self) -> String {
+        let package = self.selected_package.as_ref();
+        self.options
+            .custom_identifier
+            .clone()
+            .or_else(|| package.and_then(|p| p.get_bundle_identifier()))
+            .unwrap_or_default()
     }
 
     /// Installs over an app that is already on a device.
     pub fn set_update_target(&mut self, target: UpdateTarget) {
         self.options.custom_identifier = Some(target.bundle_id.clone());
         self.options.refresh = true;
+        self.opened_options = self.options.clone();
         self.update_target = Some(target);
     }
 
@@ -267,8 +309,10 @@ impl PackageScreen {
                 self.options.features.support_ellekit = value;
                 Task::none()
             }
-            Message::ToggleAdvanced => {
-                self.show_advanced = !self.show_advanced;
+            Message::ToggleSection(section) => {
+                if !self.open_sections.remove(&section) {
+                    self.open_sections.insert(section);
+                }
                 Task::none()
             }
             Message::UpdateSignerMode(mode) => {
@@ -407,11 +451,13 @@ impl PackageScreen {
 
         let body = column![
             self.view_saved_options(),
-            self.view_general_section(pkg),
+            self.view_main_section(),
+            self.view_app_section(pkg),
             self.view_features_section(),
-            self.view_advanced_section(),
+            self.view_signing_section(),
+            self.view_tweaks_section(),
         ]
-        .spacing(appearance::SPACE_L)
+        .spacing(appearance::SPACE_M)
         .width(Fill)
         .into();
 
@@ -441,7 +487,7 @@ impl PackageScreen {
     }
 
     /// The picked app as it will be installed, with its icon to change. The other overrides
-    /// live in the General section below.
+    /// live in the App section below.
     fn view_header(
         &self,
         pkg: &Package,
@@ -524,7 +570,7 @@ impl PackageScreen {
     }
 
     /// Editable app identity: name, bundle ID and version, with validation.
-    fn view_general_section(&self, pkg: &Package) -> Element<'_, Message> {
+    fn view_app_fields(&self, pkg: &Package) -> Element<'_, Message> {
         let pkg_name = pkg.get_name().unwrap_or_default();
         let pkg_id = pkg.get_bundle_identifier().unwrap_or_default();
         let pkg_ver = pkg.get_version().unwrap_or_default();
@@ -572,101 +618,16 @@ impl PackageScreen {
                 .into(),
         );
 
-        components::section(
-            t!("install_general").to_string(),
-            components::card(
-                column![name_field, bundle_id_field, version_field]
-                    .spacing(appearance::SPACE_M)
-                    .width(Fill)
-                    .into(),
-            ),
-        )
-    }
-
-    fn view_features_section(&self) -> Element<'_, Message> {
-        components::section(
-            t!("options_section_features").to_string(),
-            components::card(
-                column![
-                    feature_toggle(
-                        self.options.features.support_minimum_os_version,
-                        t!("options_support_versions"),
-                        t!("options_helper_support_versions"),
-                        Message::ToggleMinimumOsVersion,
-                    ),
-                    feature_toggle(
-                        self.options.features.support_file_sharing,
-                        t!("options_file_sharing"),
-                        t!("options_helper_file_sharing"),
-                        Message::ToggleFileSharing,
-                    ),
-                    feature_toggle(
-                        self.options.features.support_ipad_fullscreen,
-                        t!("options_ipad_fullscreen"),
-                        t!("options_helper_ipad_fullscreen"),
-                        Message::ToggleIpadFullscreen,
-                    ),
-                    feature_toggle(
-                        self.options.features.support_game_mode,
-                        t!("options_game_mode"),
-                        t!("options_helper_game_mode"),
-                        Message::ToggleGameMode,
-                    ),
-                    feature_toggle(
-                        self.options.features.support_pro_motion,
-                        t!("options_pro_motion"),
-                        t!("options_helper_pro_motion"),
-                        Message::ToggleProMotion,
-                    ),
-                    feature_toggle(
-                        self.options.features.support_liquid_glass,
-                        t!("options_liquid_glass"),
-                        t!("options_helper_liquid_glass"),
-                        Message::ToggleLiquidGlass,
-                    ),
-                    feature_toggle(
-                        self.options.features.remove_url_schemes,
-                        t!("options_remove_url_schemes"),
-                        t!("options_helper_remove_url_schemes"),
-                        Message::ToggleRemoveUrlSchemes,
-                    ),
-                    feature_toggle(
-                        self.options.features.remove_extensions,
-                        t!("options_remove_extensions"),
-                        t!("options_helper_remove_extensions"),
-                        Message::ToggleRemoveExtensions,
-                    ),
-                    feature_toggle(
-                        self.options.refresh,
-                        t!("options_auto_refresh"),
-                        t!("options_helper_auto_refresh"),
-                        Message::ToggleRefresh,
-                    ),
-                ]
+        components::card(
+            column![name_field, bundle_id_field, version_field]
                 .spacing(appearance::SPACE_M)
                 .width(Fill)
                 .into(),
-            ),
         )
     }
 
-    fn view_advanced_section(&self) -> Element<'_, Message> {
-        let header = button(components::disclosure(
-            t!("options_section_advanced").to_string(),
-            self.show_advanced,
-        ))
-            .on_press(Message::ToggleAdvanced)
-            .style(appearance::s_button)
-            .width(Fill);
-
-        let mut section = column![header].spacing(appearance::SPACE_M).width(Fill);
-        if self.show_advanced {
-            section = section.push(self.view_advanced_content());
-        }
-        section.into()
-    }
-
-    fn view_advanced_content(&self) -> Element<'_, Message> {
+    /// Where the app goes, and whether it keeps working there: all that most installs need.
+    fn view_main_section(&self) -> Element<'_, Message> {
         let install_helper = match self.options.install_mode {
             SignerInstallMode::Install => t!("options_helper_mode_install"),
             SignerInstallMode::Export => t!("options_helper_mode_export"),
@@ -675,23 +636,184 @@ impl PackageScreen {
         let install_field = components::field(
             t!("options_mode").to_string(),
             Some(install_helper),
-            container(
-                pick_list(
-                    Some(InstallChoice(self.options.install_mode)),
-                    &[
-                        InstallChoice(SignerInstallMode::Install),
-                        InstallChoice(SignerInstallMode::Export),
-                    ][..],
-                    ToString::to_string,
-                )
-                .on_select(|choice| Message::UpdateInstallMode(choice.0))
-                .style(appearance::s_pick_list)
-                .placeholder(t!("options_mode_desc")),
+            pick_list(
+                Some(InstallChoice(self.options.install_mode)),
+                &[
+                    InstallChoice(SignerInstallMode::Install),
+                    InstallChoice(SignerInstallMode::Export),
+                ][..],
+                ToString::to_string,
             )
-            .width(Fill)
+            .on_select(|choice| Message::UpdateInstallMode(choice.0))
+            .style(appearance::s_pick_list)
             .into(),
         );
+        // Only an app that an Apple ID signed can be signed again.
+        let can_refresh = self.options.install_mode == SignerInstallMode::Install
+            && self.options.mode == SignerMode::Pem;
+        let refresh = can_refresh.then(|| {
+            feature_toggle(
+                self.options.refresh,
+                t!("options_auto_refresh"),
+                t!("options_helper_auto_refresh"),
+                Message::ToggleRefresh,
+            )
+        });
+        components::card(
+            column![install_field, refresh]
+                .spacing(appearance::SPACE_M)
+                .width(Fill)
+                .into(),
+        )
+    }
 
+    /// A part of the options that is folded until the user opens it.
+    fn view_section<'a>(
+        &'a self,
+        section: Section,
+        label: String,
+        summary: Vec<String>,
+        content: impl FnOnce() -> Element<'a, Message>,
+    ) -> Element<'a, Message> {
+        let summary = match summary.is_empty() {
+            true => t!("options_none").to_string(),
+            false => summary.join(" · "),
+        };
+        // What prevents the install must be on screen.
+        let is_open = self.open_sections.contains(&section)
+            || (section == Section::App && validate_bundle_id(&self.bundle_id()).is_err());
+        components::fold(
+            label,
+            Some(summary),
+            Message::ToggleSection(section),
+            is_open.then(content),
+        )
+    }
+
+    fn view_app_section(&self, pkg: &Package) -> Element<'_, Message> {
+        let summary = [self.options.custom_name.clone().or_else(|| pkg.get_name()), Some(self.bundle_id())];
+        self.view_section(
+            Section::App,
+            t!("options_section_app").to_string(),
+            summary.into_iter().flatten().collect(),
+            || self.view_app_fields(pkg),
+        )
+    }
+
+    fn view_features_section(&self) -> Element<'_, Message> {
+        let features = &self.options.features;
+        let toggles: [(bool, _, _, fn(bool) -> Message); 8] = [
+            (
+                features.support_minimum_os_version,
+                t!("options_support_versions"),
+                t!("options_helper_support_versions"),
+                Message::ToggleMinimumOsVersion,
+            ),
+            (
+                features.support_file_sharing,
+                t!("options_file_sharing"),
+                t!("options_helper_file_sharing"),
+                Message::ToggleFileSharing,
+            ),
+            (
+                features.support_ipad_fullscreen,
+                t!("options_ipad_fullscreen"),
+                t!("options_helper_ipad_fullscreen"),
+                Message::ToggleIpadFullscreen,
+            ),
+            (
+                features.support_game_mode,
+                t!("options_game_mode"),
+                t!("options_helper_game_mode"),
+                Message::ToggleGameMode,
+            ),
+            (
+                features.support_pro_motion,
+                t!("options_pro_motion"),
+                t!("options_helper_pro_motion"),
+                Message::ToggleProMotion,
+            ),
+            (
+                features.support_liquid_glass,
+                t!("options_liquid_glass"),
+                t!("options_helper_liquid_glass"),
+                Message::ToggleLiquidGlass,
+            ),
+            (
+                features.remove_url_schemes,
+                t!("options_remove_url_schemes"),
+                t!("options_helper_remove_url_schemes"),
+                Message::ToggleRemoveUrlSchemes,
+            ),
+            (
+                features.remove_extensions,
+                t!("options_remove_extensions"),
+                t!("options_helper_remove_extensions"),
+                Message::ToggleRemoveExtensions,
+            ),
+        ];
+        let enabled = toggles.iter().filter(|(is_on, ..)| *is_on);
+        let summary = enabled.map(|(_, label, ..)| label.to_string()).collect();
+        self.view_section(
+            Section::Features,
+            t!("options_section_features").to_string(),
+            summary,
+            || {
+                let toggles = toggles.map(|(is_on, label, helper, on_toggle)| {
+                    feature_toggle(is_on, label, helper, on_toggle)
+                });
+                components::card(
+                    column(toggles)
+                        .spacing(appearance::SPACE_M)
+                        .width(Fill)
+                        .into(),
+                )
+            },
+        )
+    }
+
+    fn view_signing_section(&self) -> Element<'_, Message> {
+        let single_profile = self.options.embedding.single_profile;
+        let summary = [
+            Some(self.signing_choice(self.options.mode).to_string()),
+            single_profile.then(|| t!("options_register_main_bundle").to_string()),
+        ];
+        self.view_section(
+            Section::Signing,
+            t!("options_signing").to_string(),
+            summary.into_iter().flatten().collect(),
+            || {
+                column![
+                    components::card(
+                        column![
+                            self.view_signing_field(),
+                            feature_toggle(
+                                single_profile,
+                                t!("options_register_main_bundle"),
+                                t!("options_helper_register_main"),
+                                Message::ToggleSingleProfile,
+                            ),
+                        ]
+                        .spacing(appearance::SPACE_M)
+                        .width(Fill)
+                        .into(),
+                    ),
+                    self.view_entitlements_section(),
+                ]
+                .spacing(appearance::SPACE_M)
+                .into()
+            },
+        )
+    }
+
+    fn signing_choice(&self, mode: SignerMode) -> SigningChoice {
+        SigningChoice {
+            mode,
+            install_mode: self.options.install_mode,
+        }
+    }
+
+    fn view_signing_field(&self) -> Element<'_, Message> {
         let signing_helper = match self.options.mode {
             SignerMode::Pem => t!("options_helper_signing_pem"),
             SignerMode::Adhoc => t!("options_helper_signing_adhoc"),
@@ -702,62 +824,25 @@ impl PackageScreen {
             SignerMode::None => t!("options_helper_signing_none"),
         }
         .to_string();
-        let signing_choice = |mode| SigningChoice {
-            mode,
-            install_mode: self.options.install_mode,
-        };
         let mut modes = vec![SignerMode::Pem, SignerMode::Adhoc, SignerMode::None];
         let has_certificate =
             plume_core::own_certificate::profile(&own_certificate_dir()).is_some();
         if has_certificate || self.options.mode == SignerMode::Certificate {
             modes.insert(1, SignerMode::Certificate);
         }
-        let signing_choices: Vec<_> = modes.into_iter().map(signing_choice).collect();
-        let signing_field = components::field(
-            t!("options_signing").to_string(),
+        let choices: Vec<_> = modes.into_iter().map(|mode| self.signing_choice(mode)).collect();
+        components::field(
+            t!("options_signing_desc").to_string(),
             Some(signing_helper),
-            container(
-                pick_list(
-                    Some(signing_choice(self.options.mode)),
-                    signing_choices,
-                    ToString::to_string,
-                )
-                .on_select(|choice| Message::UpdateSignerMode(choice.mode))
-                .style(appearance::s_pick_list)
-                .placeholder(t!("options_signing_desc")),
+            pick_list(
+                Some(self.signing_choice(self.options.mode)),
+                choices,
+                ToString::to_string,
             )
-            .width(Fill)
+            .on_select(|choice| Message::UpdateSignerMode(choice.mode))
+            .style(appearance::s_pick_list)
             .into(),
-        );
-
-        column![
-            components::card(
-                column![
-                    install_field,
-                    signing_field,
-                    feature_toggle(
-                        self.options.embedding.single_profile,
-                        t!("options_register_main_bundle"),
-                        t!("options_helper_register_main"),
-                        Message::ToggleSingleProfile,
-                    ),
-                    feature_toggle(
-                        self.options.features.support_ellekit,
-                        t!("options_ellekit"),
-                        t!("options_helper_ellekit"),
-                        Message::ToggleElleKit,
-                    ),
-                ]
-                .spacing(appearance::SPACE_M)
-                .width(Fill)
-                .into(),
-            ),
-            self.view_entitlements_section(),
-            self.view_tweaks_section(),
-        ]
-        .spacing(appearance::SPACE_L)
-        .width(Fill)
-        .into()
+        )
     }
 
     /// Footer pinned below the scrollable page: optional reason hint and the
@@ -768,13 +853,7 @@ impl PackageScreen {
         device_name: Option<String>,
         to_unlock: Option<&str>,
     ) -> Element<'_, Message> {
-        let pkg_id = self
-            .selected_package
-            .as_ref()
-            .and_then(|p| p.get_bundle_identifier())
-            .unwrap_or_default();
-        let effective_id = self.options.custom_identifier.as_deref().unwrap_or(&pkg_id);
-        let bundle_id_valid = validate_bundle_id(effective_id).is_ok();
+        let bundle_id_valid = validate_bundle_id(&self.bundle_id()).is_ok();
 
         let (button_enabled, button_label) = match self.options.install_mode {
             _ if self.in_queue => (bundle_id_valid, t!("progress_done")),
@@ -811,8 +890,6 @@ impl PackageScreen {
         });
 
         let buttons = row![
-            // Spacer pushes the buttons to the right edge.
-            container(text("")).width(Fill),
             button(appearance::icon_text(
                 appearance::CHEVRON_BACK,
                 t!("back"),
@@ -820,6 +897,8 @@ impl PackageScreen {
             ))
             .on_press(Message::Back)
             .style(appearance::s_button),
+            // Spacer pushes the main action to the right edge.
+            container(text("")).width(Fill),
             several,
             button(appearance::icon_text(
                 appearance::DOWNLOAD,
@@ -911,6 +990,19 @@ impl PackageScreen {
     }
 
     fn view_tweaks_section(&self) -> Element<'_, Message> {
+        let tweaks = self.options.tweaks.iter().flatten();
+        let names = tweaks.filter_map(|path| Some(path.file_name()?.to_str()?.to_string()));
+        let ellekit = self.options.features.support_ellekit;
+        let ellekit = ellekit.then(|| t!("options_ellekit").to_string());
+        self.view_section(
+            Section::Tweaks,
+            t!("options_tweaks").to_string(),
+            names.chain(ellekit).collect(),
+            || self.view_tweaks(),
+        )
+    }
+
+    fn view_tweaks(&self) -> Element<'_, Message> {
         let mut rows: Vec<Element<'_, Message>> = Vec::new();
         if let Some(tweaks) = self.options.tweaks.as_ref() {
             for (i, tweak) in tweaks.iter().enumerate() {
@@ -967,10 +1059,14 @@ impl PackageScreen {
             .spacing(appearance::SPACE_S),
         );
 
-        components::section(
-            t!("options_tweaks").to_string(),
-            components::card(card_content.into()),
-        )
+        card_content = card_content.push(feature_toggle(
+            self.options.features.support_ellekit,
+            t!("options_ellekit"),
+            t!("options_helper_ellekit"),
+            Message::ToggleElleKit,
+        ));
+
+        components::card(card_content.into())
     }
 }
 

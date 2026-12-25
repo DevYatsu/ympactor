@@ -210,6 +210,10 @@ pub enum PendingConfirm {
     RemoveAccount(String), // email
     /// The user's own certificate.
     RemoveCertificate,
+    /// What leaves the options of an app, and loses the changes to them.
+    DiscardEdits(Box<Message>),
+    /// The address of an app source.
+    RemoveSource(String),
     /// The user opened another version than the one that is running.
     SwitchVersion(crate::relaunch::OtherVersion),
     ResetAnisette {
@@ -372,6 +376,18 @@ impl Ympactor {
                 Task::done(Message::OpenFiles(crate::startup::files_from_args())),
             ]),
         )
+    }
+
+    /// Asks before `message` leaves the options of an app that the user changed.
+    fn asks_to_discard(&mut self, message: &Message) -> bool {
+        let has_edits = matches!(
+            &self.current_screen,
+            YmpactorScreen::Installer(installer) if !installer.in_queue && installer.has_edits()
+        );
+        if has_edits {
+            self.pending_confirm = Some(PendingConfirm::DiscardEdits(Box::new(message.clone())));
+        }
+        has_edits
     }
 
     /// Starts what waited for the sign-in.
@@ -659,6 +675,14 @@ impl Ympactor {
     }
 
     fn handle(&mut self, message: Message) -> Task<Message> {
+        let leaves_options = match &message {
+            Message::NavigateToScreen(_) | Message::PreviousScreen => true,
+            Message::OpenFiles(files) => !files.is_empty() && !self.install_running(),
+            _ => false,
+        };
+        if leaves_options && self.asks_to_discard(&message) {
+            return Task::none();
+        }
         match message {
             Message::WindowFocused => Task::none(),
             Message::RefreshesChanged(refreshes) => {
@@ -1500,13 +1524,9 @@ impl Ympactor {
                         self.account_store = Some(store);
                         Task::none()
                     }
-                    sources::Message::RemoveSource(ref url) => {
-                        let mut store = Self::init_account_store_sync();
-                        if let Err(e) = store.remove_source_sync(url) {
-                            log::error!("Failed to remove the source: {e}");
-                        }
-                        self.account_store = Some(store);
-                        screen.update(msg).map(Message::SourcesScreen)
+                    sources::Message::RemoveSource(url) => {
+                        self.pending_confirm = Some(PendingConfirm::RemoveSource(url));
+                        Task::none()
                     }
                     _ => screen.update(msg).map(Message::SourcesScreen),
                 }
@@ -1845,18 +1865,18 @@ impl Ympactor {
                         progress::Message::ViewApps => {
                             Task::done(Message::NavigateToScreen(YmpactorScreenType::Apps))
                         }
-                        progress::Message::InstallAnother | progress::Message::Done => {
+                        progress::Message::InstallAnother => {
                             self.navigate_to_screen(YmpactorScreenType::Main);
                             Task::none()
                         }
-                        progress::Message::ExportCancelled => {
+                        progress::Message::Cancelled => {
                             if let Some(installer) = self.installer_screen.take() {
                                 self.current_screen = YmpactorScreen::Installer(installer);
                             } else {
                                 self.navigate_to_screen(YmpactorScreenType::Main);
                             }
                             Task::done(Message::ShowBanner(components::Banner::info(
-                                t!("progress_export_cancelled").to_string(),
+                                t!("login_error_cancelled").to_string(),
                             )))
                         }
                         progress::Message::InstallationFinished => {
@@ -1889,10 +1909,10 @@ impl Ympactor {
                                 ))),
                             ])
                         }
-                        progress::Message::ExportCancelled => {
+                        progress::Message::Cancelled => {
                             self.background_install = None;
                             Task::done(Message::ShowBanner(components::Banner::info(
-                                t!("progress_export_cancelled").to_string(),
+                                t!("login_error_cancelled").to_string(),
                             )))
                         }
                         _ => Task::none(),
@@ -2058,6 +2078,25 @@ impl Ympactor {
                                 self.load_settings_account(),
                                 Task::done(Message::UpdateTrayMenu),
                             ]);
+                        }
+                        PendingConfirm::DiscardEdits(next) => {
+                            if let YmpactorScreen::Installer(installer) = &mut self.current_screen
+                            {
+                                installer.accept_edits();
+                            }
+                            return Task::done(*next);
+                        }
+                        PendingConfirm::RemoveSource(url) => {
+                            let mut store = Self::init_account_store_sync();
+                            if let Err(e) = store.remove_source_sync(&url) {
+                                log::error!("Failed to remove the source: {e}");
+                            }
+                            self.account_store = Some(store);
+                            if let YmpactorScreen::Sources(screen) = &mut self.current_screen {
+                                return screen
+                                    .update(sources::Message::RemoveSource(url))
+                                    .map(Message::SourcesScreen);
+                            }
                         }
                         PendingConfirm::RemoveCertificate => {
                             if let YmpactorScreen::Settings(screen) = &mut self.current_screen {
@@ -2686,6 +2725,28 @@ impl Ympactor {
                     true,
                 )
             }
+            PendingConfirm::DiscardEdits(_) => {
+                let app = match &self.current_screen {
+                    YmpactorScreen::Installer(installer) => installer.app_name(),
+                    _ => String::new(),
+                };
+                components::confirm_dialog(
+                    t!("confirm_discard_title").to_string(),
+                    t!("confirm_discard_body", app = app).to_string(),
+                    t!("confirm_discard").to_string(),
+                    Message::CancelPending,
+                    Message::ConfirmPending,
+                    true,
+                )
+            }
+            PendingConfirm::RemoveSource(url) => components::confirm_dialog(
+                t!("confirm_remove_source_title").to_string(),
+                t!("confirm_remove_source_body", url = url).to_string(),
+                t!("confirm_remove").to_string(),
+                Message::CancelPending,
+                Message::ConfirmPending,
+                true,
+            ),
             PendingConfirm::RemoveCertificate => components::confirm_dialog(
                 t!("confirm_remove_certificate_title").to_string(),
                 t!("confirm_remove_certificate_body").to_string(),
@@ -3052,7 +3113,8 @@ impl Ympactor {
             let progress_rx = std::sync::Arc::new(std::sync::Mutex::new(rx));
 
             let mut progress_screen = progress::ProgressScreen::new(ctx);
-            progress_screen.start_installation(progress_rx.clone());
+            let (abort, abort_registration) = futures::future::AbortHandle::new_pair();
+            progress_screen.start_installation(progress_rx.clone(), abort);
 
             let previous = std::mem::replace(
                 &mut self.current_screen,
@@ -3064,25 +3126,23 @@ impl Ympactor {
                 }
 
             std::thread::spawn(move || {
+                use subscriptions::{InstallEvent, InstallOutcome};
                 let rt = tokio::runtime::Runtime::new().unwrap();
-                let tx_error = tx.clone();
-                rt.block_on(async move {
-                    match subscriptions::run_installation(
-                        &package,
-                        device.as_ref(),
-                        &options,
-                        account.as_ref(),
-                        &tx,
-                    )
-                    .await
-                    {
-                        Ok(outcome) => {
-                            let _ = tx.send(subscriptions::InstallEvent::Done(outcome));
-                        }
-                        Err(e) => {
-                            let _ = tx_error.send(subscriptions::InstallEvent::Failed(e));
-                        }
-                    }
+                let install = subscriptions::run_installation(
+                    &package,
+                    device.as_ref(),
+                    &options,
+                    account.as_ref(),
+                    &tx,
+                );
+                let install = futures::future::Abortable::new(install, abort_registration);
+                let result = rt.block_on(install);
+                // Waits for its files to be left alone: another install may use them next.
+                drop(rt);
+                let _ = tx.send(match result {
+                    Ok(Ok(outcome)) => InstallEvent::Done(outcome),
+                    Ok(Err(e)) => InstallEvent::Failed(e),
+                    Err(futures::future::Aborted) => InstallEvent::Done(InstallOutcome::Cancelled),
                 });
             });
 
@@ -3124,6 +3184,25 @@ mod tests {
             app.pending_start(),
             Message::QueueScreen(queue::Message::Start)
         ));
+    }
+
+    #[test]
+    fn leaving_changed_options_asks_first() {
+        let mut app = render::app();
+        let options = package::PackageScreen::new(None, SignerOptions::default());
+        app.current_screen = YmpactorScreen::Installer(options);
+        let _ = app.update(Message::InstallerScreen(package::Message::ToggleGameMode(true)));
+
+        let _ = app.update(Message::NavigateToScreen(YmpactorScreenType::Main));
+        assert!(matches!(app.current_screen, YmpactorScreen::Installer(_)));
+        assert!(matches!(
+            app.pending_confirm,
+            Some(PendingConfirm::DiscardEdits(_))
+        ));
+
+        let _ = app.update(Message::ConfirmPending);
+        let _ = app.update(Message::NavigateToScreen(YmpactorScreenType::Main));
+        assert!(matches!(app.current_screen, YmpactorScreen::Main(_)));
     }
 
     #[test]

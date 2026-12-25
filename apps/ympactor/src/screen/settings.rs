@@ -763,7 +763,7 @@ impl SettingsScreen {
             Some(action.into()),
         );
 
-        let github_btn = button(text(t!("settings_github_link")))
+        let github_btn = button(text(t!("star_us")))
             .on_press(Message::OpenLink("https://github.com/DevYatsu/ympactor".into()))
             .style(appearance::s_button);
 

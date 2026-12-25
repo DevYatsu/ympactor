@@ -51,7 +51,8 @@ pub(crate) enum InstallEvent {
 pub(crate) enum InstallOutcome {
     Installed,
     Exported(std::path::PathBuf),
-    ExportCancelled,
+    /// By the user, from the page or from the dialog that asks where to save.
+    Cancelled,
 }
 
 /// Runs device or network work on its own thread and runtime: its futures are not `Send`
@@ -720,7 +721,7 @@ pub(crate) async fn run_installation(
                     outcome = InstallOutcome::Exported(save_path.path().to_path_buf());
                 }
                 None => {
-                    outcome = InstallOutcome::ExportCancelled;
+                    outcome = InstallOutcome::Cancelled;
                 }
             }
         }

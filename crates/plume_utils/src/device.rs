@@ -396,6 +396,18 @@ impl Device {
     }
 
     /// Opens a service of the device, wherever it is.
+    fn connection_name(&self) -> &'static str {
+        match &self.usbmuxd_device {
+            Some(device) => match &device.connection_type {
+                Connection::Usb => "USB",
+                Connection::Network(_) => "Wi-Fi",
+                Connection::Unknown(_) => "?",
+            },
+            None if self.remote_address.is_some() => "VPN",
+            None => "local",
+        }
+    }
+
     async fn open<S: IdeviceService + RsdService>(&self, label: &str) -> Result<S, Error> {
         match &self.remote_address {
             Some(address) => address.open().await,
@@ -736,38 +748,31 @@ fn get_app_name_from_info(info: &Value) -> Option<String> {
         .map(|value| value.to_string())
 }
 
-/// One label per device, with the end of the UDID added where labels would be identical.
+/// One label per device: its name, then how it is connected and the end of its UDID, each only
+/// where labels would be identical.
 pub fn device_labels(devices: &[&Device]) -> Vec<String> {
-    let names: Vec<String> = devices.iter().map(|d| d.to_string()).collect();
-    names
-        .iter()
-        .zip(devices)
-        .map(|(name, device)| {
-            if names.iter().filter(|other| *other == name).count() == 1 {
-                return name.clone();
-            }
-            let start = device.udid.char_indices().rev().nth(5).map_or(0, |(i, _)| i);
-            format!("{name} ({})", &device.udid[start..])
-        })
-        .collect()
+    let add_to_duplicates = |labels: Vec<String>, detail: fn(&Device) -> &str| -> Vec<String> {
+        let is_unique = |label| labels.iter().filter(|other| *other == label).count() == 1;
+        labels
+            .iter()
+            .zip(devices)
+            .map(|(label, device)| match is_unique(label) {
+                true => label.clone(),
+                false => format!("{label} ({})", detail(device)),
+            })
+            .collect()
+    };
+    let names = devices.iter().map(|d| d.name.clone()).collect();
+    let labels = add_to_duplicates(names, Device::connection_name);
+    add_to_duplicates(labels, |device| {
+        let start = device.udid.char_indices().rev().nth(5).map_or(0, |(i, _)| i);
+        &device.udid[start..]
+    })
 }
 
 impl fmt::Display for Device {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "[{}] {}",
-            match &self.usbmuxd_device {
-                Some(device) => match &device.connection_type {
-                    Connection::Usb => "USB",
-                    Connection::Network(_) => "WiFi",
-                    Connection::Unknown(_) => "Unknown",
-                },
-                None if self.remote_address.is_some() => "VPN",
-                None => "LOCAL",
-            },
-            self.name
-        )
+        write!(f, "[{}] {}", self.connection_name(), self.name)
     }
 }
 
@@ -898,24 +903,31 @@ mod tests {
     }
 
     #[test]
-    fn only_devices_with_the_same_name_get_a_udid_suffix() {
-        let device = |name: &str, udid: &str| Device {
+    fn only_devices_with_the_same_name_get_a_suffix() {
+        let device = |name: &str, udid: &str, connection_type| Device {
             name: name.to_string(),
             udid: udid.to_string(),
             device_id: 0,
-            usbmuxd_device: None,
+            usbmuxd_device: Some(UsbmuxdDevice {
+                connection_type,
+                udid: udid.to_string(),
+                device_id: 0,
+            }),
             wifi_address: None,
             remote_address: None,
             is_mac: false,
         };
-        let (a, b, c) = (
-            device("iPhone", "00008110-AAAAAA"),
-            device("iPhone", "00008110-BBBBBB"),
-            device("iPad", "short"),
+        let wifi = Connection::Network(IpAddr::from([127, 0, 0, 1]));
+        let (a, b, c, d) = (
+            device("iPhone", "00008110-AAAAAA", Connection::Usb),
+            device("iPhone", "00008110-BBBBBB", Connection::Usb),
+            device("iPad", "short", Connection::Usb),
+            device("iPad", "short", wifi),
         );
         assert_eq!(
             device_labels(&[&a, &b, &c]),
-            ["[LOCAL] iPhone (AAAAAA)", "[LOCAL] iPhone (BBBBBB)", "[LOCAL] iPad"]
+            ["iPhone (USB) (AAAAAA)", "iPhone (USB) (BBBBBB)", "iPad"]
         );
+        assert_eq!(device_labels(&[&c, &d]), ["iPad (USB)", "iPad (Wi-Fi)"]);
     }
 }
