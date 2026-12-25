@@ -142,6 +142,12 @@ impl PackageScreen {
     /// Starts from the options the app was last installed with.
     pub fn restore_options(&mut self, saved: &SignerOptions) {
         self.missing_files = self.options.restore(saved);
+        let package = self.selected_package.as_ref();
+        let original = package.and_then(|p| p.get_bundle_identifier());
+        // Left by an update. Signing adds the team anyway, and another one can't use this ID.
+        self.options.custom_identifier.take_if(|id| {
+            original.is_some_and(|original| is_made_for_a_team(id, &original))
+        });
         self.has_saved_options = true;
         self.sync_icon();
     }
@@ -1105,9 +1111,30 @@ fn ios_icon_corner(path: &mut PathBuilder, at: impl Fn(f32, f32) -> (f32, f32), 
     path.cubic_to(x1, y1, x2, y2, x, y);
 }
 
+/// Whether an identifier is the original one with a team ID added, as signing makes it.
+fn is_made_for_a_team(identifier: &str, original: &str) -> bool {
+    let team = identifier
+        .strip_prefix(original)
+        .and_then(|rest| rest.strip_prefix('.'));
+    team.is_some_and(|team| {
+        team.len() == 10
+            && team.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_identifiers_with_a_team_are_made_for_a_team() {
+        let check = |id| is_made_for_a_team(id, "com.example.app");
+        assert!(check("com.example.app.ABCDE12345"));
+        assert!(!check("com.example.app"));
+        assert!(!check("com.example.app.secondcopy"));
+        assert!(!check("com.example.app.beta"));
+        assert!(!check("org.other.ABCDE12345"));
+    }
 
     #[test]
     fn ios_icon_mask_is_symmetric() {

@@ -42,7 +42,8 @@ pub(crate) fn classify(error: &str) -> InstallErrorKind {
     if has("session")
         || has("expired")
         || has("unauthorized")
-        || has("401")
+        // Not within another code, such as Apple's 9401 for an App ID that is taken.
+        || lower.split(|c: char| !c.is_ascii_digit()).any(|number| number == "401")
         || has("token")
         || has("authenticate")
     {
@@ -106,6 +107,17 @@ mod tests {
         assert_eq!(
             classify("failed to authenticate"),
             InstallErrorKind::SessionExpired
+        );
+    }
+
+    #[test]
+    fn a_taken_app_id_is_not_an_expired_session() {
+        assert_eq!(
+            classify(
+                "Developer API error 9401 (HTTP Some(200)): An App ID with Identifier 'a.b' is \
+                 not available. Please enter a different string."
+            ),
+            InstallErrorKind::Unknown
         );
     }
 

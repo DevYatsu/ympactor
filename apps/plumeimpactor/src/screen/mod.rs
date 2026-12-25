@@ -18,6 +18,7 @@ mod sources;
 mod utilties;
 
 use std::collections::{HashSet, VecDeque};
+use std::path::Path;
 
 use iced::Length::Fill;
 use iced::event::{self, Event, Status};
@@ -385,7 +386,7 @@ impl Impactor {
             .iter()
             .filter_map(|(udid, path)| {
                 let device = store.get_refresh_device(udid)?;
-                let app = device.apps.iter().find(|app| app.path == *path)?;
+                let app = device.app(path)?;
                 crate::refresh::QueuedRefresh::new(device, app)
             })
             .collect();
@@ -1057,8 +1058,18 @@ impl Impactor {
                             }
                             other => other,
                         };
+                        let find_devices = match (&result, &self.account_store) {
+                            (Ok(teams), Some(store)) => {
+                                let teams = teams.iter().map(|team| team.id.clone()).collect();
+                                let account = store.selected_account().cloned();
+                                account.map_or_else(Task::none, |account| {
+                                    crate::wifi::remember_team_devices(account, teams)
+                                })
+                            }
+                            _ => Task::none(),
+                        };
                         let auto_advance = matches!(&result, Ok(teams) if teams.len() == 1);
-                        if auto_advance {
+                        let next = if auto_advance {
                             self.account_store = Some(Self::init_account_store_sync());
                             if let Ok(teams) = &result
                                 && teams.len() == 1
@@ -1078,7 +1089,8 @@ impl Impactor {
                             self.forward_to_onboarding(onboarding::Message::AutoAdvance)
                         } else {
                             self.forward_to_onboarding(onboarding::Message::TeamsLoaded(result))
-                        }
+                        };
+                        Task::batch([next, find_devices])
                     }
                     onboarding::Message::ContinueTeam(team_id) => {
                         self.account_store = Some(Self::init_account_store_sync());
@@ -1821,10 +1833,7 @@ impl Impactor {
                 };
                 let store = Self::init_account_store_sync();
                 let target = store.get_refresh_device(&udid).and_then(|device| {
-                    let app = device
-                        .apps
-                        .iter()
-                        .find(|app| app.path.to_string_lossy() == app_path)?;
+                    let app = device.app(Path::new(&app_path))?;
                     let target = package::UpdateTarget {
                         udid: udid.clone(),
                         bundle_id: app.bundle_id.clone()?,
@@ -1982,11 +1991,7 @@ impl Impactor {
                                 && let Some(mut refresh_device) =
                                     store.get_refresh_device(&udid).cloned()
                                 {
-                                    if let Some(app) = refresh_device
-                                        .apps
-                                        .iter()
-                                        .find(|a| a.path.to_string_lossy() == app_path)
-                                    {
+                                    if let Some(app) = refresh_device.app(Path::new(&app_path)) {
                                         let app_path_buf = app.path.clone();
                                         std::thread::spawn(move || {
                                             if app_path_buf.exists() {
@@ -2005,11 +2010,13 @@ impl Impactor {
                                         });
                                     }
 
-                                    refresh_device
-                                        .apps
-                                        .retain(|a| a.path.to_string_lossy() != app_path);
+                                    let is_other = |a: &plume_store::RefreshApp| {
+                                        a.path != Path::new(&app_path)
+                                    };
+                                    refresh_device.apps.retain(is_other);
+                                    refresh_device.removed.retain(is_other);
 
-                                    if refresh_device.apps.is_empty() {
+                                    if refresh_device.is_empty() {
                                         let _ = store.remove_refresh_device_sync(&udid);
                                     } else {
                                         let _ =
@@ -2237,6 +2244,7 @@ impl Impactor {
             overlays.push(components::modal(
                 form.view(Some(t!("cancel").to_string()))
                     .map(Message::Login),
+                form.max_width(components::MODAL_WIDTH),
             ));
         }
         if let Some(pending) = &self.pending_confirm {

@@ -97,7 +97,8 @@ pub struct DeviceResponse {
 pub struct Device {
     device_id: String,
     name: String,
-    device_number: String,
+    /// The UDID.
+    pub device_number: String,
     device_platform: String,
     status: String,
     device_class: String,

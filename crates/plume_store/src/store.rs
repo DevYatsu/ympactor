@@ -96,6 +96,16 @@ impl AccountStore {
         Ok(())
     }
 
+    /// Follows the copies of the installed apps from one data folder to another.
+    pub(crate) fn move_refresh_apps(&mut self, from: &Path, to: &Path) {
+        let devices = self.refreshes.values_mut();
+        for app in devices.flat_map(|device| device.apps.iter_mut().chain(&mut device.removed)) {
+            if let Ok(path) = app.path.strip_prefix(from) {
+                app.path = to.join(path);
+            }
+        }
+    }
+
     pub fn accounts(&self) -> &HashMap<String, GsaAccount> {
         &self.accounts
     }
@@ -191,10 +201,13 @@ impl AccountStore {
     fn remove_account_refreshes(&mut self, email: &str) {
         for device in self.refreshes.values_mut() {
             let mut apps = std::mem::take(&mut device.apps);
+            let mut removed = std::mem::take(&mut device.removed);
             apps.retain(|app| device.account_for(app) != email);
+            removed.retain(|app| device.account_for(app) != email);
             device.apps = apps;
+            device.removed = removed;
         }
-        self.refreshes.retain(|_, device| !device.apps.is_empty());
+        self.refreshes.retain(|_, device| !device.is_empty());
     }
 
     pub async fn account_select(&mut self, email: &str) -> Result<(), Error> {
@@ -296,28 +309,49 @@ impl AccountStore {
         self.save_sync()
     }
 
-    /// Stops refreshing an app, and returns the path of its stored copy.
+    /// Forgets an app, whether or not it was removed, and returns the paths of its stored copies.
     pub fn remove_refresh_app_sync(
         &mut self,
         udid: &str,
         bundle_id: &str,
-    ) -> Result<Option<PathBuf>, Error> {
+    ) -> Result<Vec<PathBuf>, Error> {
         let Some(device) = self.refreshes.get_mut(udid) else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
-        let Some(index) = device
+        let is_it = |app: &mut RefreshApp| app.bundle_id.as_deref() == Some(bundle_id);
+        let copies: Vec<PathBuf> = device
             .apps
-            .iter()
-            .position(|app| app.bundle_id.as_deref() == Some(bundle_id))
-        else {
-            return Ok(None);
-        };
-        let path = device.apps.remove(index).path;
-        if device.apps.is_empty() {
+            .extract_if(.., is_it)
+            .chain(device.removed.extract_if(.., is_it))
+            .map(|app| app.path)
+            .collect();
+        if copies.is_empty() {
+            return Ok(copies);
+        }
+        if device.is_empty() {
             self.refreshes.remove(udid);
         }
         self.save_sync()?;
-        Ok(Some(path))
+        Ok(copies)
+    }
+
+    /// Sets an app aside when it is gone from the device, or takes it back when it returned.
+    pub fn set_refresh_app_installed_sync(
+        &mut self,
+        udid: &str,
+        path: &Path,
+        is_installed: bool,
+    ) -> Result<(), Error> {
+        let Some(device) = self.refreshes.get_mut(udid) else {
+            return Ok(());
+        };
+        let (from, to) = if is_installed {
+            (&mut device.removed, &mut device.apps)
+        } else {
+            (&mut device.apps, &mut device.removed)
+        };
+        to.extend(from.extract_if(.., |app| app.path == path));
+        self.save_sync()
     }
 
     pub fn sources(&self) -> &[String] {
@@ -414,7 +448,10 @@ impl AccountStore {
         let Some(app) = self
             .refreshes
             .get_mut(udid)
-            .and_then(|device| device.apps.iter_mut().find(|a| a.path == path))
+            .and_then(|device| {
+                let mut apps = device.apps.iter_mut().chain(&mut device.removed);
+                apps.find(|a| a.path == path)
+            })
         else {
             return false;
         };
@@ -572,6 +609,45 @@ mod tests {
     }
 
     #[test]
+    fn a_removed_app_is_kept_aside_until_it_returns() {
+        let dir = TestDir::new("removed_app");
+        let path = Some(dir.0.join("accounts.json"));
+        let mut store = AccountStore::load_sync(&path).unwrap();
+        let mut youtube = app("/youtube", None);
+        youtube.bundle_id = Some("youtube".to_string());
+        store
+            .add_or_update_refresh_device_sync(RefreshDevice {
+                udid: "udid".to_string(),
+                name: String::new(),
+                account: "a@test".to_string(),
+                apps: vec![youtube],
+                removed: Vec::new(),
+                is_mac: false,
+            })
+            .unwrap();
+        let counts = || {
+            let store = AccountStore::load_sync(&path).unwrap();
+            let device = store.get_refresh_device("udid").unwrap();
+            (device.apps.len(), device.removed.len())
+        };
+
+        let copy = Path::new("/youtube");
+        store.set_refresh_app_installed_sync("udid", copy, false).unwrap();
+        assert_eq!(counts(), (0, 1));
+        // A reinstall that fails has to say why.
+        let fail = |app: &mut RefreshApp| app.last_error = Some("offline".to_string());
+        assert!(store.update_refresh_app_sync("udid", copy, fail).unwrap());
+        assert!(store.get_refresh_device("udid").unwrap().app(copy).is_some());
+        store.set_refresh_app_installed_sync("udid", copy, true).unwrap();
+        assert_eq!(counts(), (1, 0));
+
+        store.set_refresh_app_installed_sync("udid", copy, false).unwrap();
+        let copies = store.remove_refresh_app_sync("udid", "youtube").unwrap();
+        assert_eq!(copies, [copy]);
+        assert!(store.refreshes().is_empty());
+    }
+
+    #[test]
     fn removing_an_account_keeps_apps_signed_by_others() {
         let mut store = AccountStore::default();
         store.accounts_add_sync(account("a@test")).unwrap();
@@ -582,6 +658,7 @@ mod tests {
                 name: String::new(),
                 account: "a@test".to_string(),
                 apps: vec![app("/legacy", None), app("/b", Some("b@test"))],
+                removed: Vec::new(),
                 is_mac: false,
             })
             .unwrap();

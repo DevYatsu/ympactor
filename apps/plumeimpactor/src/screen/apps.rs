@@ -155,7 +155,7 @@ impl AppsScreen {
         let paths: HashSet<PathBuf> = store
             .refreshes()
             .values()
-            .flat_map(|d| d.apps.iter().map(|a| a.path.clone()))
+            .flat_map(|d| d.all_apps().map(|a| a.path.clone()))
             .collect();
         self.icon_handles.retain(|path, _| paths.contains(path));
         for path in paths {
@@ -198,7 +198,7 @@ impl AppsScreen {
         let now = Utc::now();
 
         let total_apps: usize = store
-            .map(|s| s.refreshes().values().map(|d| d.apps.len()).sum())
+            .map(|s| s.refreshes().values().map(|d| d.all_apps().count()).sum())
             .unwrap_or(0);
 
         if total_apps == 0 {
@@ -241,7 +241,7 @@ impl AppsScreen {
                 b_conn.cmp(&a_conn).then(a.name.cmp(&b.name))
             });
             for device in devices {
-                if device.apps.is_empty() {
+                if device.is_empty() {
                     continue;
                 }
                 body.push(self.device_section(device, connected_udids, refreshing, now));
@@ -374,13 +374,12 @@ impl AppsScreen {
         .align_y(Alignment::Center);
 
         let rows: Vec<Element<'_, Message>> = device
-            .apps
-            .iter()
+            .all_apps()
             .map(|app| {
                 let refresh = refreshing
                     .iter()
                     .find(|r| r.udid == device.udid && r.path == app.path);
-                self.app_row(&device.udid, app, connected, refresh, now)
+                self.app_row(device, app, connected, refresh, now)
             })
             .collect();
 
@@ -391,12 +390,14 @@ impl AppsScreen {
 
     fn app_row(
         &self,
-        udid: &str,
+        device: &RefreshDevice,
         app: &RefreshApp,
         connected: bool,
         refresh: Option<&Refreshing>,
         now: DateTime<Utc>,
     ) -> Element<'_, Message> {
+        let udid = device.udid.as_str();
+        let is_removed = device.is_removed(app);
         let app_key = format!("{}|{}", udid, app.path.display());
         let status = app_status(app, now);
         let is_expanded = self.expanded_errors.contains(&app_key);
@@ -413,8 +414,10 @@ impl AppsScreen {
             40.0,
         );
 
+        // The dates of an app that was removed mean nothing until it is installed again.
+        let expires_at = app.expires_at.filter(|_| !is_removed);
         let mut info_parts: Vec<String> = Vec::new();
-        if let Some(expires_at) = app.expires_at {
+        if let Some(expires_at) = expires_at {
             let diff = expires_at - now;
             if diff.num_seconds() >= 0 {
                 info_parts.push(t!("apps_expires_in", time = format_duration(diff)).to_string());
@@ -422,7 +425,9 @@ impl AppsScreen {
                 info_parts.push(t!("apps_expired_ago", time = format_duration(-diff)).to_string());
             }
         }
-        if !app.enabled {
+        if is_removed {
+            info_parts.push(t!("apps_removed_hint").to_string());
+        } else if !app.enabled {
             info_parts.push(t!("apps_refreshing_paused").to_string());
         } else {
             let diff = app.next_refresh() - now;
@@ -443,6 +448,10 @@ impl AppsScreen {
             _ if refresh.is_some() => Some((
                 components::StatusKind::Info,
                 format!("{}%", refresh.map_or(0, |r| r.percent)),
+            )),
+            _ if is_removed => Some((
+                components::StatusKind::Neutral,
+                t!("apps_status_removed").to_string(),
             )),
             AppStatus::Paused => Some((
                 components::StatusKind::Neutral,
@@ -471,7 +480,11 @@ impl AppsScreen {
         } else {
             None
         };
-        let refresh_btn = button(text(t!("apps_refresh_now")))
+        let refresh_btn = button(text(if is_removed {
+            t!("apps_reinstall")
+        } else {
+            t!("apps_refresh_now")
+        }))
             .on_press_maybe(refresh_off.is_none().then(|| Message::RefreshNow {
                 udid: udid.to_string(),
                 app_path: app_path.clone(),
@@ -500,7 +513,7 @@ impl AppsScreen {
             title_row = title_row.push(components::status_pill(kind, label));
         }
         let mut details = column![title_row].spacing(appearance::SPACE_S);
-        if let Some(expires_at) = app.expires_at {
+        if let Some(expires_at) = expires_at {
             let color = match status {
                 AppStatus::Paused => appearance::muted_text,
                 AppStatus::Expired | AppStatus::RefreshFailed => |t: &Theme| t.palette().danger,
@@ -581,9 +594,9 @@ impl AppsScreen {
                         .style(muted)
                         .width(Length::Fill),
                     update_btn,
-                    toggle_btn,
-                    remove_btn,
                 ]
+                .push((!is_removed).then_some(toggle_btn))
+                .push(remove_btn)
                 .spacing(appearance::SPACE_S)
                 .align_y(Alignment::Center),
             );

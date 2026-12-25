@@ -111,12 +111,18 @@ impl Drop for RefreshGuard {
     }
 }
 
+/// How long an app that was removed from a connected device may stay listed.
+const REMOVAL_CHECK_INTERVAL: Duration = Duration::from_secs(30);
+/// A device on Wi-Fi may fall asleep before it answers.
+const REMOVAL_CHECK_TIMEOUT: Duration = Duration::from_secs(15);
+
 pub struct RefreshDaemon {
     store_path: std::path::PathBuf,
     connected_devices: ConnectedDevices,
     tick_interval: Duration,
     full_check_interval: Duration,
     last_full_check: Mutex<Option<Instant>>,
+    last_removal_check: Mutex<Option<Instant>>,
     seen_udids: Mutex<HashSet<String>>,
     expiry_warnings: Mutex<HashMap<(String, PathBuf), DateTime<Utc>>>,
 }
@@ -130,6 +136,7 @@ impl RefreshDaemon {
             full_check_interval: Duration::from_secs(60 * 3), // Full check every 3 minutes
             // Run a full check on the first tick, like the old 3-minute loop did.
             last_full_check: Mutex::new(None),
+            last_removal_check: Mutex::new(None),
             seen_udids: Mutex::new(HashSet::new()),
             expiry_warnings: Mutex::new(HashMap::new()),
         }
@@ -181,6 +188,23 @@ impl RefreshDaemon {
             new
         };
 
+        // Before the refreshes, which have nothing to do for an app that is gone.
+        let removal_check_due = {
+            let mut last = self
+                .last_removal_check
+                .lock()
+                .map_err(|_| "Failed to lock check timer".to_string())?;
+            let is_due = !newly_connected.is_empty()
+                || last.is_none_or(|t| t.elapsed() >= REMOVAL_CHECK_INTERVAL);
+            if is_due {
+                *last = Some(Instant::now());
+            }
+            is_due
+        };
+        if removal_check_due {
+            self.check_installed_apps().await?;
+        }
+
         let mut device_became_due = false;
         if !newly_connected.is_empty() {
             let store = AccountStore::load(&Some(self.store_path.clone()))
@@ -211,6 +235,53 @@ impl RefreshDaemon {
             self.check_and_refresh().await?;
         }
 
+        Ok(())
+    }
+
+    /// Sets aside the apps that the user removed from a connected device, and takes back
+    /// those that returned.
+    async fn check_installed_apps(&self) -> Result<(), String> {
+        let store = AccountStore::load(&Some(self.store_path.clone()))
+            .await
+            .map_err(|e| format!("Failed to load account store: {}", e))?;
+        let devices = self
+            .connected_devices
+            .lock()
+            .map(|devices| devices.clone())
+            .unwrap_or_default();
+
+        for (udid, refresh_device) in store.refreshes() {
+            let Some(device) = devices.get(udid).filter(|device| !device.is_mac) else {
+                continue;
+            };
+            let bundle_ids: Vec<String> = refresh_device
+                .all_apps()
+                .filter_map(|app| app.bundle_id.clone())
+                .collect();
+            if bundle_ids.is_empty() || self.is_busy(udid) {
+                continue;
+            }
+            let installed = match tokio::time::timeout(
+                REMOVAL_CHECK_TIMEOUT,
+                device.installed_among(bundle_ids),
+            )
+            .await
+            {
+                Ok(Ok(installed)) => installed,
+                Ok(Err(e)) => {
+                    log::debug!("{udid} does not say which apps it has: {e}");
+                    continue;
+                }
+                Err(_) => continue,
+            };
+            // A refresh that started since may be putting an app back.
+            if self.is_busy(udid) {
+                continue;
+            }
+            for (app, is_installed) in changed_apps(refresh_device, &installed) {
+                set_installed(refresh_device, app, is_installed)?;
+            }
+        }
         Ok(())
     }
 
@@ -411,6 +482,20 @@ impl RefreshDaemon {
             udid: device.udid.clone(),
         };
 
+        let is_installed = if let Some(bundle_id) = app.bundle_id.as_deref() {
+            device
+                .is_app_installed(bundle_id)
+                .await
+                .map_err(|e| format!("Failed to check if app is installed: {}", e))?
+        } else {
+            false
+        };
+        // Only the user asks for an app that was removed: it is installed again.
+        let was_removed = refresh_device.is_removed(app);
+        if !device.is_mac && app.bundle_id.is_some() && !is_installed && !was_removed {
+            return set_installed(refresh_device, app, false);
+        }
+
         log::info!("Starting refresh for app at {:?}", app.path);
 
         if app.failure_count == 0 {
@@ -469,20 +554,11 @@ impl RefreshDaemon {
         .map_err(|e| format!("Failed to create identity: {}", e))?;
         let certificate_serial = identity.serial_number.clone();
 
-        let is_installed = if let Some(bundle_id) = app.bundle_id.as_deref() {
-            device
-                .is_app_installed(bundle_id)
-                .await
-                .map_err(|e| format!("Failed to check if app is installed: {}", e))?
-        } else {
-            false
-        };
-
         // Determine if we need to reinstall:
         // - Mac devices always need reinstalling
         // - If the certificate changed since the app was signed, we need to reinstall:
         //   a new profile does not cover a signature made with a revoked certificate
-        // - If the app is not installed, we need to reinstall
+        // - If we can't tell whether the app is installed, we need to reinstall
         // - If the app is installed and the certificate is the same, we can just update profiles
         let needs_reinstall = device.is_mac
             || identity.new
@@ -503,6 +579,9 @@ impl RefreshDaemon {
         }
 
         report(udid, &app.path, InstallStep::SaveForRefresh, 95);
+        if was_removed {
+            set_installed(refresh_device, app, true)?;
+        }
         self.update_refresh_schedule(refresh_device, app, certificate_serial)
             .await?;
 
@@ -693,7 +772,7 @@ pub async fn refresh_now(devices: ConnectedDevices, queue: Vec<QueuedRefresh>) -
             continue;
         };
         let Some((refresh_device, app)) = store.get_refresh_device(udid).and_then(|device| {
-            let app = device.apps.iter().find(|app| app.path == *path)?;
+            let app = device.app(path)?;
             Some((device, app))
         }) else {
             continue;
@@ -737,13 +816,54 @@ fn signer_options(app: &plume_store::RefreshApp) -> SignerOptions {
     }
 }
 
-/// Stops refreshing an app that was removed from the device or replaced.
+/// The apps that left the device or came back since the last check, and whether they are
+/// installed now. One without a bundle ID can't be looked up.
+fn changed_apps<'a>(
+    device: &'a RefreshDevice,
+    installed: &HashSet<String>,
+) -> Vec<(&'a RefreshApp, bool)> {
+    let is_installed = |app: &RefreshApp| Some(installed.contains(app.bundle_id.as_ref()?));
+    let gone = device.apps.iter().filter(|app| is_installed(app) == Some(false));
+    let back = device.removed.iter().filter(|app| is_installed(app) == Some(true));
+    gone.map(|app| (app, false)).chain(back.map(|app| (app, true))).collect()
+}
+
+/// Stops refreshing an app that the user removed from the device, and says so, or starts again
+/// once it is back. Its copy and its App ID are kept for that: free accounts can only register
+/// a few.
+fn set_installed(
+    device: &RefreshDevice,
+    app: &RefreshApp,
+    is_installed: bool,
+) -> Result<(), String> {
+    // By path: the app may have been installed again since, which made another copy.
+    AccountStore::load_sync(&Some(get_data_path().join("accounts.json")))
+        .and_then(|mut store| {
+            store.set_refresh_app_installed_sync(&device.udid, &app.path, is_installed)
+        })
+        .map_err(|e| format!("Failed to update account store: {}", e))?;
+    log::info!("{} is installed: {is_installed}", app.display_name());
+    if !is_installed {
+        notify_rust::Notification::new()
+            .summary("Ympactor")
+            .body(&t!(
+                "notify_app_removed",
+                app = app.display_name(),
+                device = device.name.clone()
+            ))
+            .show()
+            .ok();
+    }
+    Ok(())
+}
+
+/// Forgets an app that was uninstalled from Ympactor or replaced, and deletes its copies.
 pub fn forget_app(udid: &str, bundle_id: &str) -> Result<(), plume_core::Error> {
     let mut store = AccountStore::load_sync(&Some(get_data_path().join("accounts.json")))?;
-    if let Some(copy) = store.remove_refresh_app_sync(udid, bundle_id)?
-        && copy.starts_with(get_data_path().join("refresh_store"))
-    {
-        std::fs::remove_dir_all(copy).ok();
+    for copy in store.remove_refresh_app_sync(udid, bundle_id)? {
+        if copy.starts_with(get_data_path().join("refresh_store")) {
+            std::fs::remove_dir_all(copy).ok();
+        }
     }
     Ok(())
 }
@@ -754,7 +874,7 @@ pub fn remove_account(store: &mut AccountStore, email: &str) -> Result<(), plume
     let copies: Vec<PathBuf> = store
         .refreshes()
         .values()
-        .flat_map(|device| device.apps.iter().map(move |app| (device, app)))
+        .flat_map(|device| device.all_apps().map(move |app| (device, app)))
         .filter(|(device, app)| device.account_for(app) == email)
         .map(|(_, app)| app.path.clone())
         .filter(|path| path.starts_with(&refresh_store))
@@ -784,6 +904,30 @@ pub fn spawn_refresh_daemon() -> (thread::JoinHandle<()>, ConnectedDevices) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn apps_that_left_or_came_back_are_noticed() {
+        let app = |name: &str, bundle_id: Option<&str>| {
+            serde_json::json!({
+                "path": format!("/tmp/{name}.app"),
+                "name": name,
+                "bundle_id": bundle_id,
+                "scheduled_refresh": Utc::now(),
+            })
+        };
+        let device: RefreshDevice = serde_json::from_value(serde_json::json!({
+            "udid": "", "name": "", "account": "", "is_mac": false,
+            "apps": [app("kept", Some("a.kept")), app("gone", Some("a.gone")), app("old", None)],
+            "removed": [app("back", Some("a.back")), app("away", Some("a.away"))],
+        }))
+        .unwrap();
+        let installed = HashSet::from(["a.kept".to_string(), "a.back".to_string()]);
+        let changed: Vec<_> = changed_apps(&device, &installed)
+            .into_iter()
+            .map(|(app, is_installed)| (app.display_name(), is_installed))
+            .collect();
+        assert_eq!(changed, [("gone", false), ("back", true)]);
+    }
 
     #[test]
     fn an_app_is_listed_once_until_its_refresh_ends() {
