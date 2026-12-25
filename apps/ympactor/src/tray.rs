@@ -60,6 +60,17 @@ fn activity_label(activity: &Activity) -> String {
     format!("{}{step} · {}%", activity.title, activity.percent)
 }
 
+/// An app and when it is refreshed, in local time and without the name of a month, which would
+/// be in English.
+fn app_label(app: &plume_store::RefreshApp) -> String {
+    let name = app.display_name();
+    if !app.enabled {
+        return format!("{name} · {}", t!("apps_status_paused"));
+    }
+    let next = app.next_refresh().with_timezone(&chrono::Local);
+    t!("tray_app_next", app = name, scheduled = next.format("%Y-%m-%d %H:%M")).to_string()
+}
+
 impl YmpactorTray {
     pub(crate) fn new() -> Self {
         let tray_menu = Menu::new();
@@ -185,16 +196,7 @@ impl YmpactorTray {
                 let _ = refresh_submenu.append(&device_label);
 
                 for app in &refresh_device.apps {
-                    let scheduled = app.scheduled_refresh.format("%H:%M %b %d").to_string();
-
-                    let app_submenu = Submenu::new(
-                        &t!(
-                            "tray_app_next",
-                            app = app.name.clone().unwrap_or("???".to_string()),
-                            scheduled = scheduled
-                        ),
-                        true,
-                    );
+                    let app_submenu = Submenu::new(app_label(app), true);
 
                     let is_refreshing = self
                         .refreshing
