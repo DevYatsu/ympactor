@@ -27,17 +27,22 @@ pub(crate) enum InstallStep {
 
 impl InstallStep {
     /// The step and the overall percentage while the app goes to the device.
-    pub(crate) fn of(progress: InstallProgress) -> (Self, i32) {
+    /// While it is sent, also the bytes per second.
+    pub(crate) fn of(progress: InstallProgress) -> (Self, i32, Option<u64>) {
         match progress {
-            InstallProgress::Sending(percent) => (Self::Send, 70 + percent * 15 / 100),
-            InstallProgress::Installing(percent) => (Self::Install, 85 + percent / 10),
+            InstallProgress::Sending {
+                percent,
+                bytes_per_second,
+            } => (Self::Send, 70 + percent * 15 / 100, Some(bytes_per_second)),
+            InstallProgress::Installing(percent) => (Self::Install, 85 + percent / 10, None),
         }
     }
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum InstallEvent {
-    Step(InstallStep, i32),
+    /// The overall percentage, and the bytes per second while the app is sent.
+    Step(InstallStep, i32, Option<u64>),
     Done(InstallOutcome),
     Failed(String),
 }
@@ -479,7 +484,7 @@ pub(crate) async fn run_installation(
     let requested_options = options;
     let mut options = options.clone();
     let send_step = |step: InstallStep, percent: i32| {
-        let _ = tx.send(InstallEvent::Step(step, percent));
+        let _ = tx.send(InstallEvent::Step(step, percent, None));
     };
 
     send_step(InstallStep::Prepare, 10);
@@ -622,8 +627,8 @@ pub(crate) async fn run_installation(
                         // Some libraries expect this future to be processed.
                         // We ensure it sends and resolves immediately.
                         Box::pin(async move {
-                            let (step, percent) = InstallStep::of(progress);
-                            let _ = tx.send(InstallEvent::Step(step, percent));
+                            let (step, percent, speed) = InstallStep::of(progress);
+                            let _ = tx.send(InstallEvent::Step(step, percent, speed));
                         })
                     })
                     .await;

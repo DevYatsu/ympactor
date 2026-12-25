@@ -6,6 +6,7 @@ use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use idevice::IdeviceError;
 use idevice::afc::opcode::{AfcFopenMode, AfcOpcode};
@@ -107,14 +108,33 @@ pub(crate) fn archive_in_background(
     Ok((receiver, archiving))
 }
 
+/// How fast the device confirms what it gets, over the last few seconds.
+// shortcut: the last speed stays while nothing arrives, add a timer if transfers stall for long
+struct Speed(VecDeque<(Instant, u64)>);
+
+impl Speed {
+    const WINDOW: Duration = Duration::from_secs(5);
+
+    /// Takes how much is confirmed by now, and returns the bytes per second.
+    fn update(&mut self, now: Instant, confirmed: u64) -> u64 {
+        self.0.push_back((now, confirmed));
+        while self.0.len() > 2 && now - self.0[0].0 > Self::WINDOW {
+            self.0.pop_front();
+        }
+        let (start, before) = self.0[0];
+        let seconds = (now - start).as_secs_f64().max(0.001);
+        ((confirmed - before) as f64 / seconds) as u64
+    }
+}
+
 /// Sends an archive while it is written. `on_progress` gets the percentage that the device
-/// confirmed, an estimate until the archive is complete.
+/// confirmed, an estimate until the archive is complete, and the bytes per second.
 pub(crate) async fn upload_archive<Fut: Future<Output = ()>>(
     afc: &mut AfcClient,
     archive: &Path,
     mut archived: watch::Receiver<Archived>,
     remote: &str,
-    mut on_progress: impl FnMut(i32) -> Fut,
+    mut on_progress: impl FnMut(i32, u64) -> Fut,
 ) -> Result<(), IdeviceError> {
     let mut file = tokio::fs::File::open(archive).await?;
     // Not with `AfcClient::open`: its handle closes the file as soon as it is dropped.
@@ -127,6 +147,7 @@ pub(crate) async fn upload_archive<Fut: Future<Output = ()>>(
     let (mut packets, mut sent, mut confirmed) = (0, 0, 0);
     let mut unconfirmed = VecDeque::new();
     let (mut percent, mut ended) = (0, false);
+    let mut speed = Speed(VecDeque::from([(Instant::now(), 0)]));
     loop {
         let ready = *archived.borrow_and_update();
         let len = (ready.len - sent).min(CHUNK_SIZE);
@@ -145,7 +166,7 @@ pub(crate) async fn upload_archive<Fut: Future<Output = ()>>(
             let share = confirmed as f64 / ready.len as f64 * ready.share;
             // The estimate may go down when the next files compress less.
             percent = percent.max((share * 100.0) as i32);
-            on_progress(percent).await;
+            on_progress(percent, speed.update(Instant::now(), confirmed)).await;
         } else if ended {
             break;
         } else {
@@ -211,6 +232,18 @@ mod tests {
         dir
     }
 
+    #[test]
+    fn the_speed_is_that_of_the_last_seconds() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let mut speed = Speed(VecDeque::from([(start, 0)]));
+        assert_eq!(speed.update(at(1), 100), 100);
+        assert_eq!(speed.update(at(2), 300), 150);
+        // The slow start does not count anymore.
+        assert_eq!(speed.update(at(6), 1500), 280);
+        assert_eq!(speed.update(at(7), 1800), 300);
+    }
+
     // Several threads, like the app: the library acts differently on one.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn an_app_arrives_whole_whatever_its_size() {
@@ -242,7 +275,7 @@ mod tests {
             let archive = dir.with_extension("ipa");
             let name = "Payload/Test.app".to_string();
             let (archived, archiving) = archive_in_background(dir.clone(), name, &archive).unwrap();
-            let sent = upload_archive(&mut afc, &archive, archived, "app.ipa", |percent| {
+            let sent = upload_archive(&mut afc, &archive, archived, "app.ipa", |percent, _| {
                 assert!(percent >= last);
                 last = percent;
                 async {}

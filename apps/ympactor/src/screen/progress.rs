@@ -49,6 +49,8 @@ pub struct ProgressScreen {
     current_step: Option<InstallStep>,
     completed: Vec<InstallStep>,
     percent: i32,
+    /// In bytes per second, while the app is sent.
+    speed: Option<u64>,
     /// Where the bar is drawn on its way to `percent`.
     drawn_percent: f32,
     result: Option<Result<InstallOutcome, String>>,
@@ -63,6 +65,7 @@ impl ProgressScreen {
             current_step: None,
             completed: Vec::new(),
             percent: 0,
+            speed: None,
             drawn_percent: 0.0,
             result: None,
             is_installing: false,
@@ -95,7 +98,7 @@ impl ProgressScreen {
     pub fn activity(&self) -> components::Activity {
         components::Activity {
             title: self.title(),
-            step: self.current_step.map(step_label),
+            step: self.current_step.map(|step| step_status(step, self.speed)),
             percent: self.percent,
         }
     }
@@ -113,7 +116,7 @@ impl ProgressScreen {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Event(event) => match event {
-                InstallEvent::Step(step, percent) => {
+                InstallEvent::Step(step, percent, speed) => {
                     match self.current_step {
                         Some(current) if current == step => {}
                         Some(current) => {
@@ -125,6 +128,7 @@ impl ProgressScreen {
                         }
                     }
                     self.percent = percent;
+                    self.speed = speed;
                     Task::none()
                 }
                 InstallEvent::Done(outcome) => {
@@ -191,9 +195,9 @@ impl ProgressScreen {
     }
 
     fn view_running(&self) -> Element<'_, Message> {
-        let step = self.current_step.map(step_label).unwrap_or_default();
+        let step = self.current_step.map(|step| step_status(step, self.speed));
         let status = row![
-            text(step).size(appearance::FONT_BODY).width(Fill),
+            text(step.unwrap_or_default()).size(appearance::FONT_BODY).width(Fill),
             text(format!("{}%", self.percent))
                 .font(appearance::bold_font())
                 .size(appearance::FONT_BODY)
@@ -581,7 +585,16 @@ fn step_list(ctx: &ProgressContext) -> Vec<InstallStep> {
     steps
 }
 
-pub fn step_label(step: InstallStep) -> String {
+/// A step in progress, with the bytes per second if there is a transfer.
+pub fn step_status(step: InstallStep, speed: Option<u64>) -> String {
+    let label = step_label(step);
+    match speed {
+        Some(speed) => format!("{label} {}/s", super::package::format_size(speed)),
+        None => label,
+    }
+}
+
+fn step_label(step: InstallStep) -> String {
     match step {
         InstallStep::Prepare => t!("progress_step_preparing").to_string(),
         InstallStep::VerifyAccount => t!("progress_step_account").to_string(),
