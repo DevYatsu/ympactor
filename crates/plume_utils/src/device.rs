@@ -155,7 +155,7 @@ pub enum InstallProgress {
     Installing(i32),
 }
 
-/// An app the user installed on a device.
+/// An app that a computer installed on a device.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InstalledApp {
     pub bundle_id: String,
@@ -190,6 +190,18 @@ impl InstalledApp {
             bundle_id,
         })
     }
+}
+
+/// Whether a developer signed an app, and not Apple as for the App Store and TestFlight.
+fn is_sideloaded(info: &Value) -> bool {
+    const DEVELOPERS: [&str; 4] = [
+        "Apple Development",
+        "Apple Distribution",
+        "iPhone Developer",
+        "iPhone Distribution",
+    ];
+    let signer = get_dict_string!(info, "SignerIdentity");
+    DEVELOPERS.iter().any(|developer| signer.starts_with(developer))
 }
 
 async fn allow_wifi(provider: &DeviceProvider, pairing: &PairingFile) -> Result<(), Error> {
@@ -357,8 +369,8 @@ impl Device {
         Ok(found_apps)
     }
 
-    /// Every app the user installed, largest first.
-    pub async fn list_apps(&self) -> Result<Vec<InstalledApp>, Error> {
+    /// The apps that don't come from the App Store, largest first.
+    pub async fn list_sideloaded_apps(&self) -> Result<Vec<InstalledApp>, Error> {
         // The device only computes sizes when they are asked for by name.
         let attributes = [
             "CFBundleIdentifier",
@@ -369,6 +381,7 @@ impl Device {
             "StaticDiskUsage",
             "DynamicDiskUsage",
             "Entitlements",
+            "SignerIdentity",
         ];
         let options = plist::Dictionary::from_iter([
             ("ApplicationType", Value::from("User")),
@@ -382,6 +395,7 @@ impl Device {
             .browse(Some(options.into()))
             .await?
             .iter()
+            .filter(|info| is_sideloaded(info))
             .filter_map(InstalledApp::from_info)
             .collect();
         apps.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.name.cmp(&b.name)));
@@ -879,6 +893,19 @@ mod tests {
         let app = parse(&[("CFBundleIdentifier", "a.b".into())]).unwrap();
         assert_eq!((app.name.as_str(), app.size), ("a.b", None));
         assert_eq!(parse(&[]), None);
+    }
+
+    #[test]
+    fn apps_of_the_app_store_are_not_sideloaded() {
+        let is_sideloaded = |signer: &str| {
+            let info = [("SignerIdentity", Value::from(signer))];
+            super::is_sideloaded(&plist::Dictionary::from_iter(info).into())
+        };
+        assert!(is_sideloaded("Apple Development: sam@example.com (ABCDE12345)"));
+        assert!(is_sideloaded("iPhone Distribution: Example"));
+        assert!(!is_sideloaded("Apple iPhone OS Application Signing"));
+        assert!(!is_sideloaded("TestFlight Beta Distribution"));
+        assert!(!super::is_sideloaded(&plist::Dictionary::new().into()));
     }
 
     #[tokio::test]
