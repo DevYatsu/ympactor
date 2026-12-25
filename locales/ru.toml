@@ -27,6 +27,7 @@ developer_mode_needed = "Установленные приложения не о
 
 device_this_mac = "Этот Mac"
 notify_refresh_failed = "Не удалось обновить %{app} для %{device}: %{error}"
+notify_app_removed = "%{app} удалено с %{device}. Ympactor больше не будет его обновлять."
 topbar_no_device = "Нет устройства"
 
 certificate_reset_continue = "Продолжить"

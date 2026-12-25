@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fmt;
 use std::net::IpAddr;
 use std::path::{Component, Path, PathBuf};
@@ -317,14 +318,21 @@ impl Device {
     }
 
     pub async fn is_app_installed(&self, bundle_id: &str) -> Result<bool, Error> {
+        let installed = self.installed_among(vec![bundle_id.to_string()]).await?;
+        Ok(installed.contains(bundle_id))
+    }
+
+    /// Which of these apps are on the device. Fails when the device does not say.
+    pub async fn installed_among(
+        &self,
+        bundle_ids: Vec<String>,
+    ) -> Result<HashSet<String>, Error> {
         let provider = self.provider(INSTALLATION_LABEL)?;
 
         let mut ic = InstallationProxyClient::connect(&provider).await?;
-        let apps = ic
-            .get_apps(Some("User"), Some(vec![bundle_id.to_string()]))
-            .await?;
+        let apps = ic.get_apps(Some("User"), Some(bundle_ids)).await?;
 
-        Ok(apps.contains_key(bundle_id))
+        Ok(apps.into_keys().collect())
     }
 
     pub async fn install_profile(&self, profile: &MobileProvision) -> Result<(), Error> {

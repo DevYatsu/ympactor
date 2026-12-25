@@ -27,6 +27,7 @@ developer_mode_needed = "Ứng dụng đã cài sẽ không mở được cho đ
 
 device_this_mac = "Máy Mac này"
 notify_refresh_failed = "Không thể làm mới %{app} cho %{device}: %{error}"
+notify_app_removed = "%{app} đã bị xóa khỏi %{device}. Ympactor sẽ không làm mới ứng dụng này nữa."
 topbar_no_device = "Không có thiết bị"
 
 certificate_reset_continue = "Tiếp tục"

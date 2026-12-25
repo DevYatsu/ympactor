@@ -309,16 +309,12 @@ impl AccountStore {
     pub fn remove_refresh_app_sync(
         &mut self,
         udid: &str,
-        bundle_id: &str,
+        is_it: impl Fn(&RefreshApp) -> bool,
     ) -> Result<Option<PathBuf>, Error> {
         let Some(device) = self.refreshes.get_mut(udid) else {
             return Ok(None);
         };
-        let Some(index) = device
-            .apps
-            .iter()
-            .position(|app| app.bundle_id.as_deref() == Some(bundle_id))
-        else {
+        let Some(index) = device.apps.iter().position(is_it) else {
             return Ok(None);
         };
         let path = device.apps.remove(index).path;

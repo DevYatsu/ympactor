@@ -27,6 +27,7 @@ developer_mode_needed = "Installierte Apps öffnen sich erst, wenn der Entwickle
 
 device_this_mac = "Dieser Mac"
 notify_refresh_failed = "Aktualisierung von %{app} für %{device} fehlgeschlagen: %{error}"
+notify_app_removed = "%{app} wurde von %{device} entfernt. Ympactor aktualisiert die App nicht mehr."
 topbar_no_device = "Kein Gerät"
 
 certificate_reset_continue = "Fortfahren"

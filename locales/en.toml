@@ -33,6 +33,7 @@ developer_mode_needed = "Installed apps won't open until Developer Mode is on. O
 
 device_this_mac = "This Mac"
 notify_refresh_failed = "Failed to refresh %{app} for %{device}: %{error}"
+notify_app_removed = "%{app} was removed from %{device}. Ympactor no longer refreshes it."
 topbar_no_device = "No Device"
 
 certificate_reset_continue = "Continue"

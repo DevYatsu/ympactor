@@ -27,6 +27,7 @@ developer_mode_needed = "Las apps instaladas no se abrirán hasta activar el mod
 
 device_this_mac = "Este Mac"
 notify_refresh_failed = "Error al actualizar %{app} para %{device}: %{error}"
+notify_app_removed = "%{app} se eliminó de %{device}. Ympactor ya no la actualizará."
 topbar_no_device = "Sin dispositivo"
 
 certificate_reset_continue = "Continuar"

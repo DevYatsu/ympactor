@@ -27,6 +27,7 @@ developer_mode_needed = "Geliştirici Modu açılana kadar yüklenen uygulamalar
 
 device_this_mac = "Bu Mac"
 notify_refresh_failed = "%{device} için %{app} yenilenemedi: %{error}"
+notify_app_removed = "%{app}, %{device} cihazından kaldırıldı. Ympactor artık onu yenilemeyecek."
 topbar_no_device = "Cihaz Yok"
 
 certificate_reset_continue = "Devam"

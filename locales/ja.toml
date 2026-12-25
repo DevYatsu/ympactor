@@ -27,6 +27,7 @@ developer_mode_needed = "デベロッパモードをオンにするまで、イ�
 
 device_this_mac = "このMac"
 notify_refresh_failed = "%{device}の%{app}の更新に失敗しました: %{error}"
+notify_app_removed = "%{app}は%{device}から削除されました。Ympactorは今後更新しません。"
 topbar_no_device = "デバイスなし"
 
 certificate_reset_continue = "続行"

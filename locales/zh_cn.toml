@@ -27,6 +27,7 @@ developer_mode_needed = "在开启开发者模式之前，安装的 App 无法�
 
 device_this_mac = "这台 Mac"
 notify_refresh_failed = "无法刷新 %{device} 的 %{app}：%{error}"
+notify_app_removed = "%{app} 已从 %{device} 中移除。Ympactor 将不再刷新它。"
 topbar_no_device = "无设备"
 
 certificate_reset_continue = "继续"
