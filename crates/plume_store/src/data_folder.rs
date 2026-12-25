@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::{env, fs};
 
-use plume_core::Error;
+use plume_core::{AnisetteConfiguration, Error};
 
 use crate::AccountStore;
 
@@ -35,6 +35,17 @@ pub fn data_folder() -> PathBuf {
         folder
     });
     FOLDER.clone()
+}
+
+/// The server that the user chose, and where the identity it makes is saved.
+pub fn anisette_configuration() -> AnisetteConfiguration {
+    let folder = data_folder();
+    let store = AccountStore::load_sync(&Some(folder.join("accounts.json")));
+    let configuration = AnisetteConfiguration::default().set_configuration_path(folder);
+    match store.as_ref().ok().and_then(AccountStore::anisette_server) {
+        Some(server) => configuration.set_anisette_url(server.to_string()),
+        None => configuration,
+    }
 }
 
 /// Copies what must outlive the change of folder. That includes the Anisette data: Apple ties a

@@ -55,9 +55,7 @@ pub enum AnisetteError {
     Anyhow(#[from] anyhow::Error),
 }
 
-pub const DEFAULT_ANISETTE_URL: &str = "https://ani.f1sh.me/";
-
-pub const DEFAULT_ANISETTE_URL_V3: &str = "https://mac-ani.jkcoxson.com";
+pub const DEFAULT_ANISETTE_URL: &str = "https://mac-ani.jkcoxson.com";
 
 /// Presented instead of a refused Mac from a remote anisette server (iloader's identity).
 /// Keep the OS written "Mac OS X": Apple's SRP login answers 503 to "macOS".
@@ -68,7 +66,6 @@ pub const CURRENT_MAC_USER_AGENT: &str = "akd/1.0 CFNetwork/3896.200.61 Darwin/2
 #[derive(Clone, Debug)]
 pub struct AnisetteConfiguration {
     anisette_url: String,
-    anisette_url_v3: String,
     configuration_path: PathBuf,
     macos_serial: String,
 }
@@ -83,7 +80,6 @@ impl AnisetteConfiguration {
     pub fn new() -> AnisetteConfiguration {
         AnisetteConfiguration {
             anisette_url: DEFAULT_ANISETTE_URL.to_string(),
-            anisette_url_v3: DEFAULT_ANISETTE_URL_V3.to_string(),
             configuration_path: PathBuf::new(),
             macos_serial: "0".to_string(),
         }
@@ -153,7 +149,7 @@ impl AnisetteHeaders {
         #[cfg(feature = "remote-anisette-v3")]
         return Ok(AnisetteHeadersProviderRes::remote(Box::new(
             remote_anisette_v3::RemoteAnisetteProviderV3::new(
-                configuration.anisette_url_v3,
+                configuration.anisette_url,
                 configuration.configuration_path.clone(),
                 configuration.macos_serial.clone(),
             ),

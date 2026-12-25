@@ -148,6 +148,11 @@ settings_export_p12_done = "تم حفظ الشهادة في %{path}. ليس له
 settings_export_p12_failed = "فشل تصدير الشهادة: %{error}"
 settings_exporting = "جارٍ التصدير…"
 settings_reset_adi_done = "تمت إعادة تعيين بيانات Anisette."
+settings_anisette_server = "خادم Anisette"
+settings_anisette_server_helper = "الخادم الذي ينشئ هذه البيانات. إذا لم يستجب، يستخدم Ympactor خادماً عاماً آخر. بعد التغيير، قد تطلب منك Apple تسجيل الدخول مرة أخرى."
+settings_anisette_default = "افتراضي"
+settings_anisette_custom = "خادمك الخاص"
+settings_anisette_use = "استخدام"
 
 confirm_remove_account_title = "إزالة الحساب؟"
 confirm_remove_account_body = "إزالة %{email} من Ympactor؟ التطبيقات التي وقعها ستستمر في العمل حتى تنتهي صلاحيتها."

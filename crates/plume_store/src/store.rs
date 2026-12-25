@@ -26,6 +26,8 @@ pub struct AccountStore {
     sources: Vec<String>, // Addresses of app sources
     #[serde(default)]
     locale: Option<String>, // None = system locale
+    #[serde(default)]
+    anisette_server: Option<String>, // Its address. None = the default one
     #[serde(skip)]
     path: Option<PathBuf>,
 }
@@ -242,6 +244,15 @@ impl AccountStore {
 
     pub fn set_locale_sync(&mut self, locale: Option<String>) -> Result<(), Error> {
         self.locale = locale;
+        self.save_sync()
+    }
+
+    pub fn anisette_server(&self) -> Option<&str> {
+        self.anisette_server.as_deref()
+    }
+
+    pub fn set_anisette_server_sync(&mut self, server: Option<String>) -> Result<(), Error> {
+        self.anisette_server = server;
         self.save_sync()
     }
 

@@ -10,7 +10,7 @@ use iced::Task;
 use iced::futures::channel::mpsc::UnboundedSender;
 use idevice::usbmuxd::{Connection, UsbmuxdConnection};
 use mdns_sd::{ServiceDaemon, ServiceEvent};
-use plume_core::{AnisetteConfiguration, Error, developer::DeveloperSession};
+use plume_core::{Error, developer::DeveloperSession};
 use plume_store::{AccountStore, GsaAccount};
 use plume_utils::Device;
 use tokio::sync::watch;
@@ -66,8 +66,7 @@ pub(crate) fn remember_team_devices(account: GsaAccount, teams: Vec<String>) -> 
         let session = DeveloperSession::new(
             account.adsid().clone(),
             account.xcode_gs_token()?,
-            AnisetteConfiguration::default()
-                .set_configuration_path(crate::defaults::get_data_path()),
+            plume_store::anisette_configuration(),
         )
         .await?;
         let mut usbmuxd = UsbmuxdConnection::default()

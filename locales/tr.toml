@@ -148,6 +148,11 @@ settings_export_p12_done = "Sertifika %{path} konumuna kaydedildi. Şifresi yok.
 settings_export_p12_failed = "Sertifika dışa aktarılamadı: %{error}"
 settings_exporting = "Dışa aktarılıyor…"
 settings_reset_adi_done = "Anisette verileri sıfırlandı."
+settings_anisette_server = "Anisette sunucusu"
+settings_anisette_server_helper = "Bu verileri oluşturan sunucu. Yanıt vermezse Ympactor herkese açık başka bir sunucu kullanır. Değişiklikten sonra Apple yeniden giriş yapmanızı isteyebilir."
+settings_anisette_default = "Varsayılan"
+settings_anisette_custom = "Kendi sunucunuz"
+settings_anisette_use = "Kullan"
 
 confirm_remove_account_title = "Hesap kaldırılsın mı?"
 confirm_remove_account_body = "Ympactor'dan %{email} kaldırılsın mı? Onun imzaladığı uygulamalar süresi dolana kadar çalışmaya devam edecek."

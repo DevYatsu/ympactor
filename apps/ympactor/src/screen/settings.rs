@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 
-use iced::widget::{button, checkbox, column, pick_list, row, text};
+use iced::widget::{button, checkbox, column, pick_list, row, text, text_input};
 use iced::{Element, Task};
+use plume_core::{AnisetteServer, DEFAULT_ANISETTE_URL};
 use plume_store::AccountStore;
 use rust_i18n::t;
 
@@ -51,6 +52,9 @@ pub enum Message {
     ToggleAutoStart(bool),
     SelectLocale(Option<String>),
     ResetAnisetteData,
+    /// `None` for the default server.
+    SelectAnisetteServer(Option<String>),
+    EditAnisetteServer(String),
     /// Handled by the root.
     Fix(install_error::Fix),
     OpenLink(std::borrow::Cow<'static, str>),
@@ -93,11 +97,67 @@ impl std::fmt::Display for LocaleChoice {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ServerChoice {
+    name: String,
+    /// `None` for the default server.
+    address: Option<String>,
+}
+
+impl std::fmt::Display for ServerChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.name)
+    }
+}
+
+/// The servers to pick from, starting with the default one, and the one in use.
+fn server_choices(
+    servers: &[AnisetteServer],
+    selected: Option<&str>,
+) -> (Vec<ServerChoice>, ServerChoice) {
+    let mut choices = vec![ServerChoice {
+        name: t!("settings_anisette_default").to_string(),
+        address: None,
+    }];
+    choices.extend(
+        servers
+            .iter()
+            .filter(|server| server.address != DEFAULT_ANISETTE_URL)
+            .map(|server| ServerChoice {
+                name: server.name.clone(),
+                address: Some(server.address.clone()),
+            }),
+    );
+    let listed = choices
+        .iter()
+        .find(|choice| choice.address.as_deref() == selected)
+        .cloned();
+    let current = listed.unwrap_or_else(|| {
+        let own = ServerChoice {
+            name: selected.unwrap_or_default().to_string(),
+            address: selected.map(str::to_string),
+        };
+        choices.push(own.clone());
+        own
+    });
+    (choices, current)
+}
+
+/// The address of a server as it is saved, or `None` when it can't be one. HTTP is allowed: a
+/// server of one's own is often on the local network.
+fn server_address(input: &str) -> Option<String> {
+    let url = reqwest::Url::parse(input.trim()).ok()?;
+    (matches!(url.scheme(), "http" | "https") && url.query().is_none() && url.fragment().is_none())
+        .then(|| url.as_str().trim_end_matches('/').to_string())
+}
+
 #[derive(Debug)]
 pub struct SettingsScreen {
     teams: HashMap<String, Vec<Team>>,
     teams_errors: HashMap<String, String>,
     loading_teams: Option<String>,
+    /// The address being typed.
+    server_input: String,
     pub assets: AssetsState,
 }
 
@@ -107,6 +167,7 @@ impl SettingsScreen {
             teams: HashMap::new(),
             teams_errors: HashMap::new(),
             loading_teams: None,
+            server_input: String::new(),
             assets: AssetsState::default(),
         }
     }
@@ -142,6 +203,14 @@ impl SettingsScreen {
             }
             Message::SelectLocale(_) => Task::none(),
             Message::ResetAnisetteData => Task::none(),
+            Message::EditAnisetteServer(input) => {
+                self.server_input = input;
+                Task::none()
+            }
+            Message::SelectAnisetteServer(_) => {
+                self.server_input.clear();
+                Task::none()
+            }
             Message::OpenLink(url) => {
                 let _ = open::that(url.as_ref());
                 Task::none()
@@ -192,7 +261,7 @@ impl SettingsScreen {
             },
         ));
         body = body.push(self.view_app_section(selected_locale));
-        body = body.push(self.view_troubleshooting_section());
+        body = body.push(self.view_anisette_section(store.anisette_server()));
         body = body.push(self.view_about_section(updates));
 
         components::page(
@@ -409,7 +478,44 @@ impl SettingsScreen {
         )
     }
 
-    fn view_troubleshooting_section(&self) -> Element<'_, Message> {
+    fn view_anisette_section(&self, selected: Option<&str>) -> Element<'_, Message> {
+        let (choices, current) = server_choices(&plume_core::anisette_servers(), selected);
+        let server_row = components::list_row(
+            None,
+            t!("settings_anisette_server").to_string(),
+            Some(t!("settings_anisette_server_helper").to_string()),
+            Some(
+                pick_list(Some(current), choices, ToString::to_string)
+                    .on_select(|choice: ServerChoice| Message::SelectAnisetteServer(choice.address))
+                    .style(appearance::s_pick_list)
+                    .into(),
+            ),
+        );
+
+        let save = server_address(&self.server_input)
+            .map(|address| Message::SelectAnisetteServer(Some(address)));
+        let custom_row = components::list_row(
+            None,
+            t!("settings_anisette_custom").to_string(),
+            None,
+            Some(
+                row![
+                    text_input("https://", &self.server_input)
+                        .style(appearance::s_text_input)
+                        .on_input(Message::EditAnisetteServer)
+                        .on_submit_maybe(save.clone())
+                        .padding(8)
+                        .width(260),
+                    button(text(t!("settings_anisette_use")))
+                        .on_press_maybe(save)
+                        .style(appearance::s_button),
+                ]
+                .spacing(appearance::SPACE_S)
+                .align_y(iced::Alignment::Center)
+                .into(),
+            ),
+        );
+
         let reset_btn = button(text(t!("settings_action_reset")))
             .on_press(Message::ResetAnisetteData)
             .style(appearance::d_button);
@@ -423,7 +529,7 @@ impl SettingsScreen {
 
         components::section(
             t!("settings_section_troubleshooting").to_string(),
-            components::card(row),
+            components::card(components::list(vec![row, server_row, custom_row])),
         )
     }
 
@@ -520,5 +626,41 @@ impl SettingsScreen {
             })
         .style(appearance::s_pick_list)
         .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_server_in_use_is_shown_even_when_it_is_not_listed() {
+        let server = |name: &str, address: &str| AnisetteServer {
+            name: name.to_string(),
+            address: address.to_string(),
+        };
+        let servers = [server("a", "https://a.example"), server("b", DEFAULT_ANISETTE_URL)];
+
+        let (choices, current) = server_choices(&servers, None);
+        assert_eq!(choices.len(), 2);
+        assert_eq!(current, choices[0]);
+        assert_eq!(server_choices(&servers, Some("https://a.example")).1.name, "a");
+        let own = "http://192.168.1.2:6969";
+        assert_eq!(server_choices(&servers, Some(own)).1.name, own);
+    }
+
+    #[test]
+    fn only_web_addresses_are_accepted_as_a_server() {
+        for (input, expected) in [
+            (" https://ani.example.com/ ", Some("https://ani.example.com")),
+            ("http://192.168.1.2:6969", Some("http://192.168.1.2:6969")),
+            ("https://example.com/anisette/", Some("https://example.com/anisette")),
+            ("ani.example.com", None),
+            ("ftp://example.com", None),
+            ("https://", None),
+            ("", None),
+        ] {
+            assert_eq!(server_address(input).as_deref(), expected, "{input}");
+        }
     }
 }

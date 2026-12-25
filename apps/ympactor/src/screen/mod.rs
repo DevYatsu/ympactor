@@ -1642,6 +1642,15 @@ impl Ympactor {
                                 }
                             Task::none()
                         }
+                        settings::Message::SelectAnisetteServer(ref server) => {
+                            self.account_store = Some(Self::init_account_store_sync());
+                            if let Some(store) = &mut self.account_store
+                                && let Err(err) = store.set_anisette_server_sync(server.clone())
+                            {
+                                log::error!("Failed to save the Anisette server: {err}");
+                            }
+                            screen.update(msg).map(Message::SettingsScreen)
+                        }
                         settings::Message::CheckForUpdates => {
                             self.updates = UpdateStatus::Checking;
                             Self::check_for_updates(true)

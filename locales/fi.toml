@@ -148,6 +148,11 @@ settings_export_p12_done = "Sertifikaatti tallennettu polkuun %{path}. Siinä ei
 settings_export_p12_failed = "Sertifikaatin vieminen epäonnistui: %{error}"
 settings_exporting = "Viedään…"
 settings_reset_adi_done = "Anisette-tiedot nollattu."
+settings_anisette_server = "Anisette-palvelin"
+settings_anisette_server_helper = "Palvelin, joka luo nämä tiedot. Jos se ei vastaa, Ympactor käyttää toista julkista palvelinta. Vaihdon jälkeen Apple voi pyytää kirjautumaan uudelleen."
+settings_anisette_default = "Oletus"
+settings_anisette_custom = "Oma palvelin"
+settings_anisette_use = "Käytä"
 
 confirm_remove_account_title = "Poistetaanko tili?"
 confirm_remove_account_body = "Poistetaanko %{email} Ympactorista? Sovellukset, jotka se on allekirjoittanut, toimivat edelleen vanhenemiseensa asti."

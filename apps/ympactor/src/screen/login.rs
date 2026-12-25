@@ -2,7 +2,7 @@ use iced::futures::SinkExt;
 use iced::widget::{button, checkbox, column, container, row, text, text_input};
 use iced::{Alignment, Element, Fill, Task, Theme};
 use plume_core::auth::{TwoFactorAction, TwoFactorMethod, TwoFactorRequest};
-use plume_core::{AnisetteConfiguration, auth::Account};
+use plume_core::auth::Account;
 use plume_store::GsaAccount;
 use rust_i18n::t;
 use std::sync::mpsc as std_mpsc;
@@ -580,8 +580,7 @@ impl LoginForm {
                         .build()
                         .unwrap();
 
-                    let anisette_config = AnisetteConfiguration::default()
-                        .set_configuration_path(crate::defaults::get_data_path());
+                    let anisette_config = plume_store::anisette_configuration();
 
                     let account_result = rt.block_on(Account::login(
                         || Ok((email_clone.clone(), password.clone())),
