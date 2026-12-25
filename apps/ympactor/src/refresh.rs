@@ -708,14 +708,14 @@ impl RefreshDaemon {
             .to_xml_format()
             .parse::<chrono::DateTime<chrono::Utc>>()
             .unwrap_or_else(|_| Utc::now() + chrono::Duration::days(4));
-        let scheduled_refresh = expires_at - chrono::Duration::days(3);
-
         // Reload from disk: the store loaded at the start of the cycle is stale
         // by now, and saving it would overwrite the schedules of other apps
         // refreshed in the same cycle.
         let mut store = AccountStore::load(&Some(self.store_path.clone()))
             .await
             .map_err(|e| format!("Failed to load account store: {}", e))?;
+
+        let scheduled_refresh = expires_at - chrono::Duration::days(store.refresh_days());
 
         let now = Utc::now();
         store.push_refresh_record(RefreshRecord {

@@ -59,7 +59,7 @@ pub struct RefreshApp {
     pub name: Option<String>,
     #[serde(default)]
     pub bundle_id: Option<String>,
-    pub scheduled_refresh: DateTime<Utc>, // the scheduled refresh time will happen a day before expiration
+    pub scheduled_refresh: DateTime<Utc>, // AccountStore::refresh_days before expiration
     #[serde(default)]
     pub expires_at: Option<DateTime<Utc>>,
     #[serde(default)]

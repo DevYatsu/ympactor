@@ -50,6 +50,7 @@ pub enum Message {
     FetchTeams(String),
     TeamsLoaded(String, Result<Vec<Team>, String>),
     ToggleAutoStart(bool),
+    SelectRefreshDays(i64),
     SelectLocale(Option<String>),
     ResetAnisetteData,
     /// `None` for the default server.
@@ -260,7 +261,7 @@ impl SettingsScreen {
                     .count()
             },
         ));
-        body = body.push(self.view_app_section(selected_locale));
+        body = body.push(self.view_app_section(selected_locale, store.refresh_days()));
         body = body.push(self.view_anisette_section(store.anisette_server()));
         body = body.push(self.view_about_section(updates));
 
@@ -451,7 +452,11 @@ impl SettingsScreen {
         )
     }
 
-    fn view_app_section<'a>(&'a self, selected_locale: &'a Option<String>) -> Element<'a, Message> {
+    fn view_app_section<'a>(
+        &'a self,
+        selected_locale: &'a Option<String>,
+        refresh_days: i64,
+    ) -> Element<'a, Message> {
         let auto_start_enabled = crate::startup::auto_start_enabled();
 
         // The row title already names the setting.
@@ -464,6 +469,19 @@ impl SettingsScreen {
             Some(auto_start_checkbox.into()),
         );
 
+        // Apps signed with a free Apple ID last 7 days.
+        let refresh_days_row = components::list_row(
+            None,
+            t!("settings_refresh_days").to_string(),
+            Some(t!("settings_refresh_days_helper").to_string()),
+            Some(
+                pick_list(Some(refresh_days), [1, 2, 3, 4, 5, 6], ToString::to_string)
+                    .on_select(Message::SelectRefreshDays)
+                    .style(appearance::s_pick_list)
+                    .into(),
+            ),
+        );
+
         let language_picker = self.view_language_picker(selected_locale);
         let language_row = components::list_row(
             None,
@@ -474,7 +492,7 @@ impl SettingsScreen {
 
         components::section(
             t!("settings_section_app").to_string(),
-            components::card(components::list(vec![auto_start_row, language_row])),
+            components::card(components::list(vec![auto_start_row, refresh_days_row, language_row])),
         )
     }
 

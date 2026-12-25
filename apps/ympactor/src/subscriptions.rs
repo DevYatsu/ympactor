@@ -776,11 +776,17 @@ async fn save_for_refresh(
         .parse::<chrono::DateTime<chrono::Utc>>()
         .unwrap_or_else(|_| chrono::Utc::now() + chrono::Duration::days(4));
 
+    // Load from disk now: the refresh daemon may have written during the install.
+    let store_path = Some(get_data_path().join("accounts.json"));
+    let mut store = plume_store::AccountStore::load(&store_path)
+        .await
+        .map_err(|e| e.to_string())?;
+
     let refresh_app = plume_store::RefreshApp {
         name,
         bundle_id,
         path: copy_path.to_path_buf(),
-        scheduled_refresh: expires_at - chrono::Duration::days(3),
+        scheduled_refresh: expires_at - chrono::Duration::days(store.refresh_days()),
         expires_at: Some(expires_at),
         last_refreshed: None,
         last_error: None,
@@ -793,11 +799,6 @@ async fn save_for_refresh(
         options: Some(options.clone()),
     };
 
-    // Load from disk now: the refresh daemon may have written during the install.
-    let store_path = Some(get_data_path().join("accounts.json"));
-    let mut store = plume_store::AccountStore::load(&store_path)
-        .await
-        .map_err(|e| e.to_string())?;
     let mut refresh_device = store
         .get_refresh_device(&dev.udid)
         .cloned()

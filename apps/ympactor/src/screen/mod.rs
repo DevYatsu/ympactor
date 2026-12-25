@@ -1669,6 +1669,15 @@ impl Ympactor {
                             }
                             screen.update(msg).map(Message::SettingsScreen)
                         }
+                        settings::Message::SelectRefreshDays(days) => {
+                            self.account_store = Some(Self::init_account_store_sync());
+                            if let Some(store) = &mut self.account_store
+                                && let Err(err) = store.set_refresh_days_sync(days)
+                            {
+                                log::error!("Failed to save when apps are refreshed: {err}");
+                            }
+                            Task::none()
+                        }
                         settings::Message::CheckForUpdates => {
                             self.updates = UpdateStatus::Checking;
                             Self::check_for_updates(true)
