@@ -150,6 +150,8 @@ pub enum Message {
     // Onboarding
     OnboardingScreen(onboarding::Message),
 
+    ApplyFix(install_error::Fix),
+
     // Banner
     ShowBanner(components::Banner),
     DismissBanner,
@@ -192,7 +194,9 @@ pub enum Message {
 #[derive(Debug, Clone)]
 pub enum PendingConfirm {
     RemoveAccount(String), // email
-    ResetAnisette,
+    ResetAnisette {
+        then_sign_in: bool,
+    },
     ForgetApp { udid: String, app_path: String },
     UninstallApp {
         device: Device,
@@ -342,6 +346,17 @@ impl Ympactor {
                 Task::done(Message::OpenFiles(crate::startup::files_from_args())),
             ]),
         )
+    }
+
+    fn sign_in_again(&mut self) {
+        // The install that failed goes on once signed in.
+        if matches!(self.current_screen, YmpactorScreen::Progress(_))
+            && let Some(installer) = self.installer_screen.take()
+        {
+            self.current_screen = YmpactorScreen::Installer(installer);
+            self.pending_installation = true;
+        }
+        self.login_sheet = Some(login::LoginForm::new());
     }
 
     fn init_account_store_sync() -> AccountStore {
@@ -1033,7 +1048,9 @@ impl Ympactor {
                         Task::none()
                     }
                     login::Message::ResetAnisette => {
-                        self.pending_confirm = Some(PendingConfirm::ResetAnisette);
+                        self.pending_confirm = Some(PendingConfirm::ResetAnisette {
+                            then_sign_in: false,
+                        });
                         Task::none()
                     }
                     _ => task.map(Message::Login),
@@ -1046,9 +1063,12 @@ impl Ympactor {
 
                 match msg {
                     onboarding::Message::ResetAnisette => {
-                        self.pending_confirm = Some(PendingConfirm::ResetAnisette);
+                        self.pending_confirm = Some(PendingConfirm::ResetAnisette {
+                            then_sign_in: false,
+                        });
                         Task::none()
                     }
+                    onboarding::Message::Fix(fix) => Task::done(Message::ApplyFix(fix)),
                     onboarding::Message::Login(login::Message::LoginSuccess(account)) => {
                         let email = self.save_signed_in_account(account.clone());
                         let fetch_task = Self::start_teams_fetch(&self.account_store, email);
@@ -1164,6 +1184,22 @@ impl Ympactor {
                     }
                     _ => self.forward_to_onboarding(msg),
                 }
+            }
+            Message::ApplyFix(fix) => {
+                match fix {
+                    install_error::Fix::SignIn => self.sign_in_again(),
+                    install_error::Fix::ResetAnisette => {
+                        self.pending_confirm =
+                            Some(PendingConfirm::ResetAnisette { then_sign_in: true });
+                    }
+                    install_error::Fix::OpenSettings => {
+                        return Task::done(Message::NavigateToScreen(YmpactorScreenType::Settings));
+                    }
+                    install_error::Fix::OpenDeveloperSite => {
+                        let _ = open::that("https://developer.apple.com/account");
+                    }
+                }
+                Task::none()
             }
             Message::ShowBanner(banner) => {
                 let kind = banner.kind;
@@ -1336,6 +1372,7 @@ impl Ympactor {
                         }
                         Task::none()
                     }
+                    queue::Message::Fix(fix) => Task::done(Message::ApplyFix(fix)),
                     queue::Message::Start => self.start_queue(),
                     queue::Message::Close => {
                         if !queue.is_running() {
@@ -1414,6 +1451,7 @@ impl Ympactor {
                     apps::Message::RefreshNow { udid, app_path } => {
                         Task::done(Message::RefreshAppNow { udid, app_path })
                     }
+                    apps::Message::Fix(fix) => Task::done(Message::ApplyFix(fix)),
                     apps::Message::RefreshAll => Task::done(Message::RefreshAllNow),
                     apps::Message::Update { udid, app_path } => {
                         Task::done(Message::UpdateApp { udid, app_path })
@@ -1642,9 +1680,12 @@ impl Ympactor {
                             Task::none()
                         }
                         settings::Message::ResetAnisetteData => {
-                            self.pending_confirm = Some(PendingConfirm::ResetAnisette);
+                            self.pending_confirm = Some(PendingConfirm::ResetAnisette {
+                                then_sign_in: false,
+                            });
                             Task::none()
                         }
+                        settings::Message::Fix(fix) => Task::done(Message::ApplyFix(fix)),
                         _ => screen.update(msg).map(Message::SettingsScreen),
                     }
                 } else {
@@ -1717,20 +1758,7 @@ impl Ympactor {
                                 package::Message::RequestInstallation,
                             ))
                         }
-                        progress::Message::SignInAgain => {
-                            if let Some(installer) = self.installer_screen.take() {
-                                self.current_screen = YmpactorScreen::Installer(installer);
-                            } else {
-                                self.navigate_to_screen(YmpactorScreenType::Main);
-                                return Task::none();
-                            }
-                            self.pending_installation = true;
-                            self.login_sheet = Some(login::LoginForm::new());
-                            if self.main_window.is_none() {
-                                return Task::done(Message::ShowWindow);
-                            }
-                            Task::none()
-                        }
+                        progress::Message::Fix(fix) => Task::done(Message::ApplyFix(fix)),
                         progress::Message::ViewApps => {
                             Task::done(Message::NavigateToScreen(YmpactorScreenType::Apps))
                         }
@@ -1986,9 +2014,13 @@ impl Ympactor {
                                 move |result| Message::AppUninstalled(app.name, result),
                             );
                         }
-                        PendingConfirm::ResetAnisette => {
+                        PendingConfirm::ResetAnisette { then_sign_in } => {
                             let path = crate::defaults::get_data_path().join("state.plist");
                             let _ = std::fs::remove_file(path);
+                            // Apple ties a session to the identity it was opened with.
+                            if then_sign_in {
+                                self.sign_in_again();
+                            }
                             return Task::done(Message::ShowBanner(components::Banner::success(
                                 t!("settings_reset_adi_done").to_string(),
                             )));
@@ -2549,7 +2581,7 @@ impl Ympactor {
                 Message::ConfirmPending,
                 true,
             ),
-            PendingConfirm::ResetAnisette => components::confirm_dialog(
+            PendingConfirm::ResetAnisette { .. } => components::confirm_dialog(
                 t!("confirm_reset_anisette_title").to_string(),
                 t!("confirm_reset_anisette_body").to_string(),
                 t!("confirm_reset").to_string(),

@@ -7,6 +7,7 @@ use rust_i18n::t;
 
 use crate::appearance;
 use crate::screen::components;
+use crate::screen::install_error;
 use crate::screen::login;
 use crate::screen::progress;
 use crate::screen::scene;
@@ -27,6 +28,8 @@ pub enum Message {
     GetStarted,
     /// Handled by the root, which owns the reset confirmation dialog.
     ResetAnisette,
+    /// Handled by the root.
+    Fix(install_error::Fix),
     Login(login::Message),
     SelectTeam(String),
     ContinueTeam(String),
@@ -79,7 +82,7 @@ impl OnboardingScreen {
                 self.scene_seconds = now.duration_since(start).as_secs_f32();
                 Task::none()
             }
-            Message::ResetAnisette => Task::none(),
+            Message::ResetAnisette | Message::Fix(_) => Task::none(),
             Message::GetStarted => {
                 self.step = Step::SignIn;
                 Task::none()
@@ -305,7 +308,9 @@ impl OnboardingScreen {
                 .style(appearance::s_button);
             return column![
                 components::copyable_error(error.clone(), appearance::FONT_BODY,),
-                retry,
+                row![retry]
+                    .push(install_error::fix_button(error, Message::Fix))
+                    .spacing(appearance::SPACE_S),
             ]
             .spacing(appearance::SPACE_M)
             .into();

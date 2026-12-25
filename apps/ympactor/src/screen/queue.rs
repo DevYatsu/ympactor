@@ -11,6 +11,7 @@ use plume_utils::{Device, Package, PlistInfoTrait, SignerInstallMode, SignerOpti
 use rust_i18n::t;
 
 use super::components::{self, StatusKind};
+use super::install_error;
 use super::package::PackageScreen;
 use crate::appearance;
 use crate::subscriptions::{InstallEvent, InstallOutcome, run_installation};
@@ -31,6 +32,8 @@ pub enum Message {
     Finished,
     Stop,
     RetryFailed,
+    /// Handled by the root.
+    Fix(install_error::Fix),
     /// The root discards the queue.
     Close,
 }
@@ -396,10 +399,12 @@ impl QueueScreen {
                 Some(components::status_pill(kind, label)),
             )];
             if let JobState::Failed(error) = state {
-                content = content.push(components::copyable_error(
-                    error.clone(),
-                    appearance::FONT_CAPTION,
-                ));
+                content = content
+                    .push(components::copyable_error(
+                        error.clone(),
+                        appearance::FONT_CAPTION,
+                    ))
+                    .push(install_error::fix_button(error, Message::Fix));
             }
             content.into()
         });

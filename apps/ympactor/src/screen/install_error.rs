@@ -1,8 +1,70 @@
+use iced::Element;
+use iced::widget::{button, text};
 use rust_i18n::t;
+
+use crate::appearance;
+
+/// What the app can do about an error that has a single cause.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fix {
+    SignIn,
+    ResetAnisette,
+    OpenSettings,
+    /// Where the terms are accepted that give an Apple ID its team.
+    OpenDeveloperSite,
+}
+
+pub(crate) fn fix(error: &str) -> Option<Fix> {
+    // These are ours, so they are in the language of the app.
+    let is_team_missing = t!("install_error_team_not_found", team = "\0")
+        .split('\0')
+        .all(|part| error.contains(part));
+    if is_team_missing {
+        return Some(Fix::OpenSettings);
+    }
+    if error == t!("install_error_no_teams") || error == t!("onboarding_no_teams") {
+        return Some(Fix::OpenDeveloperSite);
+    }
+    match classify(error) {
+        InstallErrorKind::SessionExpired => Some(Fix::SignIn),
+        InstallErrorKind::IdentityRejected => Some(Fix::ResetAnisette),
+        _ => None,
+    }
+}
+
+/// The button that fixes `error`, if the app knows how to.
+pub(crate) fn fix_button<'a, M: Clone + 'a>(
+    error: &str,
+    on_press: impl FnOnce(Fix) -> M,
+) -> Option<Element<'a, M>> {
+    let fix = fix(error)?;
+    let label = match fix {
+        Fix::SignIn => t!("progress_sign_in_again"),
+        Fix::ResetAnisette => t!("settings_reset_adi"),
+        Fix::OpenSettings => t!("nav_settings"),
+        Fix::OpenDeveloperSite => "developer.apple.com \u{2197}".into(),
+    };
+    Some(
+        button(text(label))
+            .on_press(on_press(fix))
+            .style(appearance::p_button)
+            .into(),
+    )
+}
+
+/// Whether Apple or the Anisette server refuses the saved device identity: "environment
+/// mismatch", "invalid Anisette data", and the -45xxx errors of Apple's identity library.
+pub(crate) fn is_identity_rejected(error: &str) -> bool {
+    let error = error.to_lowercase();
+    error.contains("-29004")
+        || error.contains("-36607")
+        || (error.contains("anisette error: unknown error") && error.contains("-45"))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InstallErrorKind {
     SessionExpired,
+    IdentityRejected,
     DeviceLocked,
     DeviceDisconnected,
     AppIdLimit,
@@ -14,6 +76,10 @@ pub(crate) fn classify(error: &str) -> InstallErrorKind {
     let lower = error.to_lowercase();
 
     let has = |needle: &str| lower.contains(needle);
+
+    if is_identity_rejected(error) {
+        return InstallErrorKind::IdentityRejected;
+    }
 
     // App ID limit: "app id" together with "limit" or "maximum",
     // or the explicit "maximum number of app ids" phrase.
@@ -39,6 +105,11 @@ pub(crate) fn classify(error: &str) -> InstallErrorKind {
         return InstallErrorKind::DeviceDisconnected;
     }
 
+    // Signing in helps neither a lost connection to the device nor an incomplete answer.
+    if has("no ssl session") || has("request to developer session failed") {
+        return InstallErrorKind::Unknown;
+    }
+
     if has("session")
         || has("expired")
         || has("unauthorized")
@@ -58,6 +129,10 @@ pub(crate) fn title_and_hint(kind: InstallErrorKind) -> (String, String) {
         InstallErrorKind::SessionExpired => (
             t!("install_error_kind_session_expired_title").to_string(),
             t!("install_error_kind_session_expired_hint").to_string(),
+        ),
+        InstallErrorKind::IdentityRejected => (
+            t!("login_trouble_anisette_failed_title").to_string(),
+            t!("confirm_reset_anisette_body").to_string(),
         ),
         InstallErrorKind::DeviceLocked => (
             t!("install_error_kind_device_locked_title").to_string(),
@@ -119,6 +194,33 @@ mod tests {
             ),
             InstallErrorKind::Unknown
         );
+    }
+
+    #[test]
+    fn a_fix_is_offered_only_for_a_single_cause() {
+        assert_eq!(
+            fix("Developer API error 1100: Your session has expired. Please log in."),
+            Some(Fix::SignIn)
+        );
+        assert_eq!(
+            fix("Authentication SRP error -29004: Environment Mismatch"),
+            Some(Fix::ResetAnisette)
+        );
+        assert_eq!(
+            fix("Anisette error: Unknown error ADI error -45054"),
+            Some(Fix::ResetAnisette)
+        );
+        assert_eq!(
+            fix(&t!("install_error_team_not_found", team = "ABC")),
+            Some(Fix::OpenSettings)
+        );
+        assert_eq!(fix(&t!("onboarding_no_teams")), Some(Fix::OpenDeveloperSite));
+        // The server may be down, or the computer offline.
+        assert_eq!(fix("Anisette error: Request Error error sending request"), None);
+        assert_eq!(fix("no SSL session is active"), None);
+        assert_eq!(fix("Request to developer session failed"), None);
+        assert_eq!(fix("Device is locked"), None);
+        assert_eq!(fix(""), None);
     }
 
     #[test]
@@ -199,6 +301,7 @@ mod tests {
     fn title_and_hint_returns_non_empty_for_all_kinds() {
         let kinds = [
             InstallErrorKind::SessionExpired,
+            InstallErrorKind::IdentityRejected,
             InstallErrorKind::DeviceLocked,
             InstallErrorKind::DeviceDisconnected,
             InstallErrorKind::AppIdLimit,
