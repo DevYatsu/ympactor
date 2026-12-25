@@ -454,28 +454,7 @@ pub fn nav_item<'a, M: Clone + 'a>(
         .height(36.0)
         .padding(iced::Padding::ZERO.horizontal(appearance::SPACE_M))
         .on_press_maybe(msg)
-        .style(move |theme: &Theme, status: button::Status| {
-            let palette = theme.seed();
-            let (background, text_color) = match status {
-                button::Status::Disabled => {
-                    (iced::Color::TRANSPARENT, appearance::muted_text(theme))
-                }
-                _ if selected => (palette.text.scale_alpha(0.10), palette.text),
-                button::Status::Hovered | button::Status::Pressed => {
-                    (palette.text.scale_alpha(0.06), palette.text)
-                }
-                button::Status::Active => (iced::Color::TRANSPARENT, palette.text),
-            };
-            button::Style {
-                background: Some(iced::Background::Color(background)),
-                text_color,
-                border: iced::Border {
-                    radius: appearance::RADIUS_M.into(),
-                    ..Default::default()
-                },
-                ..Default::default()
-            }
-        })
+        .style(move |theme: &Theme, status| appearance::s_row(theme, status, selected))
         .into()
 }
 

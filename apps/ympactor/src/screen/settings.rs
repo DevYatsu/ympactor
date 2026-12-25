@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use iced::widget::{button, checkbox, column, pick_list, row, text, text_input};
+use iced::widget::{button, checkbox, column, row, text, text_input};
 use iced::{Element, Task};
 use plume_core::{AnisetteServer, DEFAULT_ANISETTE_URL, own_certificate};
 use plume_store::AccountStore;
@@ -11,6 +11,7 @@ use super::signing_assets::{self, AssetsState};
 use crate::appearance;
 use crate::screen::components;
 use crate::screen::install_error;
+use crate::screen::select::{Select, select, texts};
 use crate::screen::sensitive_text::{Mask, sensitive_text};
 use crate::signing_assets::{Removal, SigningAssets};
 use crate::subscriptions::{own_certificate_dir, own_certificate_error, run_in_background};
@@ -478,13 +479,11 @@ impl SettingsScreen {
 
                         let email_owned = email.to_string();
 
-                        let team_pick = pick_list(current_team, teams, ToString::to_string)
-                            .on_select(move |selected: Team| {
-                                Message::SelectTeam(email_owned.clone(), selected.id)
-                            })
-                        .placeholder(placeholder)
-                        .on_open(Message::FetchTeams(email.to_string()))
-                        .style(appearance::s_pick_list);
+                        let teams = texts(current_team, teams, |selected: Team| {
+                            Message::SelectTeam(email_owned.clone(), selected.id)
+                        });
+                        let team_pick = Select::new(teams, placeholder)
+                            .on_open(Message::FetchTeams(email.to_string()));
 
                         let mut team_control = row![]
                             .spacing(appearance::SPACE_M)
@@ -658,9 +657,7 @@ impl SettingsScreen {
             t!("settings_refresh_days").to_string(),
             Some(t!("settings_refresh_days_helper").to_string()),
             Some(
-                pick_list(Some(store.refresh_days()), [1, 2, 3, 4, 5, 6], ToString::to_string)
-                    .on_select(Message::SelectRefreshDays)
-                    .style(appearance::s_pick_list)
+                select(Some(store.refresh_days()), [1, 2, 3, 4, 5, 6], Message::SelectRefreshDays)
                     .into(),
             ),
         );
@@ -706,10 +703,10 @@ impl SettingsScreen {
             t!("settings_anisette_server").to_string(),
             Some(t!("settings_anisette_server_helper").to_string()),
             Some(
-                pick_list(Some(current), choices, ToString::to_string)
-                    .on_select(|choice: ServerChoice| Message::SelectAnisetteServer(choice.address))
-                    .style(appearance::s_pick_list)
-                    .into(),
+                select(Some(current), choices, |choice: ServerChoice| {
+                    Message::SelectAnisetteServer(choice.address)
+                })
+                .into(),
             ),
         );
 
@@ -851,11 +848,9 @@ impl SettingsScreen {
             Some(code) => LocaleChoice::explicit(code.clone()),
         };
 
-        pick_list(Some(current), choices, ToString::to_string)
-            .on_select(|choice: LocaleChoice| {
-                Message::SelectLocale(choice.code().map(|s| s.to_string()))
-            })
-        .style(appearance::s_pick_list)
+        select(Some(current), choices, |choice: LocaleChoice| {
+            Message::SelectLocale(choice.code().map(|s| s.to_string()))
+        })
         .into()
     }
 }

@@ -48,6 +48,23 @@ pub fn q_button(theme: &Theme, status: button::Status) -> button::Style {
     tinted(theme, status, danger, 0.12, 0.16)
 }
 
+/// One row of several, like a page in the sidebar. Its look only shows once it is hovered or
+/// selected.
+pub fn s_row(theme: &Theme, status: button::Status, is_selected: bool) -> button::Style {
+    let text = theme.seed().text;
+    let text_color = match status {
+        button::Status::Disabled => super::muted_text(theme),
+        _ => text,
+    };
+    let background = match status {
+        button::Status::Disabled => Color::TRANSPARENT,
+        _ if is_selected => text.scale_alpha(0.10),
+        button::Status::Hovered | button::Status::Pressed => text.scale_alpha(0.06),
+        button::Status::Active => Color::TRANSPARENT,
+    };
+    style(background, text_color)
+}
+
 fn tinted(
     theme: &Theme,
     status: button::Status,

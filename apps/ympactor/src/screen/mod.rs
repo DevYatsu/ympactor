@@ -12,6 +12,7 @@ mod queue;
 #[cfg(test)]
 mod render;
 mod scene;
+mod select;
 mod selectable_text;
 mod sensitive_text;
 pub(crate) mod settings;
@@ -25,9 +26,8 @@ use std::path::Path;
 use iced::Length::Fill;
 use iced::event::{self, Event, Status};
 use iced::keyboard::{self, Key, key};
-use iced::advanced::text::Renderer as _;
 use iced::widget::operation::{focus_next, focus_previous};
-use iced::widget::{column, container, mouse_area, pick_list, row, stack, text};
+use iced::widget::{column, container, mouse_area, row, stack, text};
 use iced::window;
 use iced::{Element, Subscription, Task, Theme};
 
@@ -180,7 +180,8 @@ pub enum Message {
     ExportP12Finished(Result<Option<std::path::PathBuf>, String>),
 
     // Keyboard
-    EscapePressed,
+    /// Whether something on the page, like an open list, already reacted to it.
+    EscapePressed(bool),
     /// Cmd/Ctrl+O.
     OpenFileShortcut,
     OpenFiles(Vec<std::path::PathBuf>),
@@ -1318,7 +1319,7 @@ impl Ympactor {
                 }
                 Task::none()
             }
-            Message::EscapePressed => {
+            Message::EscapePressed(is_handled) => {
                 if self.certificate_reset_queue.front().is_some() {
                     return Task::done(Message::CancelCertificateReset);
                 }
@@ -1331,7 +1332,7 @@ impl Ympactor {
                     self.pending_installation = false;
                     return Task::none();
                 }
-                if matches!(self.current_screen, YmpactorScreen::Onboarding(_)) {
+                if is_handled || matches!(self.current_screen, YmpactorScreen::Onboarding(_)) {
                     return Task::none();
                 }
                 if matches!(
@@ -2271,7 +2272,7 @@ impl Ympactor {
                     ..
                 }),
                 _,
-            ) => Some(Message::EscapePressed),
+            ) => Some(Message::EscapePressed(status == Status::Captured)),
             _ => None,
         });
 
@@ -2588,60 +2589,23 @@ impl Ympactor {
         ]
         .spacing(appearance::SPACE_XS);
 
-        let labeled_devices = self.labeled_devices();
-        let selected_device_name = self.selected_device.as_ref().and_then(|selected| {
-            labeled_devices
-                .iter()
-                .find(|(_, device)| device.device_id == selected.device_id)
-                // Its badge already tells how it is connected.
-                .map(|(label, device)| {
-                    label.replace(&format!(" ({})", device.connection_name()), "")
-                })
+        let selected = self.selected_device.as_ref().map(|device| device.device_id);
+        let devices = self.labeled_devices().into_iter().map(|(label, device)| select::Choice {
+            // The badge already tells how it is connected.
+            label: label.replace(&format!(" ({})", device.connection_name()), ""),
+            badge: Some(device.connection_name().to_string()),
+            is_selected: selected == Some(device.device_id),
+            message: Message::ComboBoxSelected(label),
         });
-        let device_names: Vec<String> =
-            labeled_devices.into_iter().map(|(label, _)| label).collect();
-        let device_picker = pick_list(None::<String>, device_names, ToString::to_string)
-            .on_select(Message::ComboBoxSelected)
-            .style(appearance::s_pick_list)
-            .ellipsis(text::Ellipsis::Middle)
-            .width(Fill);
-        let device_picker: Element<'_, Message> = match (&self.selected_device, selected_device_name)
-        {
-            // The picker can only show text, so its content is drawn over it.
-            (Some(device), Some(name)) => stack![
-                device_picker
-                    .placeholder("")
-                    .handle(pick_list::Handle::None),
-                container(
-                    row![
-                        text(name)
-                            .wrapping(text::Wrapping::None)
-                            .ellipsis(text::Ellipsis::Middle)
-                            .width(Fill),
-                        components::status_pill(
-                            components::StatusKind::Neutral,
-                            device.connection_name().to_string(),
-                        ),
-                        text(iced::Renderer::ARROW_DOWN_ICON).font(iced::Renderer::ICON_FONT),
-                    ]
-                    .spacing(appearance::SPACE_S)
-                    .align_y(iced::Center),
-                )
-                .padding(iced::Padding::ZERO.horizontal(10))
-                .center_y(Fill),
-            ]
-            .into(),
-            _ => {
-                let placeholder = if let Some(name) = self.device_to_unlock() {
-                    t!("topbar_unlock_device", name = name)
-                } else if let Some(away) = &self.away_device {
-                    t!("topbar_device_away", name = away.name)
-                } else {
-                    t!("topbar_no_device")
-                };
-                device_picker.placeholder(placeholder).into()
-            }
+        let placeholder = if let Some(name) = self.device_to_unlock() {
+            t!("topbar_unlock_device", name = name)
+        } else if let Some(away) = &self.away_device {
+            t!("topbar_device_away", name = away.name)
+        } else {
+            t!("topbar_no_device")
         };
+        let device_picker =
+            select::Select::new(devices.collect(), placeholder.into_owned()).width(Fill);
 
         let account_email = self
             .account_store
