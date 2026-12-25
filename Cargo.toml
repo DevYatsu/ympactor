@@ -14,7 +14,7 @@ default-members = ["apps/ympactor"]
 
 [workspace.package]
 edition = "2024"
-version = "1.4.0"
+version = "1.5.0"
 authors = ["C <claration@riseup.net>"]
 license = "MIT"
 repository = "https://github.com/DevYatsu/ympactor"
