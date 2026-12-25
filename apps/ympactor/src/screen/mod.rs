@@ -301,6 +301,13 @@ impl Ympactor {
         } else {
             YmpactorScreen::Main(general::GeneralScreen::new())
         };
+        // Signed in with a version that did not save the known devices.
+        let find_devices = match store.selected_account() {
+            Some(account) if crate::wifi::knows_no_device() && !account.team_id().is_empty() => {
+                crate::wifi::remember_team_devices(account.clone(), vec![account.team_id().clone()])
+            }
+            _ => Task::none(),
+        };
 
         (
             Self {
@@ -331,6 +338,7 @@ impl Ympactor {
                 open_task,
                 iced::system::theme().map(Message::SystemThemeChanged),
                 Self::check_for_updates(false),
+                find_devices,
                 Task::done(Message::OpenFiles(crate::startup::files_from_args())),
             ]),
         )

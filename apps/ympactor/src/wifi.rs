@@ -56,6 +56,10 @@ pub(crate) fn remember_devices(udids: impl IntoIterator<Item = String>) {
     });
 }
 
+pub(crate) fn knows_no_device() -> bool {
+    KNOWN.borrow().is_empty()
+}
+
 /// Finds the devices of an account on Wi-Fi without a cable, if they trust this computer.
 pub(crate) fn remember_team_devices(account: GsaAccount, teams: Vec<String>) -> Task<Message> {
     let work = move || async move {
@@ -163,6 +167,9 @@ async fn follow(address: IpAddr, id: u32, tx: UnboundedSender<Message>) {
             Device::connect_wifi(address, id, candidates().await).await
         {
             log::debug!("Connected to a device at {address}");
+            // It may be known from its refreshes only, which go away with their account.
+            remember_devices([device.udid.clone()]);
+            changes.mark_unchanged();
             let _ = tx.unbounded_send(Message::DeviceConnected(device));
             let mut interval = 15;
             let error = loop {
