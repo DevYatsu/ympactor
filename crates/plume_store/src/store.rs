@@ -29,6 +29,8 @@ pub struct AccountStore {
     #[serde(default)]
     locale: Option<String>, // None = system locale
     #[serde(default)]
+    is_dark: Option<bool>, // None = theme of the system
+    #[serde(default)]
     anisette_server: Option<String>, // Its address. None = the default one
     #[serde(default)]
     refresh_days: Option<i64>, // None = DEFAULT_REFRESH_DAYS
@@ -250,6 +252,15 @@ impl AccountStore {
 
     pub fn set_locale_sync(&mut self, locale: Option<String>) -> Result<(), Error> {
         self.locale = locale;
+        self.save_sync()
+    }
+
+    pub fn is_dark(&self) -> Option<bool> {
+        self.is_dark
+    }
+
+    pub fn set_is_dark_sync(&mut self, is_dark: Option<bool>) -> Result<(), Error> {
+        self.is_dark = is_dark;
         self.save_sync()
     }
 

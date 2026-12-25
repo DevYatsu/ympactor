@@ -35,13 +35,22 @@ pub enum Message {
     CopyLogs,
 }
 
+/// What a result is shown next to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tool {
+    Image,
+    Screenshot,
+    Jit,
+    Logs,
+}
+
 #[derive(Debug, Clone)]
 pub struct DeveloperTools {
     device: Device,
     /// `None` while loading.
     status: Option<Result<DeveloperStatus, String>>,
     busy: bool,
-    notice: Option<Result<String, String>>,
+    notice: Option<(Tool, Result<String, String>)>,
     log_lines: VecDeque<String>,
     log_filter: String,
     /// Stops the log when it is dropped.
@@ -93,7 +102,7 @@ impl DeveloperTools {
                 }
             }
             Message::Mounted(result) => {
-                self.finish(result.map(|()| None));
+                self.finish(Tool::Image, result.map(|()| None));
                 return self.load_status();
             }
             Message::Screenshot => {
@@ -110,9 +119,12 @@ impl DeveloperTools {
                     Message::ScreenshotSaved,
                 );
             }
-            Message::ScreenshotSaved(result) => self.finish(result.map(|path| {
-                path.map(|path| t!("dev_screenshot_saved", path = path.display()).to_string())
-            })),
+            Message::ScreenshotSaved(result) => self.finish(
+                Tool::Screenshot,
+                result.map(|path| {
+                    path.map(|path| t!("dev_screenshot_saved", path = path.display()).to_string())
+                }),
+            ),
             Message::EnableJit(app) => {
                 let device = self.device.clone();
                 self.start();
@@ -129,7 +141,8 @@ impl DeveloperTools {
                 );
             }
             Message::JitEnabled(name, result) => {
-                self.finish(result.map(|()| Some(t!("dev_jit_enabled", name = name).to_string())));
+                let enabled = t!("dev_jit_enabled", name = name).to_string();
+                self.finish(Tool::Jit, result.map(|()| Some(enabled)));
             }
             Message::StartLogs => {
                 self.log_lines.clear();
@@ -145,7 +158,7 @@ impl DeveloperTools {
             }
             Message::LogsFailed(error) => {
                 self.log_task = None;
-                self.notice = Some(Err(error));
+                self.notice = Some((Tool::Logs, Err(error)));
             }
             Message::FilterChanged(filter) => self.log_filter = filter,
             Message::CopyLogs => {
@@ -161,9 +174,9 @@ impl DeveloperTools {
         self.notice = None;
     }
 
-    fn finish(&mut self, result: Result<Option<String>, String>) {
+    fn finish(&mut self, tool: Tool, result: Result<Option<String>, String>) {
         self.busy = false;
-        self.notice = result.transpose();
+        self.notice = result.transpose().map(|result| (tool, result));
     }
 
     fn matching_lines(&self) -> impl DoubleEndedIterator<Item = &str> {
@@ -174,41 +187,47 @@ impl DeveloperTools {
             .filter(move |line| filter.is_empty() || line.to_lowercase().contains(&filter))
     }
 
+    /// Whether only the developer image is missing.
+    pub fn needs_image(&self) -> bool {
+        matches!(&self.status, Some(Ok(status)) if !status.image_mounted)
+    }
+
+    pub fn view_notice(&self, of: Tool) -> Option<Element<'_, Message>> {
+        let (tool, result) = self.notice.as_ref()?;
+        (*tool == of).then(|| match result {
+            Ok(message) => text(message)
+                .size(appearance::FONT_CAPTION)
+                .style(|theme: &iced::Theme| text::Style {
+                    color: Some(theme.seed().success),
+                })
+                .into(),
+            Err(e) => components::copyable_error(e.clone(), appearance::FONT_CAPTION),
+        })
+    }
+
     pub fn view(&self) -> Element<'_, Message> {
-        let mut rows = vec![
-            self.view_image(),
-            components::list_row(
-                None,
-                t!("dev_screenshot").to_string(),
-                None,
-                Some(
-                    button(text(t!("dev_screenshot_take")))
-                        .on_press_maybe(self.is_ready().then_some(Message::Screenshot))
-                        .style(appearance::s_button)
-                        .into(),
-                ),
-            ),
-            self.view_logs(),
-        ];
-        match &self.notice {
-            Some(Ok(message)) => rows.push(
-                text(message)
-                    .size(appearance::FONT_BODY)
-                    .style(|theme: &iced::Theme| text::Style {
-                        color: Some(theme.seed().success),
-                    })
+        let screenshot = components::list_row(
+            None,
+            t!("dev_screenshot").to_string(),
+            self.needs_image().then(|| t!("dev_needs_image").to_string()),
+            Some(
+                button(text(t!("dev_screenshot_take")))
+                    .on_press_maybe(self.is_ready().then_some(Message::Screenshot))
+                    .style(appearance::s_button)
                     .into(),
             ),
-            Some(Err(e)) => rows.push(components::copyable_error(
-                e.clone(),
-                appearance::FONT_CAPTION,
-            )),
-            None => {}
-        }
-        components::section(
-            t!("dev_title").to_string(),
-            components::card(components::list(rows)),
-        )
+        );
+        let rows = [
+            (self.view_image(), Tool::Image),
+            (screenshot, Tool::Screenshot),
+            (self.view_logs(), Tool::Logs),
+        ];
+        let rows = rows.into_iter().map(|(row, tool)| {
+            column![row, self.view_notice(tool)]
+                .spacing(appearance::SPACE_S)
+                .into()
+        });
+        components::card(components::list(rows.collect()))
     }
 
     fn view_image(&self) -> Element<'_, Message> {

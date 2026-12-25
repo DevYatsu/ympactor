@@ -317,8 +317,31 @@ fn screens() {
             installed("Delta", 48_000_000, true),
         ]),
     ));
+    let status = plume_utils::DeveloperStatus {
+        version: (18, 5),
+        developer_mode: Some(true),
+        image_mounted: false,
+    };
+    let _ = tools.update(utilties::Message::Developer(
+        "00008141-001A2B3C4D5E6F70".to_string(),
+        developer::Message::StatusLoaded(Ok(status)),
+    ));
     app.current_screen = YmpactorScreen::Utilities(tools);
     shot(&app, "device");
+    for (tab, name) in [
+        (utilties::Tab::Pairing, "device-pairing"),
+        (utilties::Tab::Developer, "device-developer"),
+    ] {
+        let _ = app.update(Message::UtilitiesScreen(utilties::Message::SelectTab(tab)));
+        shot(&app, name);
+    }
+    let mut tools = utilties::UtilitiesScreen::new(app.selected_device.clone());
+    let _ = tools.update(utilties::Message::AllAppsLoaded(
+        "00008141-001A2B3C4D5E6F70".to_string(),
+        Err("InvalidHostID".to_string()),
+    ));
+    app.current_screen = YmpactorScreen::Utilities(tools);
+    shot(&app, "device-trust");
     app.current_screen = YmpactorScreen::Utilities(utilties::UtilitiesScreen::new(None));
     shot(&app, "device-none");
 
@@ -326,6 +349,14 @@ fn screens() {
     let _ = settings.update(settings::Message::AssetsLoaded(Ok(assets())));
     app.current_screen = YmpactorScreen::Settings(settings);
     shot(&app, "settings");
+    for (tab, name) in [
+        (settings::Tab::Account, "settings-account"),
+        (settings::Tab::Signing, "settings-signing"),
+        (settings::Tab::About, "settings-about"),
+    ] {
+        let _ = app.update(Message::SettingsScreen(settings::Message::SelectTab(tab)));
+        shot(&app, name);
+    }
 
     app.login_sheet = Some(login_form(false, None));
     shot(&app, "login");

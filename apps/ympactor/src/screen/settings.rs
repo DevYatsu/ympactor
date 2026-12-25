@@ -42,8 +42,18 @@ pub enum UpdateStatus {
     Installing(Release),
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    General,
+    Account,
+    Signing,
+    About,
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
+    SelectTab(Tab),
     ShowLogin,
     SelectAccount(usize),
     RemoveAccount(usize),
@@ -61,6 +71,8 @@ pub enum Message {
     ToggleAutoStart(bool),
     SelectRefreshDays(i64),
     SelectLocale(Option<String>),
+    /// `None` for the theme of the system.
+    SelectTheme(Option<bool>),
     ResetAnisetteData,
     /// `None` for the default server.
     SelectAnisetteServer(Option<String>),
@@ -192,6 +204,7 @@ const PROFILE_EXTENSIONS: &[&str] = &["mobileprovision"];
 
 #[derive(Debug)]
 pub struct SettingsScreen {
+    pub tab: Tab,
     teams: HashMap<String, Vec<Team>>,
     teams_errors: HashMap<String, String>,
     loading_teams: Option<String>,
@@ -209,6 +222,7 @@ pub struct SettingsScreen {
 impl SettingsScreen {
     pub fn new() -> Self {
         Self {
+            tab: Tab::default(),
             teams: HashMap::new(),
             teams_errors: HashMap::new(),
             loading_teams: None,
@@ -223,6 +237,10 @@ impl SettingsScreen {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::SelectTab(tab) => {
+                self.tab = tab;
+                components::scroll_to_top()
+            }
             Message::FetchTeams(ref email) => {
                 self.loading_teams = Some(email.clone());
                 self.teams_errors.remove(email);
@@ -356,31 +374,43 @@ impl SettingsScreen {
             .selected_account()
             .and_then(|acc| accounts.iter().position(|(e, _)| *e == acc.email()));
 
-        let mut body = column![].spacing(appearance::SPACE_L);
+        let body = match self.tab {
+            Tab::General => column![self.view_app_section(selected_locale, store)],
+            Tab::Account => column![
+                self.view_account_section(&accounts, selected_index),
+                self.view_anisette_section(store.anisette_server()),
+            ],
+            Tab::Signing => column![
+                self.view_certificate_section(exporting_p12),
+                signing_assets::view(
+                    &self.assets,
+                    store.selected_account().is_some(),
+                    |serial| {
+                        store
+                            .refreshes()
+                            .values()
+                            .flat_map(|device| &device.apps)
+                            .filter(|app| app.certificate_serial.as_deref() == Some(serial))
+                            .count()
+                    },
+                ),
+            ],
+            Tab::About => column![self.view_about_section(updates)],
+        };
 
-        body = body.push(self.view_account_section(&accounts, selected_index));
-        body = body.push(self.view_certificate_section(exporting_p12));
-        body = body.push(signing_assets::view(
-            &self.assets,
-            store.selected_account().is_some(),
-            |serial| {
-                store
-                    .refreshes()
-                    .values()
-                    .flat_map(|device| &device.apps)
-                    .filter(|app| app.certificate_serial.as_deref() == Some(serial))
-                    .count()
-            },
-        ));
-        body = body.push(self.view_app_section(selected_locale, store.refresh_days()));
-        body = body.push(self.view_anisette_section(store.anisette_server()));
-        body = body.push(self.view_about_section(updates));
-
+        let tabs = [
+            (t!("settings_general"), Tab::General),
+            (t!("settings_section_account"), Tab::Account),
+            (t!("options_signing"), Tab::Signing),
+            (t!("settings_section_about"), Tab::About),
+        ];
         components::page(
             t!("nav_settings").to_string(),
             None,
-            Vec::new(),
-            body.into(),
+            vec![components::tabs(tabs.map(|(label, tab)| {
+                (label.to_string(), self.tab == tab, Message::SelectTab(tab))
+            }))],
+            body.spacing(appearance::SPACE_L).into(),
         )
     }
 
@@ -527,13 +557,10 @@ impl SettingsScreen {
         .spacing(appearance::SPACE_M)
         .align_y(iced::Alignment::Center);
 
-        components::section(
-            t!("settings_section_account").to_string(),
-            components::card(
-                column![components::list(rows), footer]
-                    .spacing(appearance::SPACE_M)
-                    .into(),
-            ),
+        components::card(
+            column![components::list(rows), footer]
+                .spacing(appearance::SPACE_M)
+                .into(),
         )
     }
 
@@ -611,7 +638,7 @@ impl SettingsScreen {
     fn view_app_section<'a>(
         &'a self,
         selected_locale: &'a Option<String>,
-        refresh_days: i64,
+        store: &AccountStore,
     ) -> Element<'a, Message> {
         let auto_start_enabled = crate::startup::auto_start_enabled();
 
@@ -631,7 +658,7 @@ impl SettingsScreen {
             t!("settings_refresh_days").to_string(),
             Some(t!("settings_refresh_days_helper").to_string()),
             Some(
-                pick_list(Some(refresh_days), [1, 2, 3, 4, 5, 6], ToString::to_string)
+                pick_list(Some(store.refresh_days()), [1, 2, 3, 4, 5, 6], ToString::to_string)
                     .on_select(Message::SelectRefreshDays)
                     .style(appearance::s_pick_list)
                     .into(),
@@ -646,10 +673,30 @@ impl SettingsScreen {
             Some(language_picker),
         );
 
-        components::section(
-            t!("settings_section_app").to_string(),
-            components::card(components::list(vec![auto_start_row, refresh_days_row, language_row])),
-        )
+        let themes = [
+            (t!("settings_system_language"), None),
+            (t!("settings_theme_light"), Some(false)),
+            (t!("settings_theme_dark"), Some(true)),
+        ];
+        let theme_row = components::list_row(
+            None,
+            t!("settings_theme").to_string(),
+            None,
+            Some(components::tabs(themes.map(|(label, is_dark)| {
+                (
+                    label.to_string(),
+                    store.is_dark() == is_dark,
+                    Message::SelectTheme(is_dark),
+                )
+            }))),
+        );
+
+        components::card(components::list(vec![
+            auto_start_row,
+            refresh_days_row,
+            theme_row,
+            language_row,
+        ]))
     }
 
     fn view_anisette_section(&self, selected: Option<&str>) -> Element<'_, Message> {
@@ -695,15 +742,23 @@ impl SettingsScreen {
         let can_reset = selected != Some(plume_core::LOCAL_ANISETTE);
         #[cfg(not(target_os = "macos"))]
         let can_reset = true;
-        let reset_btn = button(text(t!("settings_action_reset")))
-            .on_press_maybe(can_reset.then_some(Message::ResetAnisetteData))
-            .style(appearance::q_button);
+        let reset_btn = can_reset.then(|| {
+            button(text(t!("settings_action_reset")))
+                .on_press(Message::ResetAnisetteData)
+                .style(appearance::q_button)
+                .into()
+        });
+        let helper = if can_reset {
+            t!("settings_troubleshooting_helper")
+        } else {
+            t!("settings_identity_this_mac")
+        };
 
         let row = components::list_row(
             None,
             t!("settings_reset_adi").to_string(),
-            Some(t!("settings_troubleshooting_helper").to_string()),
-            Some(reset_btn.into()),
+            Some(helper.to_string()),
+            reset_btn,
         );
 
         components::section(
@@ -774,10 +829,7 @@ impl SettingsScreen {
             Some(github_btn.into()),
         );
 
-        components::section(
-            t!("settings_section_about").to_string(),
-            components::card(components::list(vec![version_row, github_row])),
-        )
+        components::card(components::list(vec![version_row, github_row]))
     }
 
     fn view_language_picker<'a>(

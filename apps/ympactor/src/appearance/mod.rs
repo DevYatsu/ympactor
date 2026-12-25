@@ -79,11 +79,13 @@ pub(crate) enum PlumeTheme {
 }
 
 impl PlumeTheme {
-    /// Dark unless the system asks for light: some Linux desktops report no preference.
-    pub(crate) fn from_mode(mode: iced::theme::Mode) -> Self {
-        match mode {
-            iced::theme::Mode::Light => Self::PlumeLight,
-            _ => Self::PlumeDark,
+    /// What the user chose, else the theme of the system. Dark unless it asks for light: some
+    /// Linux desktops report no preference.
+    pub(crate) fn from_choice(is_dark: Option<bool>, system: iced::theme::Mode) -> Self {
+        if is_dark.unwrap_or(system != iced::theme::Mode::Light) {
+            Self::PlumeDark
+        } else {
+            Self::PlumeLight
         }
     }
 
@@ -281,6 +283,15 @@ mod tests {
     fn assert_readable(what: &str, text: Color, background: Color) {
         let ratio = contrast(over(background, text), background);
         assert!(ratio >= 4.5, "{what} has a contrast of {ratio}");
+    }
+
+    #[test]
+    fn the_chosen_theme_wins_over_the_one_of_the_system() {
+        use iced::theme::Mode;
+        assert_eq!(PlumeTheme::from_choice(Some(true), Mode::Light), PlumeTheme::PlumeDark);
+        assert_eq!(PlumeTheme::from_choice(Some(false), Mode::Dark), PlumeTheme::PlumeLight);
+        assert_eq!(PlumeTheme::from_choice(None, Mode::Light), PlumeTheme::PlumeLight);
+        assert_eq!(PlumeTheme::from_choice(None, Mode::None), PlumeTheme::PlumeDark);
     }
 
     #[test]

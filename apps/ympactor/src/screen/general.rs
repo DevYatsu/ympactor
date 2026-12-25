@@ -19,7 +19,6 @@ pub enum Message {
     NavigateToQueue(Vec<Package>, Vec<String>),
     NavigateToInstaller(plume_utils::Package),
     #[allow(dead_code)]
-    NavigateToUtilities,
     /// Handled by the root.
     OpenSources,
 }
