@@ -8,6 +8,8 @@ mod utils;
 
 pub use apple_codesign::{AppleCodesignError, SettingsScope, SigningSettings, UnifiedSigner};
 
+#[cfg(target_os = "macos")]
+pub use omnisette::local_anisette::LOCAL_ANISETTE;
 pub use omnisette::remote_anisette_v3::{AnisetteServer, working_servers as anisette_servers};
 pub use omnisette::{AnisetteConfiguration, DEFAULT_ANISETTE_URL};
 

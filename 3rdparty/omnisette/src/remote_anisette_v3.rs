@@ -242,6 +242,24 @@ pub struct AnisetteData {
 }
 
 impl AnisetteData {
+    /// What a server would answer, for the identity of this Mac.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn of_this_mac(
+        device_id: String,
+        machine_id: String,
+        one_time_password: String,
+    ) -> AnisetteData {
+        AnisetteData {
+            machine_id,
+            one_time_password,
+            routing_info: "17106176".to_string(),
+            device_description: CURRENT_MAC_CLIENT_INFO.to_string(),
+            user_agent: CURRENT_MAC_USER_AGENT.to_string(),
+            local_user_id: encode_hex(&Sha256::digest(&device_id)),
+            device_unique_identifier: device_id,
+        }
+    }
+
     pub fn get_headers(&self, serial: String) -> HashMap<String, String> {
         let dt: DateTime<Utc> = Utc::now().round_subsecs(0);
 

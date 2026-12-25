@@ -2119,29 +2119,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dlopen2"
-version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b121caccfc363e4d9a4589528f3bef7c71b83c6ed01c8dc68cbeeb7fd29ec698"
-dependencies = [
- "dlopen2_derive",
- "libc",
- "once_cell",
- "winapi",
-]
-
-[[package]]
-name = "dlopen2_derive"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3a09ac8bb8c16a282264c379dffba707b9c998afc7506009137f3c6136888078"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 1.0.109",
-]
-
-[[package]]
 name = "document-features"
 version = "0.2.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5246,13 +5223,12 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "chrono",
- "dlopen2",
  "futures-util",
  "hex",
  "libc",
  "log",
- "objc",
- "objc-foundation",
+ "objc2 0.6.4",
+ "objc2-foundation 0.3.2",
  "plist",
  "rand 0.8.6",
  "remove-async-await",
