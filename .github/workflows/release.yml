@@ -123,7 +123,8 @@ jobs:
   build-macos:
     runs-on: macos-latest
     env:
-      # Without these secrets the app is ad-hoc signed and not notarized.
+      # Made by package/macos/make-certificate.sh, or by Apple. Without it the app is ad-hoc
+      # signed: macOS then takes each version for another app, and asks again for the keychain.
       HAS_CERTIFICATE: ${{ secrets.DEV_ID_P12_BASE64 != '' }}
       HAS_NOTARY_LOGIN: ${{ secrets.DEV_ID_P12_BASE64 != '' && secrets.APPLE_ID_PASSWORD != '' }}
     steps:
@@ -145,6 +146,10 @@ jobs:
         with:
           p12-file-base64: ${{ secrets.DEV_ID_P12_BASE64 }}
           p12-password: ${{ secrets.DEV_ID_P12_PASSWORD }}
+
+      - name: Warn about the missing certificate
+        if: env.HAS_CERTIFICATE != 'true'
+        run: echo "::warning::No signing certificate, so users will be asked for their keychain after this update"
 
       - name: Download CreateDMG
         run: |
