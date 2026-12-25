@@ -23,7 +23,7 @@ Ympactor is a fork of [Impactor](https://github.com/claration/Impactor) by [clar
 **Installing**
 - Install from AltStore-style sources or a direct link.
 - Queue several apps, for several devices.
-- Keep using the app during an install, and see its real progress and speed.
+- Keep using the app during an install, see its real progress and speed, and cancel it if you change your mind.
 - Reuse the options you chose last time when you install a new version of an app.
 - Remove an app's extensions or its URL schemes.
 
@@ -43,7 +43,7 @@ Ympactor is a fork of [Impactor](https://github.com/claration/Impactor) by [clar
 - Take screenshots, read logs, and turn on JIT for an app.
 
 **The app itself**
-- A new interface with a guided setup, in light and dark.
+- An interface of its own with a guided setup, in light and dark: as your system, or as you choose.
 - Updates download by themselves and install on restart.
 - A full installer on Windows.
 - Lower memory use and faster installs.
