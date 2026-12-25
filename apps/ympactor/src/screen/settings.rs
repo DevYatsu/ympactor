@@ -235,10 +235,7 @@ impl SettingsScreen {
                 Task::none()
             }
             Message::ToggleAutoStart(_) => Task::none(),
-            Message::SelectTeam(_, _) => {
-                self.assets = AssetsState::default();
-                Task::none()
-            }
+            Message::SelectTeam(_, _) => Task::none(),
             Message::AssetsLoaded(result) => {
                 self.assets.finish(result);
                 Task::none()
