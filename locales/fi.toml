@@ -18,6 +18,7 @@ nav_settings = "Asetukset"
 
 home_drop_release = "Vapauta avataksesi tämän sovelluksen"
 home_drop_hint = "Tukee .ipa- ja .tipa-tiedostoja"
+home_recent_files = "Viimeisimmät tiedostot"
 home_invalid_file = "Tätä tiedostoa ei voitu avata: %{reason}"
 home_unsupported_file = "%{name} ei ole .ipa- tai .tipa-tiedosto"
 home_ready = "Valmis asennettavaksi laitteeseen %{device}"

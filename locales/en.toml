@@ -24,6 +24,7 @@ apps_empty_body = "Apps you install with auto-refresh on appear here."
 
 home_drop_release = "Release to open this app"
 home_drop_hint = "Supports .ipa and .tipa files"
+home_recent_files = "Recent files"
 home_invalid_file = "Couldn't open this file: %{reason}"
 home_unsupported_file = "%{name} isn't an .ipa or .tipa file"
 home_ready = "Ready to install on %{device}"

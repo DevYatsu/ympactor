@@ -18,6 +18,7 @@ nav_settings = "الإعدادات"
 
 home_drop_release = "أفلت لفتح هذا التطبيق"
 home_drop_hint = "يدعم ملفات .ipa و .tipa"
+home_recent_files = "الملفات الأخيرة"
 home_invalid_file = "تعذر فتح هذا الملف: %{reason}"
 home_unsupported_file = "%{name} ليس ملف .ipa أو .tipa"
 home_ready = "جاهز للتثبيت على %{device}"

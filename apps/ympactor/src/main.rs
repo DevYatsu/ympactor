@@ -14,6 +14,7 @@ mod defaults;
 mod developer_image;
 mod http;
 mod macos_app;
+mod recent;
 mod refresh;
 mod relaunch;
 mod screen;

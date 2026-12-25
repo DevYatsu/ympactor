@@ -18,6 +18,7 @@ nav_settings = "設定"
 
 home_drop_release = "離してこのアプリを開く"
 home_drop_hint = ".ipaと.tipaファイルに対応"
+home_recent_files = "最近使ったファイル"
 home_invalid_file = "このファイルを開けませんでした: %{reason}"
 home_unsupported_file = "%{name}は ipaまたは .tipaファイルではありません"
 home_ready = "%{device}へのインストール準備完了"
