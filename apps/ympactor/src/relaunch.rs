@@ -18,6 +18,10 @@ const RELAUNCH_PORT_FILE: &str = "relaunch.port";
 #[cfg(target_os = "macos")]
 const SINGLE_INSTANCE_FILE: &str = "single-instance.lock";
 
+/// What the user opened while another version was running. A file rather than a message, as any
+/// user of the computer can send one, and this names a program to start.
+const OPENED_VERSION_FILE: &str = "relaunch.version";
+
 /// Held while this is the only instance of the app.
 static INSTANCE: std::sync::Mutex<Option<single_instance::SingleInstance>> =
     std::sync::Mutex::new(None);
@@ -30,6 +34,54 @@ pub(crate) fn hold(instance: single_instance::SingleInstance) {
 /// otherwise inherit the lock, and mistake itself for the running instance.
 pub(crate) fn release() {
     INSTANCE.lock().unwrap().take();
+}
+
+/// Another version of the app than the one that is running.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OtherVersion {
+    pub version: String,
+    pub program: PathBuf,
+}
+
+fn encode_version(version: &str, program: &std::path::Path) -> String {
+    format!("{version}\n{}", program.display())
+}
+
+fn decode_version(contents: &str) -> Option<OtherVersion> {
+    let (version, program) = contents.split_once('\n')?;
+    Some(OtherVersion {
+        version: version.to_string(),
+        program: program.into(),
+    })
+}
+
+fn opened_version_path() -> PathBuf {
+    crate::defaults::get_data_path().join(OPENED_VERSION_FILE)
+}
+
+/// Tells the running instance which version this is, before this one exits.
+pub(crate) fn leave_version() {
+    if let Some(program) = crate::self_update::running_program() {
+        let contents = encode_version(env!("CARGO_PKG_VERSION"), &program);
+        if let Err(e) = std::fs::write(opened_version_path(), contents) {
+            log::warn!("Failed to say which version was opened: {e}");
+        }
+    }
+}
+
+pub(crate) fn forget_opened_version() {
+    std::fs::remove_file(opened_version_path()).ok();
+}
+
+/// The other version that the user just opened, if that is why this one was called.
+pub(crate) fn take_other_version() -> Option<OtherVersion> {
+    let opened = std::fs::read_to_string(opened_version_path()).ok();
+    forget_opened_version();
+    opened
+        .and_then(|contents| decode_version(&contents))
+        // macOS only brings this instance back when the app was replaced where it was.
+        .or_else(crate::self_update::version_on_disk)
+        .filter(|other| other.version != env!("CARGO_PKG_VERSION"))
 }
 
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
@@ -150,6 +202,16 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_opened_version_is_read_back() {
+        let program = PathBuf::from("/Volumes/My disk/Ympactor.app/Contents/MacOS/Ympactor");
+        assert_eq!(
+            decode_version(&encode_version("9.0.0", &program)),
+            Some(OtherVersion { version: "9.0.0".to_string(), program })
+        );
+        assert_eq!(decode_version(""), None);
+    }
 
     #[test]
     fn messages_carry_the_files_to_open() {

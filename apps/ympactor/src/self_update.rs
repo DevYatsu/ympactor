@@ -4,6 +4,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::relaunch::OtherVersion;
+
 /// How this copy of the app was installed, which decides what can replace it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Installation {
@@ -106,6 +108,43 @@ impl Installation {
             remove(&sibling(target, "old"));
         }
     }
+}
+
+/// The file that starts this copy of the app.
+pub fn running_program() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let app_image = std::env::var_os("APPIMAGE").zip(std::env::var_os("APPDIR"));
+    Some(match app_image {
+        // An app started from another AppImage inherits these variables from it.
+        Some((file, mount)) if exe.starts_with(&mount) => file.into(),
+        _ => exe,
+    })
+}
+
+/// Starts a copy of the app from the file given by [`running_program`].
+pub fn launch_program(program: &Path) -> io::Result<()> {
+    match Installation::detect(std::env::consts::OS, program, None) {
+        Some(bundle @ Installation::Bundle(_)) => bundle.launch(),
+        _ => Command::new(program).spawn().map(drop),
+    }
+}
+
+/// The app that is now where this one was started from, which the user may have replaced.
+pub fn version_on_disk() -> Option<OtherVersion> {
+    let program = std::env::current_exe().ok()?;
+    let Installation::Bundle(app) = Installation::detect(std::env::consts::OS, &program, None)?
+    else {
+        return None;
+    };
+    Some(OtherVersion {
+        version: bundle_version(&app)?,
+        program,
+    })
+}
+
+fn bundle_version(app: &Path) -> Option<String> {
+    let info: plist::Dictionary = plist::from_file(app.join("Contents/Info.plist")).ok()?;
+    Some(info.get("CFBundleShortVersionString")?.as_string()?.to_string())
 }
 
 /// A hidden name in the same folder, so that moving it into place cannot be interrupted.
@@ -238,6 +277,16 @@ mod tests {
         fn drop(&mut self) {
             std::fs::remove_dir_all(&self.0).ok();
         }
+    }
+
+    #[test]
+    fn the_version_of_a_bundle_is_read_from_the_disk() {
+        let dir = TestDir::new();
+        assert_eq!(bundle_version(&dir.0), None);
+        std::fs::create_dir(dir.0.join("Contents")).unwrap();
+        let info = plist::Dictionary::from_iter([("CFBundleShortVersionString", "9.0.0")]);
+        plist::to_file_xml(dir.0.join("Contents/Info.plist"), &info).unwrap();
+        assert_eq!(bundle_version(&dir.0).as_deref(), Some("9.0.0"));
     }
 
     #[test]

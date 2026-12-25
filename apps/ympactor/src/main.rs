@@ -45,6 +45,7 @@ fn main() -> iced::Result {
     match SingleInstance::new(&crate::relaunch::single_instance_key()) {
         Ok(instance) => {
             if !instance.is_single() {
+                crate::relaunch::leave_version();
                 if let Err(err) =
                     crate::relaunch::notify_running_instance(&startup::files_from_args())
                 {
@@ -54,6 +55,7 @@ fn main() -> iced::Result {
                 return Ok(());
             }
             crate::relaunch::hold(instance);
+            crate::relaunch::forget_opened_version();
         }
         Err(err) => {
             log::warn!("Failed to acquire single-instance lock: {err}");
