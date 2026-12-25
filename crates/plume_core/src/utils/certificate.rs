@@ -63,6 +63,31 @@ impl CertificateIdentity {
         Ok(cert)
     }
 
+    /// Picks the certificate of this key among `certificates`, given as DER.
+    pub(crate) fn new_with_key(key_pem: &str, certificates: &[Vec<u8>]) -> Result<Self, Error> {
+        let mut identity = Self {
+            cert: None,
+            key: None,
+            machine_id: None,
+            p12_data: None,
+            serial_number: None,
+            new: false,
+        };
+        identity.resolve_certificate_from_contents(key_pem.as_bytes().to_vec())?;
+        let key = identity.key.as_ref().ok_or(Error::CertificatePemMissing)?;
+        let public_key = key.as_key_info_signer().public_key_data();
+        identity.cert = certificates
+            .iter()
+            .filter_map(|der| CapturedX509Certificate::from_der(der.clone()).ok())
+            .find(|cert| cert.public_key_data() == public_key);
+
+        match &identity.cert {
+            None => Err(Error::CertificateNotInProfile),
+            Some(cert) if !cert.time_constraints_valid(None) => Err(Error::CertificateExpired),
+            Some(_) => Ok(identity),
+        }
+    }
+
     pub async fn new_with_session(
         session: &DeveloperSession,
         config_path: PathBuf,

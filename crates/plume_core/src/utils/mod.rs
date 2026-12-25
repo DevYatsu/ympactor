@@ -5,7 +5,7 @@ use plist::Value;
 use uuid::Uuid;
 
 mod certificate;
-mod key_file;
+pub(crate) mod key_file;
 #[cfg(feature = "tweaks")]
 mod macho;
 mod provision;

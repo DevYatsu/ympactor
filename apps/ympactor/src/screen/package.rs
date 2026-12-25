@@ -7,6 +7,7 @@ use tiny_skia::{FillRule, Mask, Path, PathBuilder, Transform};
 
 use super::components;
 use crate::appearance;
+use crate::subscriptions::own_certificate_dir;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -71,6 +72,7 @@ impl std::fmt::Display for SigningChoice {
         let label = match self.mode {
             SignerMode::Pem => t!("options_signing_pem"),
             SignerMode::Adhoc => t!("options_signing_adhoc"),
+            SignerMode::Certificate => t!("options_signing_certificate"),
             SignerMode::None if self.install_mode == SignerInstallMode::Export => {
                 t!("options_signing_unsigned")
             }
@@ -691,6 +693,7 @@ impl PackageScreen {
         let signing_helper = match self.options.mode {
             SignerMode::Pem => t!("options_helper_signing_pem"),
             SignerMode::Adhoc => t!("options_helper_signing_adhoc"),
+            SignerMode::Certificate => t!("options_helper_signing_certificate"),
             SignerMode::None if self.options.install_mode == SignerInstallMode::Export => {
                 t!("options_helper_signing_unsigned")
             }
@@ -701,13 +704,20 @@ impl PackageScreen {
             mode,
             install_mode: self.options.install_mode,
         };
+        let mut modes = vec![SignerMode::Pem, SignerMode::Adhoc, SignerMode::None];
+        let has_certificate =
+            plume_core::own_certificate::profile(&own_certificate_dir()).is_some();
+        if has_certificate || self.options.mode == SignerMode::Certificate {
+            modes.insert(1, SignerMode::Certificate);
+        }
+        let signing_choices: Vec<_> = modes.into_iter().map(signing_choice).collect();
         let signing_field = components::field(
             t!("options_signing").to_string(),
             Some(signing_helper),
             container(
                 pick_list(
                     Some(signing_choice(self.options.mode)),
-                    [SignerMode::Pem, SignerMode::Adhoc, SignerMode::None].map(signing_choice),
+                    signing_choices,
                     ToString::to_string,
                 )
                 .on_select(|choice| Message::UpdateSignerMode(choice.mode))
