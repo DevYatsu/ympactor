@@ -5,6 +5,7 @@ use super::*;
 use crate::signing_assets::{AppIdInfo, CertificateInfo, SigningAssets};
 use crate::subscriptions::{InstallEvent, InstallOutcome, InstallStep};
 use chrono::{Duration, Utc};
+use idevice::usbmuxd::{Connection, UsbmuxdDevice};
 use plume_utils::{InstalledApp, Package};
 use serde_json::json;
 
@@ -13,7 +14,14 @@ fn device(name: &str, id: u32) -> Device {
         name: name.into(),
         udid: format!("0000814{id}-001A2B3C4D5E6F70"),
         device_id: id,
-        usbmuxd_device: None,
+        usbmuxd_device: Some(UsbmuxdDevice {
+            connection_type: match id {
+                1 => Connection::Usb,
+                _ => Connection::Network([192, 168, 1, 2].into()),
+            },
+            udid: format!("0000814{id}-001A2B3C4D5E6F70"),
+            device_id: id,
+        }),
         wifi_address: None,
         remote_address: None,
         is_mac: false,
@@ -111,6 +119,22 @@ fn shot(app: &Ympactor, name: &str) {
         .unwrap();
 }
 
+#[test]
+fn a_click_on_the_badge_opens_the_list_of_devices() {
+    let mut app = app();
+    let mut on_wifi = device("Sam's iPhone", 2);
+    on_wifi.udid = app.devices[0].udid.clone();
+    app.devices.push(on_wifi);
+    let view = app.view(window::Id::unique());
+    let mut ui = iced_test::simulator(view);
+    ui.click("USB").unwrap();
+    // The list opens over the picker, with one row for each connection.
+    let badge = ui.find("USB").unwrap().visible_bounds().unwrap().center();
+    ui.point_at((badge.x, badge.y - 32.0));
+    ui.simulate(iced_test::simulator::click());
+    assert!(ui.into_messages().any(|m| matches!(&m, Message::ComboBoxSelected(label) if label == "Sam's iPhone (Wi-Fi)")));
+}
+
 pub(super) fn progress(app: &mut Ympactor, events: Vec<InstallEvent>) {
     let mut screen = progress::ProgressScreen::new(progress::ProgressContext {
         app_name: "YouTube".to_string(),
@@ -191,6 +215,10 @@ fn screens() {
     shot(&app, "home");
     let phone = app.selected_device.take();
     shot(&app, "home-no-device");
+    app.devices = vec![device("Living room iPad", 2)];
+    app.selected_device = app.devices.first().cloned();
+    shot(&app, "home-wifi");
+    app.devices = Vec::from_iter(phone.clone());
     app.selected_device = phone.clone();
 
     app.current_screen = YmpactorScreen::Apps(apps::AppsScreen::new(None));
