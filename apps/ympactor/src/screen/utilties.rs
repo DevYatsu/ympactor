@@ -1,4 +1,4 @@
-use iced::widget::{button, column, container, row, text, text_input, toggler};
+use iced::widget::{button, column, container, row, text, text_input};
 use iced::{Alignment, Element, Fill, Task};
 use rust_i18n::t;
 
@@ -528,11 +528,7 @@ impl UtilitiesScreen {
             None,
             t!("utilities_use_remote_pairing").to_string(),
             Some(t!("utilities_remote_pairing_helper").to_string()),
-            Some(
-                toggler(self.rppairing_enabled)
-                    .on_toggle(Message::ToggleRPPairing)
-                    .into(),
-            ),
+            Some(components::switch(self.rppairing_enabled, Message::ToggleRPPairing)),
         )];
 
         if self.loading {

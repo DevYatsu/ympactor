@@ -1,4 +1,4 @@
-use iced::widget::{button, checkbox, column, container, image, row, text, text_input};
+use iced::widget::{button, column, container, image, row, text, text_input};
 use iced::{Alignment, Center, Element, Fill, Task, Theme};
 use plume_utils::{Package, PlistInfoTrait, SignerInstallMode, SignerMode, SignerOptions};
 use rust_i18n::t;
@@ -1078,7 +1078,7 @@ pub(crate) fn format_size(bytes: u64) -> String {
     }
 }
 
-/// Helper text under a checkbox: small, muted (70% text color).
+/// Helper text: small, muted (70% text color).
 fn muted_text<'a, M: 'a>(content: impl Into<String>) -> Element<'a, M> {
     text(content.into())
         .size(appearance::THEME_FONT_SIZE_SMALL)
@@ -1098,19 +1098,19 @@ fn error_text<'a, M: 'a>(content: impl Into<String>) -> Element<'a, M> {
         .into()
 }
 
-/// A feature checkbox with its helper text underneath.
+/// A switch at the end of a row that tells what it does.
 fn feature_toggle<'a>(
     checked: bool,
     label: impl Into<String>,
     helper: impl Into<String>,
     on_toggle: fn(bool) -> Message,
 ) -> Element<'a, Message> {
-    column![
-        checkbox(checked).label(label.into()).on_toggle(on_toggle),
-        muted_text(helper),
-    ]
-    .spacing(2)
-    .into()
+    components::list_row(
+        None,
+        label.into(),
+        Some(helper.into()),
+        Some(components::switch(checked, on_toggle)),
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

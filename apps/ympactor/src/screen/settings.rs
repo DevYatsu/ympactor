@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use iced::widget::{button, checkbox, column, row, text, text_input};
+use iced::widget::{button, column, row, text, text_input};
 use iced::{Element, Task};
 use plume_core::{AnisetteServer, DEFAULT_ANISETTE_URL, own_certificate};
 use plume_store::AccountStore;
@@ -642,13 +642,13 @@ impl SettingsScreen {
         let auto_start_enabled = crate::startup::auto_start_enabled();
 
         // The row title already names the setting.
-        let auto_start_checkbox = checkbox(auto_start_enabled).on_toggle(Message::ToggleAutoStart);
+        let auto_start_switch = components::switch(auto_start_enabled, Message::ToggleAutoStart);
 
         let auto_start_row = components::list_row(
             None,
             t!("settings_launch_on_startup").to_string(),
             Some(t!("settings_app_helper").to_string()),
-            Some(auto_start_checkbox.into()),
+            Some(auto_start_switch),
         );
 
         // Apps signed with a free Apple ID last 7 days.
