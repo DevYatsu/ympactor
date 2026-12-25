@@ -522,6 +522,7 @@ queue_waits = "Sıraya eklendi. Sıra, süren kurulum bittikten sonra açılır.
 queue_finished = "Kurulum sırası bitti: %{done}/%{total} başarılı."
 device_apps_title = "Bu cihazdaki uygulamalar"
 device_apps_none = "Yüklü uygulama yok."
+device_apps_show_all = "%{count} uygulamanın tümünü göster"
 device_apps_uninstall = "Kaldır"
 device_apps_uninstalled = "%{name} kaldırıldı."
 device_apps_uninstall_failed = "%{name} kaldırılamadı: %{error}"

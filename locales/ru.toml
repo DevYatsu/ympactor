@@ -522,6 +522,7 @@ queue_waits = "Добавлено в очередь. Она откроется �
 queue_finished = "Очередь завершена: успешно %{done} из %{total}."
 device_apps_title = "Приложения на этом устройстве"
 device_apps_none = "Нет установленных приложений."
+device_apps_show_all = "Показать все приложения (%{count})"
 device_apps_uninstall = "Удалить"
 device_apps_uninstalled = "%{name} удалено."
 device_apps_uninstall_failed = "Не удалось удалить %{name}: %{error}"

@@ -522,6 +522,7 @@ queue_waits = "キューに追加しました。実行中のインストール�
 queue_finished = "キュー完了: %{total}件中%{done}件成功。"
 device_apps_title = "このデバイスのアプリ"
 device_apps_none = "インストール済みのアプリはありません。"
+device_apps_show_all = "%{count}個のアプリをすべて表示"
 device_apps_uninstall = "アンインストール"
 device_apps_uninstalled = "%{name}をアンインストールしました。"
 device_apps_uninstall_failed = "%{name}をアンインストールできませんでした: %{error}"

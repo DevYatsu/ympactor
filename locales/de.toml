@@ -522,6 +522,7 @@ queue_waits = "Zur Warteschlange hinzugefügt. Sie öffnet sich nach der laufend
 queue_finished = "Warteschlange fertig: %{done} von %{total} erfolgreich."
 device_apps_title = "Apps auf diesem Gerät"
 device_apps_none = "Keine Apps installiert."
+device_apps_show_all = "Alle %{count} Apps anzeigen"
 device_apps_uninstall = "Deinstallieren"
 device_apps_uninstalled = "%{name} wurde deinstalliert."
 device_apps_uninstall_failed = "%{name} konnte nicht deinstalliert werden: %{error}"

@@ -522,6 +522,7 @@ queue_waits = "Додано до черги. Вона відкриється п�
 queue_finished = "Чергу завершено: успішно %{done} з %{total}."
 device_apps_title = "Застосунки на цьому пристрої"
 device_apps_none = "Немає встановлених застосунків."
+device_apps_show_all = "Показати всі застосунки (%{count})"
 device_apps_uninstall = "Видалити"
 device_apps_uninstalled = "%{name} видалено."
 device_apps_uninstall_failed = "Не вдалося видалити %{name}: %{error}"
