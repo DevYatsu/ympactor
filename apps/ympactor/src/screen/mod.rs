@@ -25,7 +25,7 @@ use std::path::Path;
 use iced::Length::Fill;
 use iced::event::{self, Event, Status};
 use iced::keyboard::{self, Key, key};
-use iced::widget::operation::{Animation, focus_next, focus_previous, snap_to_end};
+use iced::widget::operation::{focus_next, focus_previous};
 use iced::widget::{column, container, mouse_area, pick_list, row, stack, text};
 use iced::window;
 use iced::{Element, Subscription, Task, Theme};
@@ -168,7 +168,7 @@ pub enum Message {
     ShowBanner(components::Banner),
     DismissBanner,
     /// Opens the settings at their last section.
-    ShowAbout,
+    ShowSettings(settings::Tab),
     AutoDismissBanner(u64),
 
     // Pending confirmations
@@ -317,6 +317,7 @@ impl Ympactor {
         if let Some(code) = &selected_locale {
             rust_i18n::set_locale(code);
         }
+        let theme = appearance::PlumeTheme::from_choice(store.is_dark(), iced::theme::Mode::None);
         let start_in_tray = crate::startup::start_in_tray_from_args();
         let needs_onboarding = store.accounts().is_empty();
         let (main_window, open_task) = if start_in_tray && !needs_onboarding {
@@ -367,7 +368,7 @@ impl Ympactor {
                 selected_locale,
                 pending_confirm: None,
                 exporting_p12: false,
-                theme: appearance::PlumeTheme::default(),
+                theme,
                 updates: UpdateStatus::default(),
                 last_update_check: std::time::Instant::now(),
             },
@@ -556,6 +557,16 @@ impl Ympactor {
     }
 
     /// Asks Apple for what the settings show about the selected account.
+    /// The tools of the selected device, on the tab that was open for the one before it.
+    fn show_device_tools(&mut self) -> Task<Message> {
+        let mut screen = utilties::UtilitiesScreen::new(self.selected_device.clone());
+        if let YmpactorScreen::Utilities(before) = &self.current_screen {
+            screen.tab = before.tab;
+        }
+        self.current_screen = YmpactorScreen::Utilities(screen);
+        Task::done(Message::UtilitiesScreen(utilties::Message::RefreshApps))
+    }
+
     fn load_settings_account(&mut self) -> Task<Message> {
         let YmpactorScreen::Settings(screen) = &mut self.current_screen else {
             return Task::none();
@@ -693,7 +704,8 @@ impl Ympactor {
                 Task::none()
             }
             Message::SystemThemeChanged(mode) => {
-                self.theme = appearance::PlumeTheme::from_mode(mode);
+                let choice = self.account_store.as_ref().and_then(AccountStore::is_dark);
+                self.theme = appearance::PlumeTheme::from_choice(choice, mode);
                 Task::none()
             }
             Message::UpdateChecked { is_manual, result } => match result {
@@ -832,16 +844,7 @@ impl Ympactor {
                     .map(|(_, device)| device.clone());
 
                 if let YmpactorScreen::Utilities(_) = self.current_screen {
-                    let rppairing_enabled = match &self.current_screen {
-                        YmpactorScreen::Utilities(screen) => screen.rppairing_enabled,
-                        _ => false,
-                    };
-                    self.current_screen = YmpactorScreen::Utilities(
-                        utilties::UtilitiesScreen::new(self.selected_device.clone()),
-                    );
-                    return Task::done(Message::UtilitiesScreen(utilties::Message::RefreshApps(
-                        rppairing_enabled,
-                    )));
+                    return self.show_device_tools();
                 }
 
                 Task::none()
@@ -887,19 +890,7 @@ impl Ympactor {
                 }
 
                 if let YmpactorScreen::Utilities(_) = self.current_screen {
-                    let rppairing_enabled = match &self.current_screen {
-                        YmpactorScreen::Utilities(screen) => screen.rppairing_enabled,
-                        _ => false,
-                    };
-                    self.current_screen = YmpactorScreen::Utilities(
-                        utilties::UtilitiesScreen::new(self.selected_device.clone()),
-                    );
-                    return Task::batch([
-                        check,
-                        Task::done(Message::UtilitiesScreen(utilties::Message::RefreshApps(
-                            rppairing_enabled,
-                        ))),
-                    ]);
+                    return Task::batch([check, self.show_device_tools()]);
                 }
 
                 check
@@ -924,16 +915,7 @@ impl Ympactor {
                 }
 
                 if let YmpactorScreen::Utilities(_) = self.current_screen {
-                    let rppairing_enabled = match &self.current_screen {
-                        YmpactorScreen::Utilities(screen) => screen.rppairing_enabled,
-                        _ => false,
-                    };
-                    self.current_screen = YmpactorScreen::Utilities(
-                        utilties::UtilitiesScreen::new(self.selected_device.clone()),
-                    );
-                    return Task::done(Message::UtilitiesScreen(utilties::Message::RefreshApps(
-                        rppairing_enabled,
-                    )));
+                    return self.show_device_tools();
                 }
 
                 Task::none()
@@ -945,13 +927,7 @@ impl Ympactor {
                 self.navigate_to_screen(screen_type.clone());
 
                 if screen_type == YmpactorScreenType::Utilities {
-                    let rppairing_enabled = match &self.current_screen {
-                        YmpactorScreen::Utilities(screen) => screen.rppairing_enabled,
-                        _ => false,
-                    };
-                    return Task::done(Message::UtilitiesScreen(utilties::Message::RefreshApps(
-                        rppairing_enabled,
-                    )));
+                    return Task::done(Message::UtilitiesScreen(utilties::Message::RefreshApps));
                 }
 
                 self.load_settings_account()
@@ -1129,9 +1105,10 @@ impl Ympactor {
                         self.login_sheet = None;
                         self.ensure_selected_account();
 
-                        if let YmpactorScreen::Settings(_) = self.current_screen {
-                            self.current_screen =
-                                YmpactorScreen::Settings(settings::SettingsScreen::new());
+                        if let YmpactorScreen::Settings(screen) = &mut self.current_screen {
+                            let tab = screen.tab;
+                            *screen = settings::SettingsScreen::new();
+                            screen.tab = tab;
                         }
 
                         let mut tasks = vec![
@@ -1289,7 +1266,7 @@ impl Ympactor {
                             Some(PendingConfirm::ResetAnisette { then_sign_in: true });
                     }
                     install_error::Fix::OpenSettings => {
-                        return Task::done(Message::NavigateToScreen(YmpactorScreenType::Settings));
+                        return self.update(Message::ShowSettings(settings::Tab::Account));
                     }
                     install_error::Fix::OpenDeveloperSite => {
                         let _ = open::that("https://developer.apple.com/account");
@@ -1323,10 +1300,13 @@ impl Ympactor {
                     Task::none()
                 }
             }
-            Message::ShowAbout => Task::done(Message::NavigateToScreen(
-                YmpactorScreenType::Settings,
-            ))
-            .chain(snap_to_end(components::PAGE, Animation::Smooth)),
+            Message::ShowSettings(tab) => {
+                let shown = self.update(Message::NavigateToScreen(YmpactorScreenType::Settings));
+                if let YmpactorScreen::Settings(screen) = &mut self.current_screen {
+                    screen.tab = tab;
+                }
+                shown
+            }
             Message::DismissBanner => {
                 self.banner = None;
                 Task::none()
@@ -1416,17 +1396,6 @@ impl Ympactor {
                         let (screen, task) = sources::SourcesScreen::new(&urls);
                         self.current_screen = YmpactorScreen::Sources(screen);
                         return task.map(Message::SourcesScreen);
-                    } else if let general::Message::NavigateToUtilities = msg {
-                        let rppairing_enabled = match &self.current_screen {
-                            YmpactorScreen::Utilities(screen) => screen.rppairing_enabled,
-                            _ => false,
-                        };
-                        self.current_screen = YmpactorScreen::Utilities(
-                            utilties::UtilitiesScreen::new(self.selected_device.clone()),
-                        );
-                        return Task::done(Message::UtilitiesScreen(
-                            utilties::Message::RefreshApps(rppairing_enabled),
-                        ));
                     }
 
                     task
@@ -1729,6 +1698,15 @@ impl Ympactor {
                                     log::error!("Failed to persist locale: {err}");
                                 }
                             Task::none()
+                        }
+                        settings::Message::SelectTheme(is_dark) => {
+                            self.account_store = Some(Self::init_account_store_sync());
+                            if let Some(store) = &mut self.account_store
+                                && let Err(err) = store.set_is_dark_sync(is_dark)
+                            {
+                                log::error!("Failed to save the theme: {err}");
+                            }
+                            iced::system::theme().map(Message::SystemThemeChanged)
                         }
                         settings::Message::SelectAnisetteServer(ref server) => {
                             self.account_store = Some(Self::init_account_store_sync());
@@ -2401,7 +2379,7 @@ impl Ympactor {
                 if let Some(banner) = &self.banner {
                     content = content.push(components::banner_view(
                         banner,
-                        (about_path(), Message::ShowAbout),
+                        (about_path(), Message::ShowSettings(settings::Tab::About)),
                         Message::DismissBanner,
                     ));
                 }
@@ -3226,6 +3204,29 @@ mod tests {
         assert!(matches!(
             app.pending_confirm,
             Some(PendingConfirm::RemoveCertificate)
+        ));
+    }
+
+    #[test]
+    fn the_open_tab_survives_another_device() {
+        let mut app = render::app();
+        let mut tools = utilties::UtilitiesScreen::new(app.selected_device.clone());
+        tools.tab = utilties::Tab::Developer;
+        app.current_screen = YmpactorScreen::Utilities(tools);
+        let _ = app.update(Message::DeviceDisconnected(1));
+        assert!(matches!(
+            &app.current_screen,
+            YmpactorScreen::Utilities(tools) if tools.tab == utilties::Tab::Developer
+        ));
+    }
+
+    #[test]
+    fn a_link_to_the_settings_opens_its_tab() {
+        let mut app = render::app();
+        let _ = app.update(Message::ShowSettings(settings::Tab::About));
+        assert!(matches!(
+            &app.current_screen,
+            YmpactorScreen::Settings(screen) if screen.tab == settings::Tab::About
         ));
     }
 
