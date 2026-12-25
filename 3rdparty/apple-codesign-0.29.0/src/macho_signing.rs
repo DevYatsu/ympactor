@@ -80,7 +80,9 @@ fn create_macho_with_signature(
     assert!(new_linkedit_segment_vmsize >= new_linkedit_segment_size);
     assert_eq!(new_linkedit_segment_vmsize % 16384, 0);
 
-    let mut cursor = std::io::Cursor::new(Vec::<u8>::new());
+    let mut cursor = std::io::Cursor::new(Vec::<u8>::with_capacity(
+        signature_file_offset as usize + signature_data.len(),
+    ));
 
     // Mach-O data structures are variable endian. So use the endian defined
     // by the magic when writing.
@@ -326,17 +328,13 @@ impl<'data> MachOSigner<'data> {
         Ok(Self { machos })
     }
 
-    /// Write signed Mach-O data to the given writer using signing settings.
-    pub fn write_signed_binary(
-        &self,
-        settings: &SigningSettings,
-        writer: &mut impl Write,
-    ) -> Result<(), AppleCodesignError> {
+    /// Create signed Mach-O data using signing settings.
+    pub fn signed_binary(&self, settings: &SigningSettings) -> Result<Vec<u8>, AppleCodesignError> {
         // Implementing a true streaming writer requires calculating final sizes
         // of all binaries so fat header offsets and sizes can be written first. We take
         // the easy road and buffer individual Mach-O binaries internally.
 
-        let binaries = self
+        let mut binaries = self
             .machos
             .iter()
             .enumerate()
@@ -352,11 +350,11 @@ impl<'data> MachOSigner<'data> {
                 // data so Code Directory digests over the load commands are correct.
                 let placeholder_signature_data = b"\0".repeat(signature_len);
 
-                let intermediate_macho_data =
+                let mut macho_data =
                     create_macho_with_signature(original_macho, &placeholder_signature_data)?;
 
                 // A nice side-effect of this is that it catches bugs if we write malformed Mach-O!
-                let intermediate_macho = MachOBinary::parse(&intermediate_macho_data)?;
+                let intermediate_macho = MachOBinary::parse(&macho_data)?;
 
                 let mut signature_data = self.create_superblob(&settings, &intermediate_macho)?;
                 info!("total signature size: {} bytes", signature_data.len());
@@ -375,17 +373,22 @@ impl<'data> MachOSigner<'data> {
                     }
                 }
 
-                create_macho_with_signature(&intermediate_macho, &signature_data)
+                // The placeholder is the end of the file, and the load commands already
+                // describe it. Filling it in avoids another copy of the whole binary.
+                let signature_start = macho_data.len() - signature_len;
+                macho_data[signature_start..].copy_from_slice(&signature_data);
+
+                Ok(macho_data)
             })
             .collect::<Result<Vec<_>, AppleCodesignError>>()?;
 
         if binaries.len() > 1 {
-            create_universal_macho(writer, binaries.iter().map(|x| x.as_slice()))?;
+            let mut data = Vec::new();
+            create_universal_macho(&mut data, binaries.iter().map(|x| x.as_slice()))?;
+            Ok(data)
         } else {
-            writer.write_all(&binaries[0])?;
+            Ok(binaries.remove(0))
         }
-
-        Ok(())
     }
 
     /// Create data constituting the SuperBlob to be embedded in the `__LINKEDIT` segment.

@@ -496,8 +496,7 @@ impl<'a, 'key> BundleSigningContext<'a, 'key> {
 
         settings.import_settings_from_macho(&macho_data)?;
 
-        let mut new_data = Vec::<u8>::with_capacity(macho_data.len() + 2_usize.pow(17));
-        signer.write_signed_binary(&settings, &mut new_data)?;
+        let new_data = signer.signed_binary(&settings)?;
 
         let dest_path = self.dest_dir.join(bundle_rel_path);
 
@@ -761,8 +760,7 @@ impl SingleBundleSigner {
             // sub-scope, leading the overwrite to not being used.
             settings.import_settings_from_macho(&macho_data)?;
 
-            let mut new_data = Vec::<u8>::with_capacity(macho_data.len() + 2_usize.pow(17));
-            signer.write_signed_binary(&settings, &mut new_data)?;
+            let new_data = signer.signed_binary(&settings)?;
 
             let dest_path = dest_dir_root.join(exe.relative_path());
             info!("writing signed main executable to {}", dest_path.display());
