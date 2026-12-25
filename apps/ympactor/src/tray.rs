@@ -180,7 +180,7 @@ impl YmpactorTray {
                 let _ = new_menu.append(&refresh_all_item);
             }
 
-            let refresh_submenu = Submenu::new(&t!("tray_auto_refresh_apps"), true);
+            let refresh_submenu = Submenu::new(&t!("nav_my_apps"), true);
 
             for (udid, refresh_device) in store.refreshes() {
                 if refresh_device.apps.is_empty() {
@@ -202,7 +202,7 @@ impl YmpactorTray {
                         .refreshing
                         .iter()
                         .any(|r| r.udid == *udid && r.path == app.path);
-                    let refresh_item = MenuItem::new(&t!("tray_refresh_now"), !is_refreshing, None);
+                    let refresh_item = MenuItem::new(&t!("apps_refresh_now"), !is_refreshing, None);
                     let forget_item = MenuItem::new(&t!("apps_stop_refreshing"), true, None);
 
                     action_map.insert(
