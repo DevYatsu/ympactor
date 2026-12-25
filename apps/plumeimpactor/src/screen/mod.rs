@@ -18,6 +18,7 @@ mod sources;
 mod utilties;
 
 use std::collections::{HashSet, VecDeque};
+use std::path::Path;
 
 use iced::Length::Fill;
 use iced::event::{self, Event, Status};
@@ -385,7 +386,7 @@ impl Impactor {
             .iter()
             .filter_map(|(udid, path)| {
                 let device = store.get_refresh_device(udid)?;
-                let app = device.apps.iter().find(|app| app.path == *path)?;
+                let app = device.app(path)?;
                 crate::refresh::QueuedRefresh::new(device, app)
             })
             .collect();
@@ -1832,10 +1833,7 @@ impl Impactor {
                 };
                 let store = Self::init_account_store_sync();
                 let target = store.get_refresh_device(&udid).and_then(|device| {
-                    let app = device
-                        .apps
-                        .iter()
-                        .find(|app| app.path.to_string_lossy() == app_path)?;
+                    let app = device.app(Path::new(&app_path))?;
                     let target = package::UpdateTarget {
                         udid: udid.clone(),
                         bundle_id: app.bundle_id.clone()?,
@@ -1993,11 +1991,7 @@ impl Impactor {
                                 && let Some(mut refresh_device) =
                                     store.get_refresh_device(&udid).cloned()
                                 {
-                                    if let Some(app) = refresh_device
-                                        .apps
-                                        .iter()
-                                        .find(|a| a.path.to_string_lossy() == app_path)
-                                    {
+                                    if let Some(app) = refresh_device.app(Path::new(&app_path)) {
                                         let app_path_buf = app.path.clone();
                                         std::thread::spawn(move || {
                                             if app_path_buf.exists() {
@@ -2016,9 +2010,11 @@ impl Impactor {
                                         });
                                     }
 
-                                    refresh_device
-                                        .apps
-                                        .retain(|a| a.path.to_string_lossy() != app_path);
+                                    let is_other = |a: &plume_store::RefreshApp| {
+                                        a.path != Path::new(&app_path)
+                                    };
+                                    refresh_device.apps.retain(is_other);
+                                    refresh_device.removed.retain(is_other);
 
                                     if refresh_device.is_empty() {
                                         let _ = store.remove_refresh_device_sync(&udid);

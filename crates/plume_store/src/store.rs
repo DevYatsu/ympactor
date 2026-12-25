@@ -448,7 +448,10 @@ impl AccountStore {
         let Some(app) = self
             .refreshes
             .get_mut(udid)
-            .and_then(|device| device.apps.iter_mut().find(|a| a.path == path))
+            .and_then(|device| {
+                let mut apps = device.apps.iter_mut().chain(&mut device.removed);
+                apps.find(|a| a.path == path)
+            })
         else {
             return false;
         };
@@ -631,6 +634,10 @@ mod tests {
         let copy = Path::new("/youtube");
         store.set_refresh_app_installed_sync("udid", copy, false).unwrap();
         assert_eq!(counts(), (0, 1));
+        // A reinstall that fails has to say why.
+        let fail = |app: &mut RefreshApp| app.last_error = Some("offline".to_string());
+        assert!(store.update_refresh_app_sync("udid", copy, fail).unwrap());
+        assert!(store.get_refresh_device("udid").unwrap().app(copy).is_some());
         store.set_refresh_app_installed_sync("udid", copy, true).unwrap();
         assert_eq!(counts(), (1, 0));
 

@@ -255,9 +255,7 @@ impl RefreshDaemon {
                 continue;
             };
             let bundle_ids: Vec<String> = refresh_device
-                .apps
-                .iter()
-                .chain(&refresh_device.removed)
+                .all_apps()
                 .filter_map(|app| app.bundle_id.clone())
                 .collect();
             if bundle_ids.is_empty() || self.is_busy(udid) {
@@ -492,8 +490,9 @@ impl RefreshDaemon {
         } else {
             false
         };
-        // Installing it again is up to the user, who removed it.
-        if !device.is_mac && app.bundle_id.is_some() && !is_installed {
+        // Only the user asks for an app that was removed: it is installed again.
+        let was_removed = refresh_device.is_removed(app);
+        if !device.is_mac && app.bundle_id.is_some() && !is_installed && !was_removed {
             return set_installed(refresh_device, app, false);
         }
 
@@ -580,6 +579,9 @@ impl RefreshDaemon {
         }
 
         report(udid, &app.path, InstallStep::SaveForRefresh, 95);
+        if was_removed {
+            set_installed(refresh_device, app, true)?;
+        }
         self.update_refresh_schedule(refresh_device, app, certificate_serial)
             .await?;
 
@@ -770,7 +772,7 @@ pub async fn refresh_now(devices: ConnectedDevices, queue: Vec<QueuedRefresh>) -
             continue;
         };
         let Some((refresh_device, app)) = store.get_refresh_device(udid).and_then(|device| {
-            let app = device.apps.iter().find(|app| app.path == *path)?;
+            let app = device.app(path)?;
             Some((device, app))
         }) else {
             continue;
@@ -872,10 +874,7 @@ pub fn remove_account(store: &mut AccountStore, email: &str) -> Result<(), plume
     let copies: Vec<PathBuf> = store
         .refreshes()
         .values()
-        .flat_map(|device| {
-            let apps = device.apps.iter().chain(&device.removed);
-            apps.map(move |app| (device, app))
-        })
+        .flat_map(|device| device.all_apps().map(move |app| (device, app)))
         .filter(|(device, app)| device.account_for(app) == email)
         .map(|(_, app)| app.path.clone())
         .filter(|path| path.starts_with(&refresh_store))

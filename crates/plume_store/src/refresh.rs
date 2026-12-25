@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use plume_utils::SignerOptions;
@@ -10,7 +10,7 @@ pub struct RefreshDevice {
     pub name: String,          // Device name
     pub account: String,       // Email
     pub apps: Vec<RefreshApp>, // Device apps to refresh
-    /// Apps the user removed from the device, kept with their copies in case they come back.
+    /// Apps the user removed from the device: not refreshed, but ready to be installed again.
     #[serde(default)]
     pub removed: Vec<RefreshApp>,
     pub is_mac: bool, // m1 sideloading
@@ -19,6 +19,19 @@ pub struct RefreshDevice {
 impl RefreshDevice {
     pub fn is_empty(&self) -> bool {
         self.apps.is_empty() && self.removed.is_empty()
+    }
+
+    /// The apps on the device, then those that were removed from it.
+    pub fn all_apps(&self) -> impl Iterator<Item = &RefreshApp> {
+        self.apps.iter().chain(&self.removed)
+    }
+
+    pub fn app(&self, path: &Path) -> Option<&RefreshApp> {
+        self.all_apps().find(|app| app.path == path)
+    }
+
+    pub fn is_removed(&self, app: &RefreshApp) -> bool {
+        self.removed.iter().any(|removed| removed.path == app.path)
     }
 
     /// Email of the account that signs `app`.
