@@ -1295,12 +1295,21 @@ impl Ympactor {
                 {
                     return Task::none();
                 }
-                if self.install_running() {
-                    return Task::done(Message::ShowBanner(components::Banner::info(
-                        t!("install_busy").to_string(),
-                    )));
-                }
                 self.discard_finished_queue();
+                if self.install_running() {
+                    let is_new = self.queue.is_none();
+                    let device = self.selected_device.as_ref();
+                    self.queue.get_or_insert_with(|| {
+                        queue::QueueScreen::new(Vec::new(), Vec::new(), device)
+                    });
+                    let add = Task::done(Message::QueueScreen(queue::Message::FilesPicked(files)));
+                    if !is_new {
+                        return add;
+                    }
+                    return add.chain(Task::done(Message::ShowBanner(components::Banner::info(
+                        t!("queue_waits").to_string(),
+                    ))));
+                }
                 // A new main screen would lose the files that are already loading.
                 if !matches!(self.current_screen, YmpactorScreen::Main(_)) {
                     self.navigate_to_screen(YmpactorScreenType::Main);
@@ -1314,11 +1323,11 @@ impl Ympactor {
                 if matches!(self.current_screen, YmpactorScreen::Onboarding(_)) {
                     return Task::none();
                 }
-                if self.install_running() {
+                self.discard_finished_queue();
+                if self.install_running() && self.queue.is_none() {
                     self.navigate_to_screen(YmpactorScreenType::Main);
                     return Task::none();
                 }
-                self.discard_finished_queue();
                 if self.queue.is_some() {
                     self.navigate_to_screen(YmpactorScreenType::Main);
                     return Task::done(Message::QueueScreen(queue::Message::AddFiles));
@@ -1335,7 +1344,7 @@ impl Ympactor {
                     if let general::Message::NavigateToInstaller(package) = msg {
                         self.open_installer(package);
                     } else if let general::Message::NavigateToQueue(packages, errors) = msg {
-                        self.open_queue(packages, errors);
+                        return self.open_queue(packages, errors);
                     } else if let general::Message::OpenSources = msg {
                         let urls = Self::init_account_store_sync().sources().to_vec();
                         let (screen, task) = sources::SourcesScreen::new(&urls);
@@ -1371,6 +1380,13 @@ impl Ympactor {
                 }
             }
             Message::QueueScreen(msg) => {
+                let msg = match msg {
+                    queue::Message::PackagesLoaded(packages, errors) if self.queue.is_some() => {
+                        let items = packages.into_iter().map(Self::package_screen).collect();
+                        return self.add_to_queue(items, errors);
+                    }
+                    msg => msg,
+                };
                 let Some(queue) = self.queue.as_mut() else {
                     if let queue::Message::PackagesLoaded(packages, _) = msg {
                         packages.into_iter().for_each(|p| p.remove_package_stage());
@@ -1378,11 +1394,6 @@ impl Ympactor {
                     return Task::none();
                 };
                 match msg {
-                    queue::Message::PackagesLoaded(packages, errors) => {
-                        let items = packages.into_iter().map(Self::package_screen).collect();
-                        queue.add_items(items, errors);
-                        Task::none()
-                    }
                     queue::Message::Edit(index) => {
                         if let Some(mut item) = queue.take_for_editing(index) {
                             item.in_queue = true;
@@ -1408,7 +1419,10 @@ impl Ympactor {
                         Task::none()
                     }
                     queue::Message::Finished => {
-                        let _ = queue.update(msg);
+                        let task = queue.update(msg);
+                        if queue.is_running() {
+                            return task.map(Message::QueueScreen);
+                        }
                         let (done, total) = queue.summary();
                         let text = t!("queue_finished", done = done, total = total).to_string();
                         let banner = if done == total {
@@ -1745,19 +1759,15 @@ impl Ympactor {
                             Task::none()
                         }
                         package::Message::InstallOnSeveral => {
-                            if self.install_running() {
-                                return Task::done(Message::ShowBanner(components::Banner::info(
-                                    t!("install_busy").to_string(),
-                                )));
-                            }
                             let screen = std::mem::replace(
                                 &mut self.current_screen,
                                 YmpactorScreen::Queue,
                             );
-                            if let YmpactorScreen::Installer(item) = screen {
-                                self.add_to_queue(vec![item], Vec::new());
-                            }
-                            Task::none()
+                            let YmpactorScreen::Installer(item) = screen else {
+                                return Task::none();
+                            };
+                            self.discard_finished_queue();
+                            self.add_to_queue(vec![item], Vec::new())
                         }
                         package::Message::Back => Task::done(Message::PreviousScreen),
                         package::Message::RequestInstallation => {
@@ -2420,7 +2430,6 @@ impl Ympactor {
                     .view(
                         device.is_some(),
                         device.map(|d| d.name.clone()),
-                        self.connected_devices().len() > 1,
                     )
                     .map(Message::InstallerScreen)
             }
@@ -2832,24 +2841,31 @@ impl Ympactor {
             .collect()
     }
 
-    fn open_queue(&mut self, packages: Vec<plume_utils::Package>, errors: Vec<String>) {
-        let items = packages.into_iter().map(Self::package_screen).collect();
-        self.add_to_queue(items, errors);
+    fn open_queue(
+        &mut self,
+        packages: Vec<plume_utils::Package>,
+        errors: Vec<String>,
+    ) -> Task<Message> {
         self.current_screen = YmpactorScreen::Queue;
+        let items = packages.into_iter().map(Self::package_screen).collect();
+        self.add_to_queue(items, errors)
     }
 
-    fn add_to_queue(&mut self, items: Vec<package::PackageScreen>, errors: Vec<String>) {
-        match &mut self.queue {
-            Some(queue) if !queue.has_started() => queue.add_items(items, errors),
-            _ => {
-                let device = self.selected_device.as_ref();
-                let queue = queue::QueueScreen::new(items, errors, device);
-                let finished = self.queue.replace(queue);
-                for item in finished.into_iter().flat_map(|q| q.into_items()) {
-                    Self::cleanup_package_stage(&item);
-                }
-            }
-        }
+    fn add_to_queue(
+        &mut self,
+        items: Vec<package::PackageScreen>,
+        errors: Vec<String>,
+    ) -> Task<Message> {
+        let devices = self.connected_devices();
+        let account = self
+            .account_store
+            .as_ref()
+            .and_then(|s| s.selected_account());
+        let device = self.selected_device.as_ref();
+        self.queue
+            .get_or_insert_with(|| queue::QueueScreen::new(Vec::new(), Vec::new(), device))
+            .add_items(items, errors, &devices, account)
+            .map(Message::QueueScreen)
     }
 
     /// Makes room for a new install; a finished queue would otherwise stay on screen.
