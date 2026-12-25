@@ -22,14 +22,18 @@ Ympactor is a fork of [Impactor](https://github.com/claration/Impactor) by [clar
 
 **Installing**
 - Install from AltStore-style sources or a direct link.
+- Pick a file you used recently from the Install page.
 - Queue several apps, for several devices.
 - Keep using the app during an install, and see its real progress and speed.
 - Reuse the options you chose last time when you install a new version of an app.
 - Remove an app's extensions or its URL schemes.
+- Sign with your own certificate instead of your Apple ID, or save your changes to an `.ipa` without signing it.
 
 **Keeping apps alive**
 - My Apps shows how long each app has left, and refreshes, pauses, reinstalls or forgets it.
 - Failed refreshes are tried again later, and you get a warning if an app is about to expire while its device is away.
+- Choose how many days before they expire apps are refreshed.
+- Refresh and install over a VPN such as Tailscale while your phone is on another Wi-Fi network (iOS 17.4 or later). Installing a whole app this way is slow.
 - Phones are found on Wi-Fi within seconds and kept awake while an app is sent.
 
 **Your Apple account**
