@@ -135,6 +135,14 @@ pub struct RefreshDaemon {
     expiry_warnings: Mutex<HashMap<(String, PathBuf), DateTime<Utc>>>,
 }
 
+fn notify(body: &str) {
+    notify_rust::Notification::new()
+        .summary(crate::APP_NAME)
+        .body(body)
+        .show()
+        .ok();
+}
+
 impl RefreshDaemon {
     pub fn new() -> Self {
         Self {
@@ -161,15 +169,17 @@ impl RefreshDaemon {
                 .build()
                 .unwrap();
 
+            let mut is_failing = false;
             loop {
-                if let Err(e) = rt.block_on(self.tick()) {
+                let result = rt.block_on(self.tick());
+                if let Err(e) = &result {
                     log::error!("Refresh daemon error: {}", e);
-                    notify_rust::Notification::new()
-                        .summary("Ympactor")
-                        .body(&format!("Failed to refresh: {}", e))
-                        .show()
-                        .ok();
+                    // Not again every few seconds, until it works.
+                    if !is_failing {
+                        notify(&t!("notify_refresh_stopped", error = e));
+                    }
                 }
+                is_failing = result.is_err();
 
                 thread::sleep(self.tick_interval);
             }
@@ -396,15 +406,11 @@ impl RefreshDaemon {
                 continue;
             }
             warnings.insert(key, now);
-            notify_rust::Notification::new()
-                .summary("Ympactor")
-                .body(&format!(
-                    "Connect {} to refresh {} before it expires",
-                    refresh_device.name,
-                    app.name.as_deref().unwrap_or("your app")
-                ))
-                .show()
-                .ok();
+            notify(&t!(
+                "notify_expiring",
+                app = app.display_name(),
+                device = refresh_device.name.clone()
+            ));
         }
     }
 
@@ -443,16 +449,12 @@ impl RefreshDaemon {
         }
         // Only the first failure of a streak notifies, unless the user is waiting for it.
         if failure_count == 1 || is_manual {
-            notify_rust::Notification::new()
-                .summary("Ympactor")
-                .body(&t!(
-                    "notify_refresh_failed",
-                    app = app.display_name(),
-                    device = refresh_device.name.clone(),
-                    error = error
-                ))
-                .show()
-                .ok();
+            notify(&t!(
+                "notify_refresh_failed",
+                app = app.display_name(),
+                device = refresh_device.name.clone(),
+                error = error
+            ));
         }
     }
 
@@ -506,19 +508,6 @@ impl RefreshDaemon {
 
         log::info!("Starting refresh for app at {:?}", app.path);
         let _awake = device.keep_awake().await;
-
-        if app.failure_count == 0 {
-            // Quiet on retries: a failing app should not spam notifications.
-            notify_rust::Notification::new()
-                .summary("Ympactor")
-                .body(&format!(
-                    "Started refreshing {} for {}",
-                    app.name.as_deref().unwrap_or("???"),
-                    refresh_device.name
-                ))
-                .show()
-                .ok();
-        }
 
         let udid = refresh_device.udid.as_str();
         report(udid, &app.path, InstallStep::VerifyAccount, 10);
@@ -595,16 +584,6 @@ impl RefreshDaemon {
             .await?;
 
         log::info!("Successfully refreshed app at {:?}", app.path);
-
-        notify_rust::Notification::new()
-            .summary("Ympactor")
-            .body(&format!(
-                "Successfully refreshed {} for {}",
-                app.name.as_deref().unwrap_or("???"),
-                refresh_device.name
-            ))
-            .show()
-            .ok();
 
         Ok(())
     }
@@ -853,15 +832,11 @@ fn set_installed(
         .map_err(|e| format!("Failed to update account store: {}", e))?;
     log::info!("{} is installed: {is_installed}", app.display_name());
     if !is_installed {
-        notify_rust::Notification::new()
-            .summary("Ympactor")
-            .body(&t!(
-                "notify_app_removed",
-                app = app.display_name(),
-                device = device.name.clone()
-            ))
-            .show()
-            .ok();
+        notify(&t!(
+            "notify_app_removed",
+            app = app.display_name(),
+            device = device.name.clone()
+        ));
     }
     Ok(())
 }
