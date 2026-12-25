@@ -61,13 +61,19 @@ pub enum SelectionKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct SigningChoice(SignerMode);
+struct SigningChoice {
+    mode: SignerMode,
+    install_mode: SignerInstallMode,
+}
 
 impl std::fmt::Display for SigningChoice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let label = match self.0 {
+        let label = match self.mode {
             SignerMode::Pem => t!("options_signing_pem"),
             SignerMode::Adhoc => t!("options_signing_adhoc"),
+            SignerMode::None if self.install_mode == SignerInstallMode::Export => {
+                t!("options_signing_unsigned")
+            }
             SignerMode::None => t!("options_signing_none"),
         };
         write!(f, "{label}")
@@ -685,23 +691,26 @@ impl PackageScreen {
         let signing_helper = match self.options.mode {
             SignerMode::Pem => t!("options_helper_signing_pem"),
             SignerMode::Adhoc => t!("options_helper_signing_adhoc"),
+            SignerMode::None if self.options.install_mode == SignerInstallMode::Export => {
+                t!("options_helper_signing_unsigned")
+            }
             SignerMode::None => t!("options_helper_signing_none"),
         }
         .to_string();
+        let signing_choice = |mode| SigningChoice {
+            mode,
+            install_mode: self.options.install_mode,
+        };
         let signing_field = components::field(
             t!("options_signing").to_string(),
             Some(signing_helper),
             container(
                 pick_list(
-                    Some(SigningChoice(self.options.mode)),
-                    &[
-                        SigningChoice(SignerMode::Pem),
-                        SigningChoice(SignerMode::Adhoc),
-                        SigningChoice(SignerMode::None),
-                    ][..],
+                    Some(signing_choice(self.options.mode)),
+                    [SignerMode::Pem, SignerMode::Adhoc, SignerMode::None].map(signing_choice),
                     ToString::to_string,
                 )
-                .on_select(|choice| Message::UpdateSignerMode(choice.0))
+                .on_select(|choice| Message::UpdateSignerMode(choice.mode))
                 .style(appearance::s_pick_list)
                 .placeholder(t!("options_signing_desc")),
             )

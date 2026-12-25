@@ -58,6 +58,12 @@ impl Default for SignerOptions {
 }
 
 impl SignerOptions {
+    /// Without signing, an installed app must stay as it is: a change breaks its signature.
+    /// An export gets the changes, to be signed later.
+    pub fn keeps_app(&self) -> bool {
+        self.mode == SignerMode::None && self.install_mode == SignerInstallMode::Install
+    }
+
     pub fn new_for_app(app: SignerApp) -> Self {
         let mut settings = Self {
             app,

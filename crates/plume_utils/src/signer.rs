@@ -31,7 +31,7 @@ impl Signer {
         bundle: &Bundle,
         team_id: &Option<String>,
     ) -> Result<(), Error> {
-        if self.options.mode == SignerMode::None {
+        if self.options.keeps_app() {
             return Ok(());
         }
 
@@ -526,6 +526,7 @@ fn free_identifier(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::SignerInstallMode;
 
     #[test]
     fn only_an_extension_whose_identifier_is_taken_gets_another() {
@@ -580,6 +581,42 @@ mod tests {
             assert_eq!(has_url_types(), !remove);
         }
         assert_eq!(bundle.get_bundle_name().as_deref(), Some("Test"));
+
+        std::fs::remove_dir_all(app).unwrap();
+    }
+
+    #[test]
+    fn an_app_that_is_not_signed_changes_only_when_exported() {
+        let app = std::env::temp_dir().join(format!("plume_unsigned_{}.app", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&app).unwrap();
+        let mut plist = plist::Dictionary::new();
+        plist.insert("CFBundleName".into(), "Test".into());
+        Value::Dictionary(plist)
+            .to_file_xml(app.join("Info.plist"))
+            .unwrap();
+        let bundle = Bundle::new(&app).unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+
+        for (install_mode, name) in [
+            (SignerInstallMode::Install, "Test"),
+            (SignerInstallMode::Export, "Changed"),
+        ] {
+            let options = SignerOptions {
+                mode: SignerMode::None,
+                install_mode,
+                custom_name: Some("Changed".into()),
+                ..Default::default()
+            };
+            let mut signer = Signer::new(None, options);
+            runtime
+                .block_on(async {
+                    signer.modify_bundle(&bundle, &None).await?;
+                    signer.sign_bundle(&bundle).await
+                })
+                .unwrap();
+            assert_eq!(bundle.get_bundle_name().as_deref(), Some(name));
+            assert!(!app.join("_CodeSignature").exists());
+        }
 
         std::fs::remove_dir_all(app).unwrap();
     }

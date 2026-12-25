@@ -582,14 +582,16 @@ pub(crate) async fn run_installation(
             options = signer.options.clone();
             package_file = bundle;
         }
-        (SignerMode::Adhoc, None) => {
+        (SignerMode::Adhoc | SignerMode::None, None) => {
             send_step(InstallStep::Extract, 50);
 
             let mut signer = Signer::new(None, options.clone());
 
             let bundle = package.get_package_bundle().map_err(|e| e.to_string())?;
 
-            send_step(InstallStep::Sign, 70);
+            if options.mode == SignerMode::Adhoc {
+                send_step(InstallStep::Sign, 70);
+            }
 
             signer
                 .modify_bundle(&bundle, &None)
@@ -601,13 +603,6 @@ pub(crate) async fn run_installation(
                 .map_err(|e| e.to_string())?;
 
             options = signer.options.clone();
-            package_file = bundle;
-        }
-        _ => {
-            send_step(InstallStep::Extract, 50);
-
-            let bundle = package.get_package_bundle().map_err(|e| e.to_string())?;
-
             package_file = bundle;
         }
     }
