@@ -12,6 +12,32 @@ body:
     validations:
       required: true
 
+  - type: input
+    id: version
+    attributes:
+      label: Ympactor version
+      description: Settings › About shows it.
+      placeholder: 1.5.0
+    validations:
+      required: true
+
+  - type: input
+    id: computer
+    attributes:
+      label: Computer
+      placeholder: macOS 26.1, Windows 11 or Ubuntu 24.04
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: Device
+      description: If the problem involves one.
+      placeholder: iPhone 15, iOS 18.5
+    validations:
+      required: false
+
   - type: checkboxes
     id: agreement
     attributes:
@@ -30,6 +56,6 @@ body:
         - label: Using paid developer account
           required: false
         - label: I will send an ipa of the app I'm having trouble installing if any
-          required: true
+          required: false
         - label: I'm willing to provide crash logs or debugging information if needed
-          required: true
+          required: false
