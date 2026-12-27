@@ -427,6 +427,11 @@ fn screens() {
     shot(&app, "login-code");
     app.login_sheet = Some(login_form(false, Some("HTTP 503")));
     shot(&app, "login-error");
+    let account = json!({"email": "sam@example.com", "first_name": "Sam", "adsid": "x",
+        "xcode_gs_token": "", "is_session_replaced": true});
+    let account = serde_json::from_value(account).unwrap();
+    app.login_sheet = Some(login::LoginForm::for_account(Some(&account)));
+    shot(&app, "login-again");
     app.login_sheet = None;
 
     let mut onboarding = onboarding::OnboardingScreen::new();

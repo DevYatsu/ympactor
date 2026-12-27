@@ -331,6 +331,14 @@ impl Ympactor {
         crate::macos_app::set_main_window_visible(true);
         crate::macos_app::reset_activation_state();
 
+        let login_sheet = store
+            .account_to_sign_in_again()
+            .map(|account| login::LoginForm::for_account(Some(account)));
+        if login_sheet.is_some() && main_window.is_none() {
+            // Nobody sees the sheet before the window opens, and the refreshes fail until then.
+            std::thread::spawn(|| crate::refresh::notify(&t!("login_session_replaced")));
+        }
+
         let current_screen = if needs_onboarding {
             YmpactorScreen::Onboarding(onboarding::OnboardingScreen::new())
         } else if store.refreshes().values().any(|device| !device.is_empty()) {
@@ -362,7 +370,7 @@ impl Ympactor {
                 tray: Some(tray),
                 main_window,
                 account_store: Some(store),
-                login_sheet: None,
+                login_sheet,
                 banner: None,
                 banner_generation: 0,
                 pending_installation: false,
@@ -412,7 +420,11 @@ impl Ympactor {
             self.current_screen = YmpactorScreen::Installer(installer);
             self.pending_installation = true;
         }
-        self.login_sheet = Some(login::LoginForm::new());
+        let account = self
+            .account_store
+            .as_ref()
+            .and_then(AccountStore::account_to_sign_in_again);
+        self.login_sheet = Some(login::LoginForm::for_account(account));
     }
 
     fn init_account_store_sync() -> AccountStore {
@@ -1810,11 +1822,13 @@ impl Ympactor {
                             }
 
                             use plume_utils::SignerMode;
+                            let account = Self::installer_account(&self.account_store, screen);
                             if matches!(screen.options.mode, SignerMode::Pem)
-                                && Self::installer_account(&self.account_store, screen).is_none()
+                                && account.is_none_or(|a| a.is_session_replaced())
                                 {
                                     self.pending_installation = true;
-                                    self.login_sheet = Some(login::LoginForm::new());
+                                    self.login_sheet =
+                                        Some(login::LoginForm::for_account(account));
                                     if self.main_window.is_none() {
                                         return Task::done(Message::ShowWindow);
                                     }
@@ -3015,9 +3029,9 @@ impl Ympactor {
             .items()
             .iter()
             .any(|item| item.options.mode == plume_utils::SignerMode::Pem);
-        if needs_account && account.is_none() {
+        if needs_account && account.as_ref().is_none_or(|a| a.is_session_replaced()) {
             self.pending_installation = true;
-            self.login_sheet = Some(login::LoginForm::new());
+            self.login_sheet = Some(login::LoginForm::for_account(account.as_ref()));
             return Task::none();
         }
 
@@ -3155,6 +3169,22 @@ mod tests {
             app.pending_start(),
             Message::QueueScreen(queue::Message::Start)
         ));
+    }
+
+    #[test]
+    fn a_queue_whose_session_was_replaced_asks_to_sign_in_before_it_starts() {
+        let mut app = render::app();
+        let account = serde_json::json!({"email": "sam@example.com", "first_name": "", "adsid": "",
+            "xcode_gs_token": "", "is_session_replaced": true});
+        let store = serde_json::json!({"selected_account": "sam@example.com",
+            "accounts": {"sam@example.com": account}});
+        app.account_store = Some(serde_json::from_value(store).unwrap());
+        let item = package::PackageScreen::new(None, SignerOptions::default());
+        app.queue = Some(queue::QueueScreen::new(vec![item], Vec::new(), None));
+        app.current_screen = YmpactorScreen::Queue;
+
+        let _ = app.start_queue();
+        assert!(app.login_sheet.is_some() && app.pending_installation);
     }
 
     #[test]

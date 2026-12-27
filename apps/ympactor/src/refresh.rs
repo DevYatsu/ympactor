@@ -135,7 +135,7 @@ pub struct RefreshDaemon {
     expiry_warnings: Mutex<HashMap<(String, PathBuf), DateTime<Utc>>>,
 }
 
-fn notify(body: &str) {
+pub(crate) fn notify(body: &str) {
     notify_rust::Notification::new()
         .summary(crate::APP_NAME)
         .body(body)
@@ -518,7 +518,7 @@ impl RefreshDaemon {
 
         let session = DeveloperSession::new(
             account.adsid().clone(),
-            account.xcode_gs_token().map_err(|e| e.to_string())?,
+            crate::subscriptions::session_token(account)?,
             plume_store::anisette_configuration(),
         )
         .await
