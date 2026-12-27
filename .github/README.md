@@ -58,7 +58,7 @@ Download the file for your system from the [releases page](https://github.com/De
 
 | System | File | Good to know |
 |--------|------|--------------|
-| macOS | `.dmg` | If macOS blocks the app, choose **Open Anyway** in System Settings › Privacy & Security. |
+| macOS | `arm64.dmg` for Apple silicon, `x86_64.dmg` for Intel | If macOS blocks the app, choose **Open Anyway** in System Settings › Privacy & Security. |
 | Windows | `-setup.exe` | Needs [iTunes](https://support.apple.com/en-us/106372) for Apple's device drivers. |
 | Linux | `.AppImage` | Needs `usbmuxd`, which most distributions include. If your phone isn't found, plug it in, then restart Ympactor. |
 

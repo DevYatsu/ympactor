@@ -122,6 +122,13 @@ jobs:
 
   build-macos:
     runs-on: macos-latest
+    strategy:
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            arch: arm64
+          - target: x86_64-apple-darwin
+            arch: x86_64
     env:
       # Made by package/macos/make-certificate.sh, or by Apple. Without it the app is ad-hoc
       # signed: macOS then takes each version for another app, and asks again for the keychain.
@@ -131,14 +138,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin
+          targets: ${{ matrix.target }}
 
-      - name: Build binaries (ARM)
+      - name: Build binaries
         run: |
-          cargo build --bins --workspace --release --target aarch64-apple-darwin
+          cargo build --bins --workspace --release --target ${{ matrix.target }}
           mkdir -p dist
-          cp "target/aarch64-apple-darwin/release/ympactor" "dist/ympactor-macos-arm64"
-          cp "target/aarch64-apple-darwin/release/plumesign" "dist/plumesign-macos-arm64"
+          cp "target/${{ matrix.target }}/release/ympactor" "dist/ympactor-macos-${{ matrix.arch }}"
+          cp "target/${{ matrix.target }}/release/plumesign" "dist/plumesign-macos-${{ matrix.arch }}"
 
       - name: Setup Certificates
         if: env.HAS_CERTIFICATE == 'true'
@@ -158,7 +165,7 @@ jobs:
       - name: Create App Bundle
         run: |
           cp -R package/macos/Ympactor.app dist/Ympactor.app
-          cp dist/ympactor-macos-arm64 dist/Ympactor.app/Contents/MacOS/Ympactor
+          cp dist/ympactor-macos-${{ matrix.arch }} dist/Ympactor.app/Contents/MacOS/Ympactor
           chmod +x dist/Ympactor.app/Contents/MacOS/Ympactor
           strip dist/Ympactor.app/Contents/MacOS/Ympactor
           VERSION=$(awk '/\[workspace.package\]/,/^$/' Cargo.toml | sed -nE 's/version *= *"([^"]*)".*/\1/p')
@@ -186,21 +193,21 @@ jobs:
             --icon ${{ env.BUNDLE_NAME }}.app 180 205 \
             --hide-extension "${{ env.BUNDLE_NAME }}.app" \
             --app-drop-link 480 205 \
-            dist/${{ env.BUNDLE_NAME }}-macos-arm64.dmg dist/dmg
+            dist/${{ env.BUNDLE_NAME }}-macos-${{ matrix.arch }}.dmg dist/dmg
 
       - name: Notarize DMG
         if: env.HAS_NOTARY_LOGIN == 'true'
         run: |
-          xcrun notarytool submit dist/${{ env.BUNDLE_NAME }}-macos-arm64.dmg --apple-id "${{ secrets.APPLE_ID_EMAIL }}" --password "${{ secrets.APPLE_ID_PASSWORD }}" --team-id "${{ secrets.APPLE_ID_TEAM }}" --wait
-          xcrun stapler staple dist/${{ env.BUNDLE_NAME }}-macos-arm64.dmg
+          xcrun notarytool submit dist/${{ env.BUNDLE_NAME }}-macos-${{ matrix.arch }}.dmg --apple-id "${{ secrets.APPLE_ID_EMAIL }}" --password "${{ secrets.APPLE_ID_PASSWORD }}" --team-id "${{ secrets.APPLE_ID_TEAM }}" --wait
+          xcrun stapler staple dist/${{ env.BUNDLE_NAME }}-macos-${{ matrix.arch }}.dmg
 
       - name: Upload macOS Artifacts
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: ${{ env.BINARY_NAME }}-macos-arm64
+          name: ${{ env.BINARY_NAME }}-macos-${{ matrix.arch }}
           path: |
-            dist/${{ env.BUNDLE_NAME }}-macos-arm64.dmg
-            dist/plumesign-macos-arm64
+            dist/${{ env.BUNDLE_NAME }}-macos-${{ matrix.arch }}.dmg
+            dist/plumesign-macos-${{ matrix.arch }}
 
   release:
     runs-on: ubuntu-24.04
@@ -247,10 +254,16 @@ jobs:
           name: ${{ env.BINARY_NAME }}-windows-installer-arm64
           path: prepare/
 
-      - name: Download macOS Artifact
+      - name: Download macOS arm64 Artifact
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # 8.0.1
         with:
           name: ${{ env.BINARY_NAME }}-macos-arm64
+          path: prepare/
+
+      - name: Download macOS x86_64 Artifact
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # 8.0.1
+        with:
+          name: ${{ env.BINARY_NAME }}-macos-x86_64
           path: prepare/
 
       - name: Prepare Uploads
