@@ -14,6 +14,9 @@ pub struct GsaAccount {
     token_id: Option<String>,
     #[serde(default)]
     team_id: String,
+    /// The device identity that the session was opened with is gone. Signing in clears it.
+    #[serde(default)]
+    pub(crate) is_session_replaced: bool,
 }
 
 impl GsaAccount {
@@ -31,6 +34,7 @@ impl GsaAccount {
             xcode_gs_token,
             token_id: None,
             team_id,
+            is_session_replaced: false,
         }
     }
     pub fn email(&self) -> &String {
@@ -42,12 +46,18 @@ impl GsaAccount {
     pub fn adsid(&self) -> &String {
         &self.adsid
     }
+    pub fn is_session_replaced(&self) -> bool {
+        self.is_session_replaced
+    }
     /// Reads the session token, which can show a keychain prompt.
     pub fn xcode_gs_token(&self) -> Result<String, Error> {
         self.token_from(secrets::vault())
     }
 
     pub(crate) fn token_from(&self, vault: Option<&dyn Vault>) -> Result<String, Error> {
+        if self.is_session_replaced {
+            return Err(Error::SessionReplaced(self.email.clone()));
+        }
         let Some(id) = &self.token_id else {
             return Ok(self.xcode_gs_token.clone());
         };

@@ -28,6 +28,8 @@ pub enum Error {
     Keychain(String),
     #[error("The saved session of {0} is missing. Sign in again")]
     SessionMissing(String),
+    #[error("Sign in to {0} again: Apple changed what it requires, so the device identity was renewed, which ended the session")]
+    SessionReplaced(String),
     #[error("Certificate error: {0}")]
     Certificate(String),
     #[error("The certificate can't be opened with this password")]

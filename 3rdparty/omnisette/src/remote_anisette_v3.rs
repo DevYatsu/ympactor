@@ -202,14 +202,16 @@ impl AnisetteState {
     /// The saved identity, or a new one if there is none that Apple still accepts. The file is
     /// only replaced once the new one is provisioned.
     fn load(path: &Path) -> AnisetteState {
-        let Ok(state) = plist::from_file::<_, AnisetteState>(path) else {
-            return AnisetteState::default();
-        };
-        if state.version < STATE_VERSION {
+        if AnisetteState::is_outdated(path) {
             warn!("Replacing the Anisette identity, which Apple no longer accepts");
             return AnisetteState::default();
         }
-        state
+        plist::from_file(path).unwrap_or_default()
+    }
+
+    /// Whether an identity is saved that Apple no longer accepts.
+    pub(crate) fn is_outdated(path: &Path) -> bool {
+        plist::from_file::<_, AnisetteState>(path).is_ok_and(|state| state.version < STATE_VERSION)
     }
 
     fn adi_pb_for(&self, url: &str) -> Option<&[u8]> {
@@ -824,12 +826,15 @@ mod tests {
 
         plist::to_file_xml(&path, &state).unwrap();
         let kept = AnisetteState::load(&path);
+        assert!(!AnisetteState::is_outdated(&path));
 
         let mut old = plist::Value::from_file(&path).unwrap();
         old.as_dictionary_mut().unwrap().remove("version").unwrap();
         old.to_file_xml(&path).unwrap();
         let replaced = AnisetteState::load(&path);
+        assert!(AnisetteState::is_outdated(&path));
         fs::remove_file(&path).unwrap();
+        assert!(!AnisetteState::is_outdated(&path));
 
         assert_eq!(kept.adi_pb_for("https://a"), Some(&[1][..]));
         assert_eq!(kept.keychain_identifier, state.keychain_identifier);

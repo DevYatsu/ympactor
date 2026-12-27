@@ -48,6 +48,16 @@ pub fn anisette_configuration() -> AnisetteConfiguration {
     }
 }
 
+/// Ends the sessions of an identity that is about to be replaced, so that the user is told why
+/// they have to sign in again. Must run before anything asks for Anisette data.
+pub fn end_replaced_sessions() -> Result<(), Error> {
+    if !anisette_configuration().replaces_identity() {
+        return Ok(());
+    }
+    let path = data_folder().join("accounts.json");
+    AccountStore::load_sync(&Some(path))?.mark_sessions_replaced_sync()
+}
+
 /// Copies what must outlive the change of folder. That includes the Anisette data: Apple ties a
 /// session to it, so without it every account would have to sign in again.
 fn import(old: &Path, folder: &Path) -> Result<(), Error> {
