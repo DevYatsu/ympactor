@@ -4,15 +4,13 @@ use aes_gcm::aes::Aes256;
 use aes_gcm::{AeadInOut, Nonce};
 use hmac::digest::KeyInit;
 use hmac::{Hmac, Mac};
-use reqwest::header::{HeaderMap, HeaderValue};
 
 use crate::Error;
 use sha2::Sha256;
 
-use crate::auth::account::{check_error, field, parse_response};
+use crate::auth::account::{check_error, field, gsa_headers, parse_response};
 use crate::auth::{
     Account, AppToken, AuthTokenRequest, AuthTokenRequestBody, GSA_ENDPOINT, RequestHeader,
-    header_value,
 };
 
 impl Account {
@@ -28,20 +26,7 @@ impl Account {
 
         let checksum = Self::create_checksum(&sk.to_vec(), dsid, app_name);
 
-        let mut gsa_headers = HeaderMap::new();
-        gsa_headers.insert(
-            "Content-Type",
-            HeaderValue::from_str("text/x-xml-plist").unwrap(),
-        );
-        gsa_headers.insert("Accept", HeaderValue::from_str("*/*").unwrap());
-        gsa_headers.insert(
-            "User-Agent",
-            header_value(&valid_anisette.user_agent)?,
-        );
-        gsa_headers.insert(
-            "X-MMe-Client-Info",
-            header_value(&valid_anisette.get_header("x-mme-client-info")?)?,
-        );
+        let gsa_headers = gsa_headers(&valid_anisette)?;
 
         let header = RequestHeader {
             version: "1.0.1".to_string(),

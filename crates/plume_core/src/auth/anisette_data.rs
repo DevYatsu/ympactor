@@ -85,13 +85,22 @@ impl AnisetteData {
                 "X-Apple-App-Info".to_owned(),
                 "com.apple.gs.xcode.auth".to_owned(),
             );
-            headers.insert("X-Xcode-Version".to_owned(), "11.2 (11B41)".to_owned());
+            headers.insert(
+                "X-Apple-Client-App-Name".to_owned(),
+                "Xcode".to_owned(),
+            );
+            headers.insert(
+                "X-Apple-I-Client-Bundle-Id".to_owned(),
+                "com.apple.dt.Xcode".to_owned(),
+            );
+            headers.insert("X-Xcode-Version".to_owned(), "27.0 (27A5218g)".to_owned());
         }
 
         if cpd {
             headers.insert("bootstrap".to_owned(), "true".to_owned());
+            headers.insert("capp".to_owned(), "Xcode".to_owned());
             headers.insert("icscrec".to_owned(), "true".to_owned());
-            headers.insert("loc".to_owned(), "en_GB".to_owned());
+            headers.insert("loc".to_owned(), "en_US".to_owned());
             headers.insert("pbe".to_owned(), "false".to_owned());
             headers.insert("prkgen".to_owned(), "true".to_owned());
             headers.insert("svct".to_owned(), "iCloud".to_owned());
@@ -115,5 +124,48 @@ impl AnisetteData {
             .find(|(name, _)| name.eq_ignore_ascii_case(header))
             .map(|(_, value)| value)
             .ok_or(Error::DeveloperSessionRequestFailed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_anisette() -> AnisetteData {
+        let mut base_headers = HashMap::new();
+        base_headers.insert(
+            "X-Mme-Client-Info".to_owned(),
+            "<MacBookPro17,1> <Mac OS X;27.2.1;26B131> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
+                .to_owned(),
+        );
+        AnisetteData {
+            base_headers,
+            user_agent: DEFAULT_USER_AGENT.to_owned(),
+            generated_at: SystemTime::now(),
+            config: AnisetteConfiguration::new(),
+        }
+    }
+
+    #[test]
+    fn generate_headers_includes_xcode_cpd_and_app_info() {
+        let anisette = sample_anisette();
+
+        let cpd = anisette.generate_headers(true, false, false);
+        assert_eq!(cpd.get("capp").map(String::as_str), Some("Xcode"));
+        assert_eq!(cpd.get("loc").map(String::as_str), Some("en_US"));
+
+        let app = anisette.generate_headers(false, true, true);
+        assert_eq!(
+            app.get("X-Apple-Client-App-Name").map(String::as_str),
+            Some("Xcode")
+        );
+        assert_eq!(
+            app.get("X-Apple-I-Client-Bundle-Id").map(String::as_str),
+            Some("com.apple.dt.Xcode")
+        );
+        assert_eq!(
+            app.get("X-Xcode-Version").map(String::as_str),
+            Some("27.0 (27A5218g)")
+        );
     }
 }

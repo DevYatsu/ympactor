@@ -1,17 +1,16 @@
 use omnisette::AnisetteConfiguration;
 use plist::{Dictionary, Value};
-use reqwest::header::{HeaderMap, HeaderValue};
 use sha2::{Digest, Sha256};
 use srp::groups::G2048;
 
 use crate::Error;
 
-use crate::auth::account::{check_error, field, parse_response};
+use crate::auth::account::{check_error, field, gsa_headers, parse_response};
 use crate::auth::anisette_data::AnisetteData;
 use crate::auth::{
     Account, ChallengeRequest, ChallengeRequestBody, GSA_ENDPOINT, InitRequest, InitRequestBody,
     LoginState, RequestHeader, TrustedPhoneNumber, TwoFactorAction, TwoFactorMethod,
-    TwoFactorRequest, header_value,
+    TwoFactorRequest,
 };
 
 impl Account {
@@ -155,20 +154,7 @@ impl Account {
 
         let anisette = self.get_anisette().await?;
 
-        let mut gsa_headers = HeaderMap::new();
-        gsa_headers.insert(
-            "Content-Type",
-            HeaderValue::from_str("text/x-xml-plist").unwrap(),
-        );
-        gsa_headers.insert("Accept", HeaderValue::from_str("*/*").unwrap());
-        gsa_headers.insert(
-            "User-Agent",
-            header_value(&anisette.user_agent)?,
-        );
-        gsa_headers.insert(
-            "X-MMe-Client-Info",
-            header_value(&anisette.get_header("x-mme-client-info")?)?,
-        );
+        let gsa_headers = gsa_headers(&anisette)?;
 
         let header = RequestHeader {
             version: "1.0.1".to_string(),
@@ -198,22 +184,30 @@ impl Account {
             .await;
 
         let res = parse_response(res).await?;
+        let init_status = res.get("Status").and_then(|v| v.as_dictionary());
+        log::debug!(
+            "GSA init response: sp={:?}, i={:?}, has_s={}, has_B={}, ec={:?}, hsc={:?}",
+            res.get("sp").and_then(|v| v.as_string()),
+            res.get("i").and_then(|v| v.as_signed_integer()),
+            res.get("s").and_then(|v| v.as_data()).is_some(),
+            res.get("B").and_then(|v| v.as_data()).is_some(),
+            init_status
+                .and_then(|s| s.get("ec"))
+                .and_then(|v| v.as_signed_integer()),
+            init_status
+                .and_then(|s| s.get("hsc"))
+                .and_then(|v| v.as_signed_integer()),
+        );
         check_error(&res)?;
 
         let salt = field(&res, "s", |v| v.as_data())?;
         let b_pub = field(&res, "B", |v| v.as_data())?;
         let iters = field(&res, "i", |v| v.as_signed_integer())?;
+        let iters = u32::try_from(iters).map_err(|_| Error::Parse)?;
         let c = field(&res, "c", |v| v.as_string())?;
+        let protocol = field(&res, "sp", |v| v.as_string())?;
 
-        let hashed_password = Sha256::digest(password.as_bytes());
-
-        let mut password_buf = [0u8; 32];
-        pbkdf2::pbkdf2::<hmac::Hmac<Sha256>>(
-            &hashed_password,
-            salt,
-            iters as u32,
-            &mut password_buf,
-        )?;
+        let password_buf = derive_srp_password(protocol, password, salt, iters)?;
 
         let verifier = srp_client
             .process_reply(&a, username_for_spd.as_bytes(), &password_buf, salt, b_pub)
@@ -235,8 +229,6 @@ impl Account {
         let mut buffer = Vec::new();
         plist::to_writer_xml(&mut buffer, &challenge_packet)?;
 
-        gsa_headers.insert("Connection", HeaderValue::from_static("close"));
-
         let res = self
             .client
             .post(GSA_ENDPOINT)
@@ -246,6 +238,19 @@ impl Account {
             .await;
 
         let res = parse_response(res).await?;
+        let complete_status = res.get("Status").and_then(|v| v.as_dictionary());
+        log::debug!(
+            "GSA complete response: ec={:?}, hsc={:?}, au={:?}",
+            complete_status
+                .and_then(|s| s.get("ec"))
+                .and_then(|v| v.as_signed_integer()),
+            complete_status
+                .and_then(|s| s.get("hsc"))
+                .and_then(|v| v.as_signed_integer()),
+            complete_status
+                .and_then(|s| s.get("au"))
+                .and_then(|v| v.as_string()),
+        );
         check_error(&res)?;
 
         let m2 = field(&res, "M2", |v| v.as_data())?;
@@ -309,5 +314,65 @@ impl Account {
             *locked = locked.refresh().await?;
         }
         Ok(locked.clone())
+    }
+}
+
+fn derive_srp_password(
+    protocol: &str,
+    password: &str,
+    salt: &[u8],
+    iters: u32,
+) -> Result<[u8; 32], Error> {
+    let hashed_password = Sha256::digest(password.as_bytes());
+    let password_input = match protocol {
+        "s2k" => hashed_password.to_vec(),
+        "s2k_fo" => hex::encode(hashed_password).into_bytes(),
+        other => {
+            return Err(Error::AuthSrpWithMessage(
+                0,
+                format!("Unsupported SRP protocol: {other}"),
+            ));
+        }
+    };
+
+    let mut password_buf = [0u8; 32];
+    pbkdf2::pbkdf2::<hmac::Hmac<Sha256>>(&password_input, salt, iters, &mut password_buf)?;
+    Ok(password_buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn derive_srp_password_handles_s2k_and_s2k_fo() {
+        let salt = b"0123456789abcdef";
+        let iters = 100;
+        let password = "password";
+        let digest = Sha256::digest(password.as_bytes());
+
+        let mut expected_s2k = [0u8; 32];
+        pbkdf2::pbkdf2::<hmac::Hmac<Sha256>>(&digest, salt, iters, &mut expected_s2k).unwrap();
+        let actual_s2k = derive_srp_password("s2k", password, salt, iters).unwrap();
+        assert_eq!(actual_s2k, expected_s2k);
+
+        let hex_digest = hex::encode(digest);
+        let mut expected_s2k_fo = [0u8; 32];
+        pbkdf2::pbkdf2::<hmac::Hmac<Sha256>>(
+            hex_digest.as_bytes(),
+            salt,
+            iters,
+            &mut expected_s2k_fo,
+        )
+        .unwrap();
+        let actual_s2k_fo = derive_srp_password("s2k_fo", password, salt, iters).unwrap();
+        assert_eq!(actual_s2k_fo, expected_s2k_fo);
+        assert_ne!(actual_s2k_fo, actual_s2k);
+    }
+
+    #[test]
+    fn derive_srp_password_rejects_unknown_protocol() {
+        let err = derive_srp_password("unknown", "password", b"salt", 10).unwrap_err();
+        assert!(matches!(err, Error::AuthSrpWithMessage(0, _)));
     }
 }
