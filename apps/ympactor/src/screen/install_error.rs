@@ -26,7 +26,7 @@ pub(crate) fn fix(error: &str) -> Option<Fix> {
         return Some(Fix::OpenDeveloperSite);
     }
     match classify(error) {
-        InstallErrorKind::SessionExpired => Some(Fix::SignIn),
+        InstallErrorKind::SessionExpired | InstallErrorKind::SessionReplaced => Some(Fix::SignIn),
         InstallErrorKind::IdentityRejected => Some(Fix::ResetAnisette),
         _ => None,
     }
@@ -64,6 +64,8 @@ pub(crate) fn is_identity_rejected(error: &str) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InstallErrorKind {
     SessionExpired,
+    /// By Ympactor, with a new device identity.
+    SessionReplaced,
     IdentityRejected,
     DeviceLocked,
     DeviceDisconnected,
@@ -73,6 +75,11 @@ pub(crate) enum InstallErrorKind {
 }
 
 pub(crate) fn classify(error: &str) -> InstallErrorKind {
+    // Ours, so it is in the language of the app.
+    if error == t!("login_session_replaced") {
+        return InstallErrorKind::SessionReplaced;
+    }
+
     let lower = error.to_lowercase();
 
     let has = |needle: &str| lower.contains(needle);
@@ -131,6 +138,10 @@ pub(crate) fn title_and_hint(kind: InstallErrorKind) -> (String, String) {
             t!("install_error_kind_session_expired_title").to_string(),
             t!("install_error_kind_session_expired_hint").to_string(),
         ),
+        InstallErrorKind::SessionReplaced => (
+            t!("progress_sign_in_again").to_string(),
+            t!("login_session_replaced").to_string(),
+        ),
         InstallErrorKind::IdentityRejected => (
             t!("login_trouble_anisette_failed_title").to_string(),
             t!("confirm_reset_anisette_body").to_string(),
@@ -184,6 +195,13 @@ mod tests {
             classify("failed to authenticate"),
             InstallErrorKind::SessionExpired
         );
+    }
+
+    #[test]
+    fn a_replaced_session_says_why_and_offers_to_sign_in() {
+        let error = t!("login_session_replaced");
+        assert_eq!(classify(&error), InstallErrorKind::SessionReplaced);
+        assert_eq!(fix(&error), Some(Fix::SignIn));
     }
 
     #[test]
@@ -306,6 +324,7 @@ mod tests {
     fn title_and_hint_returns_non_empty_for_all_kinds() {
         let kinds = [
             InstallErrorKind::SessionExpired,
+            InstallErrorKind::SessionReplaced,
             InstallErrorKind::IdentityRejected,
             InstallErrorKind::DeviceLocked,
             InstallErrorKind::DeviceDisconnected,

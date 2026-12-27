@@ -83,7 +83,7 @@ impl AnisetteConfiguration {
         AnisetteConfiguration {
             anisette_url: DEFAULT_ANISETTE_URL.to_string(),
             configuration_path: PathBuf::new(),
-            macos_serial: "0".to_string(),
+            macos_serial: "C02000000000".to_string(),
         }
     }
 
@@ -108,6 +108,16 @@ impl AnisetteConfiguration {
     pub fn set_configuration_path(mut self, configuration_path: PathBuf) -> AnisetteConfiguration {
         self.configuration_path = configuration_path;
         self
+    }
+
+    /// Whether the saved identity is about to be replaced, which ends the sessions opened with it.
+    #[cfg(feature = "remote-anisette-v3")]
+    pub fn replaces_identity(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.anisette_url == local_anisette::LOCAL_ANISETTE {
+            return false;
+        }
+        remote_anisette_v3::AnisetteState::is_outdated(&self.configuration_path.join("state.plist"))
     }
 }
 

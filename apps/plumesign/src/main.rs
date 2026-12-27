@@ -11,6 +11,9 @@ async fn main() -> anyhow::Result<()> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let cli = Cli::parse();
     plume_core::secrets::enable();
+    if let Err(e) = plume_store::end_replaced_sessions() {
+        log::warn!("Failed to end the sessions of the old device identity: {e}");
+    }
 
     match cli.command {
         Commands::Sign(args) => commands::sign::execute(args).await?,

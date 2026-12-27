@@ -83,6 +83,9 @@ fn main() -> iced::Result {
     plume_core::secrets::enable();
     // Before anything else reads or writes the store.
     protect_accounts();
+    if let Err(e) = plume_store::end_replaced_sessions() {
+        log::warn!("Failed to end the sessions of the old device identity: {e}");
+    }
 
     let (_daemon_handle, connected_devices) = spawn_refresh_daemon();
     screen::set_refresh_daemon_devices(connected_devices);

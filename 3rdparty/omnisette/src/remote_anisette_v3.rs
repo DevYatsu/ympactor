@@ -4,7 +4,7 @@ use std::{
     collections::HashMap,
     fs,
     io::Cursor,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -38,6 +38,9 @@ const FALLBACK_LIMIT: Duration = Duration::from_secs(40);
 const MAX_NEW_IDENTITIES: usize = 3;
 /// Long enough for a sign-in or an install to keep the identity it started with.
 const STAND_IN_FOR: Duration = Duration::from_secs(10 * 60);
+/// Raise it when Apple refuses the identities made so far: they are then replaced, and every
+/// account has to sign in again. 1: Apple wants the headers of a current Xcode.
+const STATE_VERSION: u32 = 1;
 
 /// The server that took over from one that failed.
 #[derive(Clone)]
@@ -161,6 +164,9 @@ struct AnisetteClientInfo {
 
 #[derive(Serialize, Deserialize)]
 pub struct AnisetteState {
+    /// Missing, so 0, in the files written before it existed.
+    #[serde(default)]
+    version: u32,
     #[serde(
         serialize_with = "bin_serialize",
         deserialize_with = "bin_deserialize_16"
@@ -180,6 +186,7 @@ pub struct AnisetteState {
 impl Default for AnisetteState {
     fn default() -> Self {
         AnisetteState {
+            version: STATE_VERSION,
             keychain_identifier: rand::random::<[u8; 16]>(),
             adi_pb: None,
             adi_pb_by_server: HashMap::new(),
@@ -190,6 +197,21 @@ impl Default for AnisetteState {
 impl AnisetteState {
     pub fn new() -> AnisetteState {
         AnisetteState::default()
+    }
+
+    /// The saved identity, or a new one if there is none that Apple still accepts. The file is
+    /// only replaced once the new one is provisioned.
+    fn load(path: &Path) -> AnisetteState {
+        if AnisetteState::is_outdated(path) {
+            warn!("Replacing the Anisette identity, which Apple no longer accepts");
+            return AnisetteState::default();
+        }
+        plist::from_file(path).unwrap_or_default()
+    }
+
+    /// Whether an identity is saved that Apple no longer accepts.
+    pub(crate) fn is_outdated(path: &Path) -> bool {
+        plist::from_file::<_, AnisetteState>(path).is_ok_and(|state| state.version < STATE_VERSION)
     }
 
     fn adi_pb_for(&self, url: &str) -> Option<&[u8]> {
@@ -349,6 +371,13 @@ impl AnisetteClient {
             .header("X-Mme-Client-Info", client_info)
             .header("User-Agent", &self.client_info.user_agent)
             .header("Content-Type", "text/x-xml-plist")
+            .header("Accept", "text/x-xml-plist")
+            .header("X-Apple-Client-App-Name", "Xcode")
+            .header("X-Apple-I-Client-Bundle-Id", "com.apple.dt.Xcode")
+            .header("X-Xcode-Version", "27.0 (27A5218g)")
+            .header("X-Apple-App-Info", "com.apple.gs.xcode.auth")
+            .header("X-Apple-I-SRL-NO", "C02000000000")
+            .header("Connection", "close")
             .header("X-Apple-I-MD-LU", encode_hex(&state.md_lu()))
             .header("X-Mme-Device-Id", state.device_id())
             .header("X-Apple-I-Client-Time", dt.format("%+").to_string())
@@ -661,8 +690,7 @@ impl AnisetteHeadersProvider for RemoteAnisetteProviderV3 {
         _skip_provisioning: bool,
     ) -> Result<HashMap<String, String>, AnisetteError> {
         fs::create_dir_all(&self.configuration_path)?;
-        let mut state: AnisetteState =
-            plist::from_file(self.configuration_path.join("state.plist")).unwrap_or_default();
+        let mut state = AnisetteState::load(&self.configuration_path.join("state.plist"));
 
         let stand_in = STAND_IN.lock().unwrap().clone().filter(|stand_in| {
             stand_in.replaces == self.url && stand_in.since.elapsed() < STAND_IN_FOR
@@ -788,6 +816,31 @@ mod tests {
 
         assert_eq!(state.adi_pb_for("https://a"), Some(&[1][..]));
         assert_eq!(state.adi_pb_for("https://b"), Some(&[2][..]));
+    }
+
+    #[test]
+    fn an_identity_from_before_the_version_is_replaced_and_a_current_one_is_kept() {
+        let path = std::env::temp_dir().join(format!("anisette-state-{}", std::process::id()));
+        let mut state = AnisetteState::new();
+        state.remember("https://a", vec![1]);
+
+        plist::to_file_xml(&path, &state).unwrap();
+        let kept = AnisetteState::load(&path);
+        assert!(!AnisetteState::is_outdated(&path));
+
+        let mut old = plist::Value::from_file(&path).unwrap();
+        old.as_dictionary_mut().unwrap().remove("version").unwrap();
+        old.to_file_xml(&path).unwrap();
+        let replaced = AnisetteState::load(&path);
+        assert!(AnisetteState::is_outdated(&path));
+        fs::remove_file(&path).unwrap();
+        assert!(!AnisetteState::is_outdated(&path));
+
+        assert_eq!(kept.adi_pb_for("https://a"), Some(&[1][..]));
+        assert_eq!(kept.keychain_identifier, state.keychain_identifier);
+        assert_eq!(replaced.adi_pb_for("https://a"), None);
+        assert_ne!(replaced.keychain_identifier, state.keychain_identifier);
+        assert_eq!(replaced.version, STATE_VERSION);
     }
 
     #[test]

@@ -185,6 +185,25 @@ impl AccountStore {
         result
     }
 
+    /// Every account has to sign in again.
+    pub(crate) fn mark_sessions_replaced_sync(&mut self) -> Result<(), Error> {
+        if self.accounts.values().all(GsaAccount::is_session_replaced) {
+            return Ok(());
+        }
+        for account in self.accounts.values_mut() {
+            account.is_session_replaced = true;
+        }
+        self.save_sync()
+    }
+
+    /// An account that has to sign in again, the selected one first.
+    pub fn account_to_sign_in_again(&self) -> Option<&GsaAccount> {
+        self.selected_account()
+            .into_iter()
+            .chain(self.accounts.values())
+            .find(|account| account.is_session_replaced())
+    }
+
     pub async fn accounts_remove(&mut self, email: &str) -> Result<(), Error> {
         let old_token = self.accounts.remove(email).and_then(token_id);
         if self.selected_account.as_ref() == Some(&email.to_string()) {
@@ -595,6 +614,28 @@ mod tests {
             token.to_string(),
             String::new(),
         )
+    }
+
+    #[test]
+    fn a_replaced_session_is_refused_until_the_account_signs_in_again() {
+        let dir = TestDir::new("replaced");
+        let path = Some(dir.0.join("accounts.json"));
+        let mut store = AccountStore::load_sync(&path).unwrap();
+        store.accounts_add_sync(account("b@test")).unwrap();
+        store.accounts_add_sync(account_with_token("old")).unwrap();
+        assert!(store.account_to_sign_in_again().is_none());
+
+        store.mark_sessions_replaced_sync().unwrap();
+        let mut store = AccountStore::load_sync(&path).unwrap();
+        let replaced = store.account_to_sign_in_again().unwrap();
+        assert_eq!(replaced.email(), "a@test");
+        let error = replaced.token_from(None).unwrap_err();
+        assert!(matches!(error, Error::SessionReplaced(_)));
+
+        store.accounts_add_sync(account_with_token("new")).unwrap();
+        let signed_in = store.selected_account().unwrap();
+        assert_eq!(signed_in.token_from(None).unwrap(), "new");
+        assert_eq!(store.account_to_sign_in_again().unwrap().email(), "b@test");
     }
 
     #[test]

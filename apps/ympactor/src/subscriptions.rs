@@ -474,6 +474,14 @@ pub(crate) fn own_certificate_error(error: plume_core::Error) -> String {
     }
 }
 
+/// The error is in the language of the app when the user can do something about it.
+pub(crate) fn session_token(account: &plume_store::GsaAccount) -> Result<String, String> {
+    account.xcode_gs_token().map_err(|e| match e {
+        plume_core::Error::SessionReplaced(_) => t!("login_session_replaced").to_string(),
+        e => e.to_string(),
+    })
+}
+
 pub(crate) async fn run_installation(
     package: &plume_utils::Package,
     device: Option<&Device>,
@@ -530,7 +538,7 @@ pub(crate) async fn run_installation(
 
             let session = DeveloperSession::new(
                 account.adsid().clone(),
-                account.xcode_gs_token().map_err(|e| e.to_string())?,
+                session_token(account)?,
                 plume_store::anisette_configuration(),
             )
             .await
@@ -872,7 +880,7 @@ pub(crate) async fn export_certificate(
 
     let session = DeveloperSession::new(
         account.adsid().clone(),
-        account.xcode_gs_token().map_err(|e| e.to_string())?,
+        session_token(&account)?,
         plume_store::anisette_configuration(),
     )
     .await
@@ -934,7 +942,7 @@ pub(crate) async fn fetch_teams(
 
     let session = DeveloperSession::new(
         account.adsid().clone(),
-        account.xcode_gs_token().map_err(|e| e.to_string())?,
+        session_token(account)?,
         plume_store::anisette_configuration(),
     )
     .await

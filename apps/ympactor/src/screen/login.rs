@@ -53,6 +53,8 @@ pub struct LoginForm {
     trusted_phones: Vec<(u32, String)>,
     two_factor_tx: Option<std_mpsc::Sender<Result<TwoFactorAction, String>>>,
     show_password: bool,
+    /// Says why the user, who was signed in, has to do it again.
+    is_session_replaced: bool,
 }
 
 impl LoginForm {
@@ -72,7 +74,18 @@ impl LoginForm {
             trusted_phones: Vec::new(),
             two_factor_tx: None,
             show_password: false,
+            is_session_replaced: false,
         }
+    }
+
+    /// Explains itself if the session of `account` was replaced.
+    pub fn for_account(account: Option<&GsaAccount>) -> Self {
+        let mut form = Self::new();
+        if let Some(account) = account.filter(|account| account.is_session_replaced()) {
+            form.email = account.email().clone();
+            form.is_session_replaced = true;
+        }
+        form
     }
 
     pub fn is_logging_in(&self) -> bool {
@@ -249,6 +262,8 @@ impl LoginForm {
     pub fn view(&self, cancel_label: Option<String>) -> Element<'_, Message> {
         let title = text(if self.show_two_factor {
             t!("login_two_fa")
+        } else if self.is_session_replaced {
+            t!("progress_sign_in_again")
         } else {
             t!("login_title")
         })
@@ -360,6 +375,8 @@ impl LoginForm {
         );
 
         column![
+            self.is_session_replaced
+                .then(|| text(t!("login_session_replaced"))),
             text(t!("login_only_set_to_fruit"))
                 .size(appearance::FONT_CAPTION)
                 .style(|theme: &Theme| text::Style {

@@ -6,10 +6,37 @@ use aes::cipher::BlockModeDecrypt;
 use cbc::cipher::{KeyIvInit, block_padding::Pkcs7};
 use hmac::{Hmac, KeyInit, Mac};
 use reqwest::Response;
+use reqwest::header::{HeaderMap, HeaderValue};
 use sha2::Sha256;
 use srp::ClientVerifier;
 
 use crate::Error;
+use crate::auth::anisette_data::AnisetteData;
+use crate::auth::header_value;
+
+pub(super) fn gsa_headers(anisette: &AnisetteData) -> Result<HeaderMap, Error> {
+    let mut headers = HeaderMap::new();
+    headers.insert("Content-Type", HeaderValue::from_static("text/x-xml-plist"));
+    headers.insert("Accept", HeaderValue::from_static("text/x-xml-plist"));
+    headers.insert("User-Agent", header_value(&anisette.user_agent)?);
+    headers.insert(
+        "X-Mme-Client-Info",
+        header_value(&anisette.get_header("x-mme-client-info")?)?,
+    );
+    headers.insert("X-Apple-Client-App-Name", HeaderValue::from_static("Xcode"));
+    headers.insert(
+        "X-Apple-I-Client-Bundle-Id",
+        HeaderValue::from_static("com.apple.dt.Xcode"),
+    );
+    headers.insert("X-Xcode-Version", HeaderValue::from_static("27.0 (27A5218g)"));
+    headers.insert(
+        "X-Apple-App-Info",
+        HeaderValue::from_static("com.apple.gs.xcode.auth"),
+    );
+    headers.insert("X-Apple-I-SRL-NO", HeaderValue::from_static("C02000000000"));
+    headers.insert("Connection", HeaderValue::from_static("close"));
+    Ok(headers)
+}
 
 pub async fn parse_response(
     res: Result<Response, reqwest::Error>,
