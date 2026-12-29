@@ -1075,11 +1075,13 @@ impl Ympactor {
             Message::ShowWindow => {
                 crate::macos_app::set_main_window_visible(true);
                 if let Some(id) = self.main_window {
-                    window::gain_focus(id)
+                    // A minimized window ignores the focus request.
+                    window::minimize(id, false).chain(window::gain_focus(id))
                 } else {
                     let (id, open_task) = window::open(defaults::default_window_settings());
                     self.main_window = Some(id);
-                    open_task.discard()
+                    // Opening a window does not bring the app in front of the others.
+                    open_task.then(window::gain_focus)
                 }
             }
             Message::HideWindow => {
