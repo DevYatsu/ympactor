@@ -187,7 +187,11 @@ async fn report_device(
     loop {
         let device = Device::new(dev.clone()).await;
         if !is_wifi {
-            let _ = tx.unbounded_send(Message::DeviceConnected(device));
+            let _ = tx.unbounded_send(Message::DeviceConnected(device.clone()));
+            // Ensure already-paired USB devices can also be reached over Wi-Fi for refreshes.
+            if let Err(e) = device.enable_wifi().await {
+                log::debug!("Can't enable Wi-Fi for {}: {e}", device.udid);
+            }
             return;
         }
         if !device.name.is_empty() {
@@ -867,6 +871,11 @@ async fn save_for_refresh(
         {
             log::warn!("Failed to delete old refresh copy at {old_path:?}: {e}");
         }
+    }
+
+    // Ensure the device can be reached over Wi-Fi even if it was paired outside Ympactor.
+    if let Err(e) = dev.enable_wifi().await {
+        log::warn!("Can't enable Wi-Fi for {}: {e}", dev.udid);
     }
 
     Ok(())

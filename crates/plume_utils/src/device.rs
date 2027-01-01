@@ -207,13 +207,24 @@ fn is_sideloaded(info: &Value) -> bool {
 async fn allow_wifi(provider: &DeviceProvider, pairing: &PairingFile) -> Result<(), Error> {
     let mut lockdown = LockdownClient::connect(provider).await?;
     lockdown.start_session(pairing).await?;
-    lockdown
-        .set_value(
-            "EnableWifiConnections",
-            true.into(),
+    let enabled = lockdown
+        .get_value(
+            Some("EnableWifiConnections"),
             Some("com.apple.mobile.wireless_lockdown"),
         )
-        .await?;
+        .await
+        .ok()
+        .and_then(|v| v.as_boolean())
+        == Some(true);
+    if !enabled {
+        lockdown
+            .set_value(
+                "EnableWifiConnections",
+                true.into(),
+                Some("com.apple.mobile.wireless_lockdown"),
+            )
+            .await?;
+    }
     Ok(())
 }
 
@@ -479,6 +490,17 @@ impl Device {
         mc.install(profile.data.clone()).await?;
 
         Ok(())
+    }
+
+    /// Makes a USB-connected, paired device reachable over Wi-Fi so refreshes can run without a cable.
+    pub async fn enable_wifi(&self) -> Result<(), Error> {
+        if self.is_mac || self.is_on_wifi() {
+            return Ok(());
+        }
+        let provider = self.provider(CONNECTION_LABEL)?;
+        let mut usbmuxd = UsbmuxdConnection::default().await?;
+        let pairing_file = usbmuxd.get_pair_record(&self.udid).await?;
+        allow_wifi(&provider, &pairing_file).await
     }
 
     pub async fn pair(&self) -> Result<(), Error> {
