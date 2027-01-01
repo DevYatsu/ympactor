@@ -336,41 +336,52 @@ impl RefreshDaemon {
                 self.maybe_warn_expiry(udid, refresh_device, now);
             }
 
-            for app in &refresh_device.apps {
-                if !is_due(app, now) {
-                    continue;
-                }
+            let apps = apps_to_refresh(refresh_device, now);
+            if apps.is_empty() {
+                continue;
+            }
 
-                // We check for active tasks here to prevent the background loop
-                // from even starting a wait if a manual refresh is already running.
-                if self.is_busy(udid) {
-                    log::info!(
-                        "Device {} is already being processed. Skipping this app for now.",
-                        udid
-                    );
-                    continue;
-                }
+            // We check for active tasks here to prevent the background loop
+            // from even starting a wait if a manual refresh is already running.
+            if self.is_busy(udid) {
+                log::info!(
+                    "Device {} is already being processed. Skipping for now.",
+                    udid
+                );
+                continue;
+            }
 
-                log::info!("App at {:?} needs refresh for device {}", app.path, udid);
+            if !connected.contains(udid) {
+                log::debug!(
+                    "{} app(s) due for refresh on {}, but no matching connected device was found. Retrying on the next check.",
+                    apps.len(),
+                    udid,
+                );
+                continue;
+            }
 
+            // Queue the whole batch up front so the UI and tray show every app waiting.
+            let queue: Vec<_> = apps
+                .into_iter()
+                .filter_map(|app| Some((app, QueuedRefresh::new(refresh_device, app)?)))
+                .collect();
+
+            for (app, _queued) in queue {
                 let device = self
                     .connected_devices
                     .lock()
                     .ok()
                     .and_then(|devices| devices.get(udid).cloned());
-
                 let Some(device) = device else {
                     log::debug!(
-                        "App at {:?} is due for refresh on {}, but no matching connected device was found. Retrying on the next check.",
-                        app.path,
+                        "Device {} disconnected before refreshing {:?}. Retrying on the next check.",
                         udid,
+                        app.path,
                     );
-                    continue;
+                    break;
                 };
 
-                let Some(_queued) = QueuedRefresh::new(refresh_device, app) else {
-                    continue;
-                };
+                log::info!("App at {:?} needs refresh for device {}", app.path, udid);
                 if let Err(e) = self.refresh_app(&store, refresh_device, app, &device).await {
                     log::error!("Error refreshing app: {}", e);
                     self.record_refresh_failure(refresh_device, app, &e, false)
@@ -878,6 +889,30 @@ fn is_due(app: &plume_store::RefreshApp, now: DateTime<Utc>) -> bool {
     app.enabled && app.scheduled_refresh <= now && app.next_attempt.is_none_or(|t| t <= now)
 }
 
+/// Apps on `device` to refresh in this cycle, due ones first.
+///
+/// Once any app on the device is due, every other enabled app on the same device
+/// that is not in failure backoff and was not refreshed in the last hour is
+/// refreshed in the same pass, so apps installed or refreshed moments apart stay
+/// in sync instead of leaving the others behind.
+fn apps_to_refresh<'a>(device: &'a RefreshDevice, now: DateTime<Utc>) -> Vec<&'a RefreshApp> {
+    if !device.apps.iter().any(|app| is_due(app, now)) {
+        return Vec::new();
+    }
+    let recently_refreshed = |app: &RefreshApp| {
+        app.last_refreshed
+            .is_some_and(|t| now - t < chrono::Duration::hours(1))
+    };
+    let due = device.apps.iter().filter(|app| is_due(app, now));
+    let others = device.apps.iter().filter(|app| {
+        app.enabled
+            && !is_due(app, now)
+            && app.next_attempt.is_none_or(|t| t <= now)
+            && !recently_refreshed(app)
+    });
+    due.chain(others).collect()
+}
+
 pub fn spawn_refresh_daemon() -> (thread::JoinHandle<()>, ConnectedDevices) {
     let daemon = RefreshDaemon::new();
     let devices = daemon.connected_devices();
@@ -944,5 +979,48 @@ mod tests {
 
         drop(queued);
         assert!(listed().is_none());
+    }
+
+    #[test]
+    fn due_device_refreshes_all_eligible_apps_together() {
+        let now = Utc::now();
+        let make_app = |name: &str, scheduled: DateTime<Utc>, enabled: bool, next_attempt: Option<DateTime<Utc>>, last_refreshed: Option<DateTime<Utc>>| {
+            serde_json::json!({
+                "path": format!("/tmp/{name}.app"),
+                "name": name,
+                "scheduled_refresh": scheduled,
+                "enabled": enabled,
+                "next_attempt": next_attempt,
+                "last_refreshed": last_refreshed,
+            })
+        };
+
+        let none_due: RefreshDevice = serde_json::from_value(serde_json::json!({
+            "udid": "u", "name": "Phone", "account": "", "is_mac": false,
+            "apps": [
+                make_app("a", now + chrono::Duration::minutes(1), true, None, None),
+                make_app("b", now + chrono::Duration::minutes(2), true, None, None),
+            ],
+        }))
+        .unwrap();
+        assert!(apps_to_refresh(&none_due, now).is_empty());
+
+        let device: RefreshDevice = serde_json::from_value(serde_json::json!({
+            "udid": "u", "name": "Phone", "account": "", "is_mac": false,
+            "apps": [
+                make_app("later", now + chrono::Duration::minutes(5), true, None, None),
+                make_app("due", now - chrono::Duration::seconds(1), true, None, None),
+                make_app("paused", now + chrono::Duration::minutes(5), false, None, None),
+                make_app("backoff", now + chrono::Duration::minutes(5), true, Some(now + chrono::Duration::minutes(3)), None),
+                make_app("recent", now + chrono::Duration::days(4), true, None, Some(now - chrono::Duration::minutes(10))),
+                make_app("old_refresh", now + chrono::Duration::days(1), true, None, Some(now - chrono::Duration::hours(2))),
+            ],
+        }))
+        .unwrap();
+        let names: Vec<_> = apps_to_refresh(&device, now)
+            .into_iter()
+            .map(RefreshApp::display_name)
+            .collect();
+        assert_eq!(names, ["due", "later", "old_refresh"]);
     }
 }
